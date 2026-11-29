@@ -74,7 +74,8 @@ return view.extend({
 			]);
 		}
 
-		var samples = [], lastRequest = Date.now(), lastFlowRequest = Date.now(), lastPpeRequest = Date.now(), ceiling = 1000;
+		// Relative chart time and poll deadlines must survive wall-clock corrections.
+		var samples = [], lastRequest = performance.now(), lastFlowRequest = lastRequest, lastPpeRequest = lastRequest, ceiling = 1000;
 		var chartValue = E('span', { id: 'npu-chart-value' }, '—');
 		function svgNode(tag, attrs, text) {
 			var node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -97,7 +98,7 @@ return view.extend({
 		var ticks = [], axisKey;
 		function drawChart() {
 			if (document.visibilityState === 'hidden') return;
-			var now = Date.now();
+			var now = performance.now();
 			var cutoff = now - 120000, peak = Math.max(ceiling, 100);
 			samples = samples.filter(function(p) {
 				if (p.time >= cutoff) {
@@ -175,7 +176,7 @@ return view.extend({
 			value = typeof value === 'number' && isFinite(value) && value > 0 ? value / 1000 : null;
 			if (s && typeof s.cpu_max_freq === 'number' && isFinite(s.cpu_max_freq) && s.cpu_max_freq > 0)
 				ceiling = s.cpu_max_freq / 1000;
-			samples.push({ time: Date.now(), value: value });
+			samples.push({ time: performance.now(), value: value });
 			setText(chartValue, value == null ? _('Unknown') : value + ' MHz');
 			drawChart();
 		}
@@ -274,7 +275,7 @@ return view.extend({
 		var statusPending = false, flowPending = false, ppePending = false;
 		self.pollFn = function() {
 			if (!self.active || !page.isConnected || document.visibilityState === 'hidden') return;
-			var now = Date.now();
+			var now = performance.now();
 			// Do not give LuCI poll any of these promises: it would block this
 			// whole callback until settlement. Each source owns its single flight.
 			if (!flowPending && now - lastFlowRequest >= 6000) {

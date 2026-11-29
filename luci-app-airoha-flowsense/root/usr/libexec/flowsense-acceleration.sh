@@ -183,7 +183,10 @@ acc_apply() {
         cp "$tmp/new/$file" "/etc/sysctl.d/$file" || return 1
     done
     for key in $acc_keys; do
-        [ ! -f "$tmp/want/$key" ] || acc_put "$key" "$(cat "$tmp/want/$key")" || return 1
+        [ -f "$tmp/want/$key" ] || continue
+        # A failed store/readback may already have changed the runtime value.
+        attempted_keys="$attempted_keys $key"
+        acc_put "$key" "$(cat "$tmp/want/$key")" || return 1
     done
     if [ "$hardware" != -1 ]; then
         [ "$(acc_hw_config)" = "$hardware" ] && [ "$(acc_hardware)" = "$hardware" ] || return 1
@@ -203,8 +206,8 @@ acc_rollback() {
         acc_restart_firewall || failed=1
         cmp -s /etc/config/firewall "$tmp/firewall" && [ "$(acc_hardware)" = "$oldhw" ] && acc_pending || failed=1
     fi
-    for key in $acc_keys; do
-        [ ! -f "$tmp/old/$key" ] || acc_put "$key" "$(cat "$tmp/old/$key")" || failed=1
+    for key in $attempted_keys; do
+        acc_put "$key" "$(cat "$tmp/old/$key")" || failed=1
     done
     for file in $attempted_files; do
         if [ -f "$tmp/old/$file" ]; then cmp -s "$tmp/old/$file" "/etc/sysctl.d/$file" || failed=1
@@ -213,7 +216,7 @@ acc_rollback() {
     return "$failed"
 }
 set_acceleration() (
-    local input names name type value hardware vlan pppoe ap filtering key file tmp oldhw configured_hw armed=0 published=0 attempted_files=
+    local input names name type value hardware vlan pppoe ap filtering key file tmp oldhw configured_hw armed=0 published=0 attempted_files= attempted_keys=
     read -r input
     json_load "$input" >/dev/null 2>&1 || { acc_error invalid; exit; }
     json_get_keys names

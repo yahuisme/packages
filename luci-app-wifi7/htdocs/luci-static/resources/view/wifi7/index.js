@@ -205,7 +205,9 @@ return view.extend({
 		[_('Radio Status'), _('Radio Settings'), _('MLO'), _('Connected Clients')].forEach(function(label, i) {
 			panes[i].style.display = i ? 'none' : '';
 			nav.appendChild(E('li', { 'class': i ? 'cbi-tab-disabled' : 'cbi-tab' }, E('a', { href: '#', click: function(ev) {
-				ev.preventDefault(); activeTab = i;
+				ev.preventDefault();
+				if (i === 3 && activeTab === i) return;
+				activeTab = i;
 				if (i === 2) {
 					if (mloLoaded)
 						mloView.resume();

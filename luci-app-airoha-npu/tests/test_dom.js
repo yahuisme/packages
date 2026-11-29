@@ -16,8 +16,9 @@ if (process.env.NPU_ZH) {
  w.document.addEventListener = (type, ...args) => { if (type !== 'DOMContentLoaded') add(type, ...args); };
  w.eval(read('cbi')); w.document.addEventListener = add; require('./l10n')(w);
 }
-let now = 0, timers = new Map(), next = 0;
-w.Date.now = () => now;
+let now = 0, wallOffset = 0, timers = new Map(), next = 0;
+w.Date.now = () => now + wallOffset;
+w.performance.now = () => now;
 w.setInterval = fn => { timers.set(++next, fn); return next; };
 w.clearInterval = id => timers.delete(id);
 let fail = false, flowFail = false, held = false, release, statusHeld = false, releaseStatus, calls = 0;
@@ -213,6 +214,16 @@ async function tick(ms = 3000) {
   }
   ppeFail = true; await tick(6000); assert.equal(flowSub(), w._('Bound flows:') + ' ' + w._('Unknown'));
   ppeFail = false; await tick(6000); assert.equal(flowSub(), w._('Bound flows:') + ' 23');
+  await tick();
+  const recentPoint = points().at(-1), recentSegments = segments();
+  wallOffset = -3600000;
+  await tick();
+  assert.equal(points().at(-1).dataset.time, String(now), 'a backward clock correction must not stall sampling');
+  wallOffset = 3600000;
+  await tick();
+  assert(points().includes(recentPoint), 'a forward clock correction must not erase recent history');
+  assert.equal(segments(), recentSegments, 'clock corrections must not split healthy samples');
+  wallOffset = 0;
   ppeHeld = true; await tick(6000);
   const ppeCalls = methodCalls.filter(c => c.method === 'getPpeStatus').length;
   const cpuBefore = methodCalls.filter(c => c.method === 'getStatus').length;

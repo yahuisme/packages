@@ -108,7 +108,9 @@ const w = j.window;
   input.dispatchEvent(new w.Event('change',{bubbles:true}));resizeCallback();
   assert.equal(mutations.takeRecords().length,0,'repeated invalid events make no DOM writes');mutations.disconnect();
   input.value='40';input.dispatchEvent(new w.Event('input',{bubbles:true}));
+  input.dispatchEvent(new w.KeyboardEvent('keyup',{bubbles:true,key:'0'}));
   assert.equal(svg.querySelectorAll('.fan-curve-dots circle').length,5,'valid recovery recreates markers');
+  assert.equal(section.querySelectorAll('input.cbi-input-invalid').length,0,'all coupled fields clear stale errors when the curve becomes valid');
   assert.equal(node.querySelectorAll(':scope > style').length,1);assert.equal(w.document.head.querySelectorAll('style').length,0);
   if(process.env.EXPORT_DOM){for(const e of node.querySelectorAll('input'))e.setAttribute('value',e.value);fs.writeFileSync(process.env.EXPORT_DOM,w.document.documentElement.outerHTML);}
   await map.reset();

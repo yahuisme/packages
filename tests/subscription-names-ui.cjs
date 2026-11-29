@@ -5,6 +5,7 @@ process.env.PACKAGES_ROOT = require('path').resolve(__dirname, '..');
 const { pageBoot } = require('./helpers/test_page_lifecycle.cjs');
 const watchdog = setTimeout(() => { console.error('FAIL subscription names stalled'); process.exit(1); }, 30000);
 const raw = 'HTTPS://ExAmPlE.invalid:443/a%2fb?token=A%2Bb&x=%25&x=2';
+const formatHelp = 'Supports share-link subscriptions, Shadowsocks SIP008, and common Mihomo YAML proxy entries. Full YAML features such as anchors and multiline scalars are not supported.';
 const md5 = value => crypto.createHash('md5').update(value).digest('hex');
 const clone = value => JSON.parse(JSON.stringify(value));
 async function fixture(options = {}) {
@@ -67,6 +68,24 @@ async function fixture(options = {}) {
   assert.equal(h.list().querySelector('.item .hp-subscription-url').value, 'https://b.invalid/sub?token=A%2Fb');
   console.log('PASS native paired existing name edit → Map.save/load/reset: exact URL/hash, node ID, main/URLTest/diversion references and literal Unicode/HTML; pasted fragment does not duplicate explicit name');
  } finally { h.w.close(); }
+ const batch = await fixture();
+ try {
+  const list = batch.list();
+  const query = list.querySelectorAll;
+  let scans = 0;
+  list.querySelectorAll = function(selector) {
+   if (selector === '.item') scans++;
+   return query.call(this, selector);
+  };
+  const urls = Array.from({length:32}, (_, i) => `https://fixture.invalid/${i}#Name%20${i}`);
+  batch.widget().setValue([...urls, urls[0]]);
+  assert.deepEqual(Array.from(batch.option().formvalue('subscription')), urls, 'ordered exact values and native duplicate suppression');
+  const rows = list.querySelectorAll(':scope > .item');
+  assert.deepEqual(Array.from(rows, row => row.querySelector('.hp-subscription-name').value), urls.map((_, i) => `Name ${i}`));
+  assert(rows[0].draggable && rows[0].querySelector('button[aria-label="Remove subscription"]'));
+  assert(scans <= urls.length + 2, `keep native duplicate checks, but do not rescan old rows to decorate each new one (${scans} scans)`);
+  console.log(`PASS paired rows use ${scans} native item scans for ${urls.length} unique links and one duplicate`);
+ } finally { batch.w.close(); }
  const a = await fixture();
  try {
   const add = () => a.list().querySelector('.add-item');
@@ -203,6 +222,7 @@ async function fixture(options = {}) {
   assert.equal(item.draggable, false, 'readonly links cannot reorder via native drag/drop');
   await r.map.save(null, true); await r.map.reset();
   assert.deepEqual(Array.from(r.persisted.subscription.subscription_url), before);
+  assert(r.root().querySelector('[data-name="subscription_url"] .cbi-value-description').textContent.includes(formatHelp), 'help describes the parser’s supported formats and YAML limits');
   console.log('PASS readonly native controls, delete/add/drag protection and Map.save/reset retain URLs');
  } finally { r.w.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(watchdog));

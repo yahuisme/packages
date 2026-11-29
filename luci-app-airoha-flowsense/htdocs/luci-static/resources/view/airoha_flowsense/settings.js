@@ -54,6 +54,7 @@ return view.extend({
 		var initialAcceleration = Array.isArray(initial) ? initial[1] : null;
 		initial = Array.isArray(initial) ? initial[0] : initial;
 		var root, target, enabled, accelerationInputs = {}, accelerationState = initialAcceleration || {};
+		var accelerationDescriptions = {};
 		var accelerationSaving = false, dirty = false, accelerationDirty = {}, completed = null;
 		function remaining(pending) {
 			if (!pending || !completed) return pending;
@@ -72,7 +73,6 @@ return view.extend({
 			var o = section.option(form.Flag, key, labels[i]);
 			o.default = editable(key) && (baseline && baseline[key] !== -1 ? baseline[key] === 1 : accelerationState[key].configured) ? '1' : '0';
 			o.readonly = m.readonly || !editable(key);
-			o.description = !editable(key) ? _('Unknown') : null;
 			o.rmempty = false;
 		});
 		section = m.section(form.NamedSection, 'monitor', 'monitor', _('Probe Settings'));
@@ -95,8 +95,18 @@ return view.extend({
 				var value = data && data[key] || {};
 				var state = accelerationState[key] = {};
 				['supported', 'enabled', 'configured'].forEach(function(field) { state[field] = typeof value[field] === 'boolean' ? value[field] : null; });
-				accelerationInputs[key].title = state.supported === false ? _('Unsupported') : !editable(key) ? _('Unknown') : '';
-				if (reset || !accelerationDirty[key] || !editable(key)) { accelerationInputs[key].checked = !!(editable(key) && (baseline && baseline[key] !== -1 ? baseline[key] === 1 : state.configured)); accelerationInputs[key].indeterminate = !editable(key); accelerationDirty[key] = false; }
+				var input = accelerationInputs[key], canEdit = editable(key);
+				var reason = state.supported === false ? _('Unsupported') : !canEdit ? _('Unknown') : '';
+				input.title = reason;
+				if (reason && !accelerationDescriptions[key]) {
+					accelerationDescriptions[key] = E('div', { 'class': 'cbi-value-description' });
+					input.closest('.cbi-value-field').appendChild(accelerationDescriptions[key]);
+				}
+				if (reason) accelerationDescriptions[key].textContent = reason;
+				else if (accelerationDescriptions[key]) {
+					accelerationDescriptions[key].remove(); delete accelerationDescriptions[key];
+				}
+				if (reset || !accelerationDirty[key] || !canEdit) { input.checked = !!(canEdit && (baseline && baseline[key] !== -1 ? baseline[key] === 1 : state.configured)); input.indeterminate = !canEdit; accelerationDirty[key] = false; }
 			});
 			lockAcceleration();
 		}
@@ -122,6 +132,9 @@ return view.extend({
 		function refreshAction() {
 			return E('button', { 'class': 'cbi-button cbi-button-neutral', 'type': 'button', 'click': function() { return self.refreshSettings(); } }, _('Refresh current state'));
 		}
+		function warnRead(data) {
+			ui.addNotification(null, E('p', {}, [settingsError(data && data.error || 'read'), ' ', refreshAction()]), 'warning');
+		}
 		function refreshWarning(code) {
 			return E('p', {}, [
 				_('Settings were applied, but the current state could not be refreshed. Retry the read without applying again.'), ' ',
@@ -139,7 +152,7 @@ return view.extend({
 				dirty = false; accelerationDirty = {};
 				paint(data[0]); paintAcceleration(data[1], true);
 				if (!ready || !monitorState || !data[1])
-					ui.addNotification(null, E('p', {}, [settingsError(data[0] && data[0].error || 'read'), ' ', refreshAction()]), 'warning');
+					warnRead(data[0]);
 				else ui.addNotification(null, E('p', {}, _('Current state refreshed.')), 'info');
 			}).finally(function() { accelerationSaving = false; if (root.isConnected) lockAcceleration(); });
 		};
@@ -243,6 +256,7 @@ return view.extend({
 			enabled = root.querySelector('[data-name="enabled"] input[type="checkbox"]');
 			target.addEventListener('input', function() { dirty = true; }); enabled.addEventListener('change', function() { dirty = true; });
 			paint(initial); paintAcceleration(initialAcceleration, true);
+			if (!settingsReady) warnRead(saved);
 			return root;
 		});
 	}

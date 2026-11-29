@@ -1936,10 +1936,11 @@ msgid ""
 "share links."
 msgstr ""
 
-#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:1780
+#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:1865
 msgid ""
-"Supports share-link subscriptions and Mihomo YAML with JSON-style proxy "
-"entries only; general YAML syntax is not supported."
+"Supports share-link subscriptions, Shadowsocks SIP008, and common Mihomo YAML "
+"proxy entries. Full YAML features such as anchors and multiline scalars are not "
+"supported."
 msgstr ""
 
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/server.js:859

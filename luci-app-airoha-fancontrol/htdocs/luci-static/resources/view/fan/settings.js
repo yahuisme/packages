@@ -283,6 +283,14 @@ return view.extend({
 				updateCurvePreview(node);
 				decorateCurveTable(node);
 				syncCurveSection(node);
+				var table = node.querySelector('.fan-curve-table');
+				if (table) table.addEventListener('input', function() {
+					// Correcting one point can make other fields valid without editing them.
+					curve.children.forEach(function(field) {
+						if (field.isActive('custom') && !field.isValid('custom'))
+							field.triggerValidation('custom');
+					});
+				});
 				var svg = node && node.querySelector('.fan-curve-preview svg');
 				if (resize && svg && resize._fanTarget !== svg) {
 					if (resize._fanTarget) resize.disconnect();

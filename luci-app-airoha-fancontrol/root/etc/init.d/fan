@@ -93,7 +93,11 @@ apply_settings() {
 }
 
 start_service() {
-    apply_settings
+    apply_settings && return 0
+    # Keep the procd reload trigger registered so correcting UCI can recover.
+    # rc.common reports the result of service_started after registering it.
+    service_started() { return 1; }
+    return 1
 }
 
 reload_service() {

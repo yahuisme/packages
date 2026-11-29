@@ -85,14 +85,15 @@ function flattenRuntime(status) {
 			let section = runtime.sections[iface.section] ||= { up: false };
 			let up = radio.up === true && iface.up !== false;
 			section.up ||= up;
-			if (!up || !iface.ifname) continue;
+			let ifname = iface.ifname || (iface.iwinfo || {}).ifname;
+			if (!up || !ifname) continue;
 
 			let mldDetected = iface.mld === true ||
 				(Array.isArray(iface.mld_links) && iface.mld_links.length > 1) ||
 				(Array.isArray(iface.links) && iface.links.length > 1);
 
-			if (mldDetected && !runtime.activeMldIfnames.includes(iface.ifname))
-				runtime.activeMldIfnames.push(iface.ifname);
+			if (mldDetected && !runtime.activeMldIfnames.includes(ifname))
+				runtime.activeMldIfnames.push(ifname);
 		}
 	}
 
@@ -412,7 +413,7 @@ return baseclass.extend({
 		refreshRadios();
 		option.widget = 'select'; option.rmempty = true;
 		option.validate = function(sectionId, value) {
-			return uniqueValues(value).length >= 2 || _('MLO requires at least two radio devices');
+			return uniqueValues(value).filter(name => radiosByName[name]).length >= 2 || _('MLO requires at least two radio devices');
 		};
 		option = section.taboption('general', form.MultiValue, 'network', _('Attached network(s)'));
 		for (let network of uci.sections('network', 'interface')) option.value(network['.name']);

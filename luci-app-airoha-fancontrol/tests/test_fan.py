@@ -185,6 +185,37 @@ apply_settings
   p=self.script('root/etc/init.d/fan'); missing=self.d/'missing'
   r=subprocess.run(['busybox','ash','-c',f'. {p}; write_hwmon 255 {missing}'],capture_output=True)
   self.assertNotEqual(r.returncode,0); self.assertFalse(missing.exists())
+ def test_rc_common_propagates_apply_failure_and_keeps_reload_trigger(self):
+  source=Path(os.environ['OPENWRT_SOURCE'])
+  rc=source/'package/base-files/files/etc/rc.common'
+  procd=source/'package/system/procd/files/procd.sh'
+  jshn=Path(os.environ['OPENWRT_TOOLS'])/'share/libubox/jshn.sh'
+  for path in ('lib/functions','usr/share/libubox','var/lock'):
+   (self.d/path).mkdir(parents=True)
+  (self.d/'lib/functions.sh').write_text(r'''
+list_contains() { eval "local list=\${$1}"; case " $list " in *" $2 "*) return 0;; *) return 1;; esac; }
+uci_get() { printf '%s\n' "$4"; }
+ubus() { [ "$1:$2:$3" = call:service:set ] && printf '%s\n' "$4"; }
+''')
+  (self.d/'lib/functions/service.sh').touch()
+  (self.d/'lib/functions/procd.sh').symlink_to(procd)
+  (self.d/'usr/share/libubox/jshn.sh').symlink_to(jshn)
+  init=self.script('root/etc/init.d/fan')
+  env=dict(self.env,IPKG_INSTROOT=str(self.d))
+  def run(action):
+   return subprocess.run(['busybox','ash',str(rc),str(init),action],env=env,text=True,capture_output=True,timeout=10)
+  trigger=['config.change',['if',['eq','package','fan'],['run_script','/etc/init.d/fan','reload']],1000]
+  result=run('start')
+  self.assertEqual(result.returncode,0,result.stderr)
+  self.assertEqual(json.loads(result.stdout)['triggers'],[trigger])
+  self.assertEqual((self.hw/'pwm1_auto_point5_temp').read_text(),'80000\n')
+  self.config(**{'fan.balanced.point5_pwm':'254'})
+  for action in ('start','reload'):
+   with self.subTest(action=action):
+    result=run(action)
+    self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
+    if action == 'start':
+     self.assertEqual(json.loads(result.stdout)['triggers'],[trigger], 'register reload even when initial hardware apply fails')
  def test_frontend_and_package_contracts(self):
   js=(ROOT/'htdocs/luci-static/resources/view/fan/settings.js').read_text()
   self.assertIn('validateCurve',js)

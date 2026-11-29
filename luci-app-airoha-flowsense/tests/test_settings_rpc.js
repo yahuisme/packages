@@ -55,6 +55,33 @@ source+=`(async()=>{
  assert.deepEqual(calls.slice(before),['saveSettings','getSettings','getSettings','getAcceleration','getSettings','getAcceleration']);
  assert.equal(input('target').value,'unverified-save.example');assert(!input('target').disabled);
  assert.equal(sample.monitor.target,'readback.example','read-only recovery never applies');
+ // An initial pending-read error should explain the lock and offer recovery,
+ // including to a readonly viewer who can still see the committed monitor.
+ for(const fault of ['storage','transport']) {
+  writable=false;notification=null;
+  injected=fault==='transport'?{method:'getSettings',transport:true}:
+   {method:'getSettings',result:{success:false,error:'storage',monitor:sample.monitor}};
+  await remount();
+  assert(input('target').disabled);assert(input('hardware').disabled);
+  assert.equal(input('target').value,fault==='storage'?'readback.example':'');
+  assert(notification,'initial pending read failure explains the disabled form');
+  assert.match(notification.textContent,fault==='storage'?/storage space/:/current configuration/);
+  const retry=notification.querySelector('button');assert(retry,'initial pending read failure offers a read-only retry');
+  injected=null;before=calls.length;retry.click();await settle();await settle();
+  assert.deepEqual(calls.slice(before),['getSettings','getAcceleration']);
+  assert.equal(input('target').value,'unverified-save.example','recovery restores the saved baseline');
+  assert(input('target').disabled,'recovery does not grant permission');writable=true;
+ }
+ const description=()=>root.querySelector('[data-name="hardware"] .cbi-value-description');
+ accelerationError=true;await remount();
+ assert(input('hardware').disabled && input('hardware').indeterminate);
+ assert.equal(description()?.textContent,'Unknown');
+ accelerationError=false;await mods.app.refreshSettings();
+ assert(!input('hardware').disabled && !input('hardware').indeterminate);
+ assert(!description(),'successful read removes the old Unknown description');
+ accelerationError=true;await mods.app.refreshSettings();
+ assert(input('hardware').disabled && input('hardware').indeterminate);
+ assert.equal(description()?.textContent,'Unknown','a failed refresh shows the same inline state as a failed initial read');
  writable=false;await remount();before=calls.length;await mods.app.handleSaveApply();await mods.app.handleReset();assert.equal(calls.length,before);
  assert(input('target').disabled);assert.equal(count('getOverview') + count('getTelemetry'),0);assert.equal(polls.size,0);
  console.log('PASS Settings committed monitor reuse, RPC counts, Save/Reset/reload, Apply/partial retry, unknown/readonly and pending-error readback');w.close();

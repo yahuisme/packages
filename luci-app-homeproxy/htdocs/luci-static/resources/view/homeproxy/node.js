@@ -1862,7 +1862,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.taboption('subscription', subscriptions.URLList, 'subscription_url', _('Subscription URLs'),
-			_('Supports share-link subscriptions and Mihomo YAML with JSON-style proxy entries only; general YAML syntax is not supported.'));
+			_('Supports share-link subscriptions, Shadowsocks SIP008, and common Mihomo YAML proxy entries. Full YAML features such as anchors and multiline scalars are not supported.'));
 		const subscriptionURLs = o;
 		o.validate = function(section_id, value) {
 			if (section_id && value) {

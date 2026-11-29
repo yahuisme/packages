@@ -53,6 +53,22 @@ const tick=()=>new Promise(r=>setImmediate(r));
    assert.equal(h.db().committed.test.key,'test-password');
    assert.equal(h.db().committed.radio2.txpower,'18','legitimate staging survives');
   }
+  for (const devices of [[], ['radio1','missing']]) {
+   await section.renderMoreOptionsModal('test');
+   const modal=h.mods.dom.findClassInstance(section.getActiveModalMap());
+   const device=modal.lookupOption('device','test')[0], widget=device.getUIElement('test');
+   if(devices.includes('missing')) widget.addChoices(['missing'], {missing:'missing'}); // Same widget state as a stale configured choice.
+   widget.setValue(h.w.Array.from(devices));
+   assert.deepEqual(Array.from(widget.getValue()).sort(),devices.slice().sort(),'fixture reaches the invalid radio selection');
+   const ssid=h.w.document.getElementById('widget.cbid.wireless.test.ssid');
+   ssid.value='Invalid radio attempt';ssid.dispatchEvent(new h.w.Event('change',{bubbles:true}));
+   const before=JSON.stringify(h.mods.uci.state), writes=h.writes().length;
+   await section.handleModalSave(modal,{});
+   assert(section.getActiveModalMap(),'invalid radio selection keeps the editor open: '+devices);
+   assert.equal(JSON.stringify(h.mods.uci.state),before,'invalid radio selection stages neither device nor valid siblings');
+   assert.equal(h.writes().length,writes);
+   await section.handleModalCancel(modal,{});
+  }
   await edit('After');assert.equal(h.db().committed.test.ssid,'Before');
   const button=kind=>h.q('[data-mlo-action="'+kind+'"]');
   assert(button('apply'),'MLO must provide an explicit apply entry');

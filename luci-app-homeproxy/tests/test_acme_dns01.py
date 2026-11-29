@@ -9,6 +9,32 @@ from test_reality_protocol_gate import NativeReality
 
 
 class ACMEDNS01(unittest.TestCase):
+    def test_dns01_does_not_emit_retained_http_or_tls_challenge_settings(self):
+        with NativeReality() as f:
+            f.switch('vless', tls='1', reality='0', acme='1')
+            f.uci('''const values={address:'127.0.0.1',tls_acme_domain:['example.invalid'],
+ tls_acme_email:'fixture@example.invalid',tls_acme_provider:'letsencrypt',
+ tls_dns01_provider:'cfdns', tls_dns01_cf_api_token:'fixture-token',
+ tls_acme_dhc:'1', tls_acme_dtac:'1', tls_acme_ahp:'8080', tls_acme_atp:'8443'};
+for(let k,v in values)if(!uci.set('homeproxy','listener',k,v))die('set');
+if(!uci.commit('homeproxy'))die('commit');''')
+            expected = {'disable_http_challenge': True, 'disable_tls_alpn_challenge': True,
+                        'alternative_http_port': 8080, 'alternative_tls_port': 8443}
+            for dns01 in ('0', '1', '0'):
+                with self.subTest(dns01=dns01):
+                    f.uci(f"uci.set('homeproxy','listener','tls_dns01_challenge','{dns01}');uci.commit('homeproxy');")
+                    before = f.config.read_bytes()
+                    config = f.generate(server=True)
+                    provider = config['inbounds'][0]['tls']['certificate_provider']
+                    if dns01 == '1':
+                        self.assertEqual(provider['dns01_challenge'], {'provider': 'cloudflare', 'api_token': 'fixture-token'})
+                        self.assertEqual(expected.keys() & provider.keys(), set())
+                        self.check_core(f, config)
+                    else:
+                        self.assertNotIn('dns01_challenge', provider)
+                        self.assertEqual({key: provider.get(key) for key in expected}, expected)
+                    self.assertEqual(f.config.read_bytes(), before)
+
     def test_native_provider_switches_filter_inactive_credentials(self):
         with NativeReality() as f:
             f.switch('vless', tls='1', reality='0', acme='1')

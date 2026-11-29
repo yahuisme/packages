@@ -540,15 +540,21 @@ else:
     def test_write_failure_rolls_back_files_and_sysctls(self):
         before = self.snapshot()
         source = (self.d / 'acc.sh').read_text()
-        source = source.replace('acc_put() {', '''acc_put() {
-            if [ "$1:$2" = filter-pppoe-tagged:0 ] && [ ! -e "$tmp/injected" ]; then
-                touch "$tmp/injected"; return 1
+        writes = self.d / 'runtime-writes'
+        source = source.replace('acc_put() {', f'''acc_put() {{
+            printf '%s\\n' "$1:$2" >> "{writes}"
+            if [ "$1:$2" = call-ip6tables:0 ]; then
+                printf '0\\n' > "{self.knob('call-ip6tables')}"
+                return 1
             fi
         ''')
         (self.d / 'acc.sh').write_text(source)
         self.assertEqual(self.save(hardware=0, vlan=0, pppoe=0, ap=0), {'success': False, 'error': 'apply'})
         self.assertEqual(self.snapshot(), before)
         self.assertTrue(self.call()['hardware']['enabled'])
+        self.assertEqual(writes.read_text().splitlines(), [
+            'call-iptables:0', 'call-ip6tables:0', 'call-iptables:1', 'call-ip6tables:1',
+        ], 'rollback must restore even the partial failed write without touching unattempted knobs')
 
     def test_every_preparation_write_fails_before_live_mutation(self):
         import re

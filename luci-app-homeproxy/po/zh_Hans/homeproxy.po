@@ -1235,8 +1235,8 @@ msgstr "支持 AnyTLS、HTTP(S)、Hysteria、Hysteria2、Shadowsocks、SOCKS4/4A
 msgid "Supports AnyTLS, HTTP(S), Shadowsocks, SOCKS4/4A/5, Trojan, VLESS and VMess share links."
 msgstr "支持 AnyTLS、HTTP(S)、Shadowsocks、SOCKS4/4A/5、Trojan、VLESS 和 VMess 分享链接。"
 
-msgid "Supports share-link subscriptions and Mihomo YAML with JSON-style proxy entries only; general YAML syntax is not supported."
-msgstr "支持分享链接订阅及采用 JSON 格式节点条目的 Mihomo YAML，不支持通用 YAML 语法。"
+msgid "Supports share-link subscriptions, Shadowsocks SIP008, and common Mihomo YAML proxy entries. Full YAML features such as anchors and multiline scalars are not supported."
+msgstr "支持分享链接订阅、Shadowsocks SIP008 和常见的 Mihomo YAML 节点条目。不支持锚点、多行标量等完整 YAML 特性。"
 
 msgid "TCP"
 msgstr "TCP"

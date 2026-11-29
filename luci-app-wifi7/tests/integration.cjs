@@ -106,6 +106,20 @@ async function main(){if(OUT)fs.mkdirSync(OUT,{recursive:true});const results=[]
   const before=h.calls.length;release();await pending;await tick();
   assert.deepEqual(h.calls.slice(before).map(c=>c.method),['getWirelessDevices'],'only the already-issued held request may finish');
  });
+ await test('reselecting active clients during a poll does not trigger another burst',async h=>{
+  await h.poll();const post=h.mods.request.post;let release;
+  h.mods.request.post=async(url,req)=>{
+   if(req.params[1]==='iwinfo'&&req.params[2]==='devices'&&!release)await new Promise(r=>release=r);
+   return post(url,req);
+  };
+  const start=h.calls.length, full=()=>h.calls.slice(start).filter(c=>c.params.command==='/usr/libexec/wifi7-status').length;
+  await h.tab(3);for(let i=0;i<100&&!release;i++)await tick();assert(release);
+  await h.tab(3);await h.tab(3);
+  release();await new Promise(r=>setTimeout(r,50));
+  assert(h.q('details'),'the accepted client sample still paints');
+  assert.equal(full(),1,'reselecting the active pane must not queue a duplicate full collector');
+  await h.poll();assert.equal(full(),2,'next scheduled refresh still runs');
+ });
  for(const exit of ['detach','other tab','background']) await test('client enumeration does not start per-interface requests after '+exit,async h=>{
   await h.poll();const post=h.mods.request.post;let hold=false,release;
   h.mods.request.post=async(url,req)=>{

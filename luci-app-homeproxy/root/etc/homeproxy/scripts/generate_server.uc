@@ -52,6 +52,7 @@ function render_server_tls(cfg) {
 		return null;
 
 	const use_acme = cfg.tls_acme === '1';
+	const use_dns01 = cfg.tls_dns01_challenge === '1';
 	// cfdns is the retained LuCI/UCI spelling; the core union uses cloudflare.
 	const dns01_provider = cfg.tls_dns01_provider === 'cfdns' ? 'cloudflare' : cfg.tls_dns01_provider;
 	/* Retained hidden REALITY options belong only to AnyTLS/VLESS. */
@@ -72,16 +73,16 @@ function render_server_tls(cfg) {
 			default_server_name: cfg.tls_acme_dsn,
 			email: cfg.tls_acme_email,
 			provider: cfg.tls_acme_provider,
-			disable_http_challenge: strToBool(cfg.tls_acme_dhc),
-			disable_tls_alpn_challenge: strToBool(cfg.tls_acme_dtac),
-			alternative_http_port: strToInt(cfg.tls_acme_ahp),
-			alternative_tls_port: strToInt(cfg.tls_acme_atp),
+			disable_http_challenge: use_dns01 ? null : strToBool(cfg.tls_acme_dhc),
+			disable_tls_alpn_challenge: use_dns01 ? null : strToBool(cfg.tls_acme_dtac),
+			alternative_http_port: use_dns01 ? null : strToInt(cfg.tls_acme_ahp),
+			alternative_tls_port: use_dns01 ? null : strToInt(cfg.tls_acme_atp),
 			http_client: 'direct-http',
 			external_account: (cfg.tls_acme_external_account === '1') ? {
 				key_id: cfg.tls_acme_ea_keyid,
 				mac_key: cfg.tls_acme_ea_mackey
 			} : null,
-			dns01_challenge: (cfg.tls_dns01_challenge === '1') ? {
+			dns01_challenge: use_dns01 ? {
 				provider: dns01_provider,
 				access_key_id: dns01_provider === 'alidns' ? cfg.tls_dns01_ali_akid : null,
 				access_key_secret: dns01_provider === 'alidns' ? cfg.tls_dns01_ali_aksec : null,

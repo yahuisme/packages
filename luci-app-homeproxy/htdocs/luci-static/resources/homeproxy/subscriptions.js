@@ -94,10 +94,13 @@ const LinkList = ui.DynamicList.extend({
 	},
 
 	addItem(list, value, text, flash) {
+		const add = list.lastElementChild;
+		const previous = add.previousElementSibling;
 		this.super('addItem', arguments);
-		for (const item of list.querySelectorAll('.item')) {
-			if (item.querySelector('.hp-subscription-name'))
-				continue;
+		// Native DynamicList inserts just before the add control, or leaves
+		// the list unchanged when the exact value is already present.
+		const item = add.previousElementSibling;
+		if (item !== previous) {
 			item.draggable = !this.options.disabled;
 			const hidden = item.querySelector('input[type="hidden"]');
 			const initial = split(hidden.value);
