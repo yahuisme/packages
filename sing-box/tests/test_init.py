@@ -39,7 +39,7 @@ class ServiceInit(unittest.TestCase):
                 procd_set_param() { printf 'param %s\\n' "$*" >> "$TRACE"; }
                 procd_close_instance() { printf 'close\\n' >> "$TRACE"; }
                 . "$INIT"
-                start_service
+                prepare_instance
             '''
             result = subprocess.run(['sh', '-c', script], capture_output=True, text=True,
                 env=dict(os.environ, TRACE=str(trace), INIT=str(INIT),
@@ -64,7 +64,7 @@ class ServiceInit(unittest.TestCase):
         self.assertIn('param user root\n', trace)
         self.assertTrue(trace.endswith('close\n'))
 
-    def test_rc_common_start_does_not_publish_empty_service_on_preparation_failure(self):
+    def test_rc_common_reports_preparation_and_submission_failures(self):
         source = Path(os.environ['OPENWRT_SOURCE'])
         rc = source / 'package/base-files/files/etc/rc.common'
         procd = source / 'package/system/procd/files/procd.sh'
@@ -82,27 +82,38 @@ config_get() { export "$1=$4"; }
 mkdir() { [ "$1:$2" = '-p:/usr/share/sing-box' ] && [ "$FAULT" != mkdir ]; }
 id() { [ "$FAULT" != user ] && printf 'root\n'; }
 chown() { [ "$1:$2" = 'root:root:/usr/share/sing-box' ] && [ "$FAULT" != chown ]; }
-ubus() { [ "$1:$2:$3" = call:service:set ] && printf '%s\n' "$4"; }
 ''')
+            ubus = root / 'ubus'
+            ubus.write_text('''#!/bin/sh
+[ "$1:$2:$3" = "call:service:${METHOD}" ] || exit 2
+printf '%s\n' "$4"
+[ "$FAULT" != ubus ] || exit 7
+''')
+            ubus.chmod(0o755)
             (root / 'lib/functions/service.sh').touch()
             (root / 'lib/functions/procd.sh').symlink_to(procd)
             (root / 'usr/share/libubox/jshn.sh').symlink_to(jshn)
             init = root / 'sing-box'
             init.write_bytes(INIT.read_bytes())
-            for fault, enabled in (('', '1'), ('', '0'), ('config', '1'), ('mkdir', '1'),
-                                   ('user', '1'), ('chown', '1')):
-                with self.subTest(fault=fault, enabled=enabled):
-                    result = subprocess.run(['busybox', 'ash', str(rc), str(init), 'start'],
-                                            env=dict(os.environ, FAULT=fault, ENABLED=enabled, IPKG_INSTROOT=directory),
+            cases = [('start', fault, '1') for fault in ('config', 'mkdir', 'user', 'chown')]
+            cases += [(action, fault, enabled) for action in ('start', 'reload')
+                      for fault in ('', 'ubus') for enabled in ('1', '0')]
+            cases += [('start main', fault, '1') for fault in ('', 'ubus')]
+            for action, fault, enabled in cases:
+                with self.subTest(action=action, fault=fault, enabled=enabled):
+                    result = subprocess.run(['busybox', 'ash', str(rc), str(init), *action.split()],
+                                            env=dict(os.environ, FAULT=fault, ENABLED=enabled, IPKG_INSTROOT=directory,
+                                                     METHOD='add' if ' ' in action else 'set',
+                                                     PATH=directory + ':' + os.environ['PATH']),
                                             capture_output=True, text=True, timeout=10)
-                    if fault:
+                    if fault and fault != 'ubus':
                         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertEqual(result.stdout, '')
                     else:
-                        self.assertEqual(result.returncode, 0, result.stderr)
                         request = json.loads(result.stdout)
                         self.assertEqual(set(request['instances']), {'sing-box.main'} if enabled == '1' else set())
                         self.assertEqual(len(request['triggers']), 1)
+                        self.assertEqual(result.returncode, 7 if fault == 'ubus' else 0, result.stderr)
 
     def render_procd(self, body, *, enabled='1'):
         procd = Path(os.environ['OPENWRT_SOURCE']) / 'package/system/procd/files/procd.sh'
@@ -143,7 +154,7 @@ ubus() { [ "$1:$2:$3" = call:service:set ] && printf '%s\n' "$4"; }
             return json.loads(result.stdout)
 
     def test_native_procd_uses_packaged_config_when_option_is_unset(self):
-        instance = self.render_procd('start_service || exit $?')['sing-box.main']
+        instance = self.render_procd('prepare_instance || exit $?')['sing-box.main']
         self.assertEqual(instance['command'], ['/usr/bin/sing-box', 'run', '-c', '/etc/sing-box/config.json',
                                                '-D', '/usr/share/sing-box'])
         self.assertEqual(instance['file'], ['/etc/sing-box/config.json'])

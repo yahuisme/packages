@@ -148,6 +148,9 @@ msgstr "更改失败，已恢复原设置"
 msgid "The operation failed. Refresh the page and try again."
 msgstr "操作失败，请刷新页面后重试"
 
+msgid "Saved settings are no longer supported. Select supported values before saving or applying."
+msgstr "已保存的设置不再受支持。请先选择受支持的值，再保存或应用。"
+
 msgid "The requested value is not supported by the kernel or is invalid."
 msgstr "请求的值无效或不受内核支持"
 

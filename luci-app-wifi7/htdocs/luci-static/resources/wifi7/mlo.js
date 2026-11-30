@@ -217,6 +217,9 @@ return baseclass.extend({
 			release: function() { this.pending = false; lockActions(); }
 		};
 		operation.lockMlo = lockActions;
+		// GridSection inserts a local section before the modal is even rendered.
+		// Only native modal Save/Dismiss should resolve that unfinished draft.
+		operation.hasUnfinishedAdd = function() { return map.addedSection != null; };
 		function blocked() { return operation.pending || !L.hasViewPermission() || map.readonly; }
 		const disabledBeforeLock = new WeakMap();
 		function lockActions() {
@@ -224,14 +227,15 @@ return baseclass.extend({
 			if (node) node.querySelectorAll('button').forEach(button => {
 				let action = button.getAttribute('data-mlo-action');
 				if (action) {
-					button.disabled = locked || (action === 'reset' && !!operation.refreshApplied);
+					button.disabled = locked || operation.hasUnfinishedAdd() || (action === 'reset' && !!operation.refreshApplied);
 					if (action === 'apply') {
 					let label = operation.refreshApplied ? _('Refresh applied configuration') : _('Apply staged changes');
 					if (button.textContent !== label) button.textContent = label;
 				}
 				}
-				else if (locked || operation.refreshApplied) {
-					if (!disabledBeforeLock.has(button)) disabledBeforeLock.set(button, button.disabled);
+				else if (locked || operation.hasUnfinishedAdd() || operation.refreshApplied) {
+					// LuCI disables the source button temporarily while its handler runs.
+				if (!disabledBeforeLock.has(button)) disabledBeforeLock.set(button, button.disabled && !button.classList.contains('spinning'));
 					button.disabled = true;
 				}
 				else if (disabledBeforeLock.has(button)) {
@@ -242,7 +246,7 @@ return baseclass.extend({
 		}
 		function runAction(reset) {
 			lockActions();
-			if (blocked() || !actionRoot.isConnected) return;
+			if (blocked() || operation.hasUnfinishedAdd() || !actionRoot.isConnected) return;
 			if (operation.refreshApplied ? reset : !window.confirm(reset
 				? _('Discard all staged wireless changes and radio drafts?')
 				: _('Apply all staged configuration changes? Wireless connections may be interrupted.'))) return;
@@ -314,18 +318,20 @@ return baseclass.extend({
 		section.handleAdd = function(event) {
 			if (event)
 				event.preventDefault();
-			if (blocked() || operation.refreshApplied || !actionRoot.isConnected)
+			if (blocked() || operation.hasUnfinishedAdd() || operation.refreshApplied || !actionRoot.isConnected)
 				return Promise.resolve();
 			return form.GridSection.prototype.handleAdd.call(this, event, nextSectionName('mlo')).catch(function(error) {
 				if (section.map.addedSection != null) {
 					uci.remove('wireless', section.map.addedSection);
 					delete section.map.addedSection;
+					if (operation.changed) operation.changed();
+					else lockActions();
 				}
 				throw error;
 			});
 		};
 		section.renderMoreOptionsModal = function(sectionId, event) {
-			if (blocked() || operation.refreshApplied)
+			if (blocked() || operation.refreshApplied || (operation.hasUnfinishedAdd() && this.map.addedSection !== sectionId))
 				return Promise.resolve();
 			if (this.map.addedSection == sectionId) {
 				uci.set('wireless', sectionId, 'mode', 'ap');
@@ -355,17 +361,26 @@ return baseclass.extend({
 		};
 
 		// Guard native staging entry points without replacing native form semantics.
+		let nativeCancel = section.handleModalCancel;
+		section.handleModalCancel = function(modal, event, isSaving) {
+			if (operation.pending && !isSaving) return Promise.resolve();
+			try { return nativeCancel.apply(this, arguments); }
+			finally {
+				if (operation.changed) operation.changed();
+				else lockActions();
+			}
+		};
 		for (let method of [ 'handleRemove', 'handleModalSave' ]) {
 			let native = section[method];
 			section[method] = function() {
-				if (blocked() || operation.refreshApplied || !operation.acquire()) return Promise.resolve();
+				if (blocked() || (method === 'handleRemove' && operation.hasUnfinishedAdd()) || operation.refreshApplied || !operation.acquire()) return Promise.resolve();
 				let args = arguments;
 				return Promise.resolve().then(() => native.apply(this, args)).finally(() => operation.release());
 			};
 		}
 		let nativeSort = section.handleSort;
 		section.handleSort = function(event) {
-			if (blocked() || operation.refreshApplied || !operation.acquire()) return;
+			if (blocked() || operation.hasUnfinishedAdd() || operation.refreshApplied || !operation.acquire()) return;
 			try { nativeSort.call(this, event); }
 			finally { window.requestAnimationFrame(() => operation.release()); }
 		};

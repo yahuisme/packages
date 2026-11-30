@@ -19,6 +19,33 @@ def isolated_source(directory):
 
 
 class DaemonTest(unittest.TestCase):
+    def test_failed_window_calculation_preserves_previous_sample(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = pathlib.Path(td); (d / 'bin').mkdir()
+            result = d / 'result.json'
+            original = b'{"timestamp":1,"last_ping":5}\n'; result.write_bytes(original)
+            (d / 'bin/ping').write_text('#!/bin/sh\nprintf "round-trip min/avg/max = 10/10/10 ms\\n"\n')
+            (d / 'bin/sleep').write_text('#!/bin/sh\nkill -TERM "$PPID"\n')
+            for p in (d / 'bin').iterdir(): p.chmod(0o755)
+            for awk in ('return 42', 'return 0', "printf '%s\\n' '{broken}|10'; return 0",
+                        "printf '%s\\n' '1 NaN 0.0'; return 0",
+                        "printf '%s\\n' '2 0.00 0.0'; return 0",
+                        "printf '%s\\n' '1 0.00 101.0'; return 0"):
+                with self.subTest(awk=awk):
+                    result.write_bytes(original)
+                    # Let the ping parser run; fail only the window calculation.
+                    (d / 'daemon').write_text(isolated_source(d).replace(
+                        'values=\n', f'''awk() {{
+    case "$1" in -v) {awk};; esac
+    command awk "$@"
+}}
+values=
+''', 1))
+                    run = subprocess.run(['busybox', 'ash', str(d / 'daemon'), 'example.com'], timeout=5)
+                    self.assertEqual(result.read_bytes(), original)
+                    self.assertEqual(run.returncode, 1)
+                    self.assertFalse(list(d.glob('result.json.*')))
+
     def test_failed_publication_preserves_previous_complete_sample(self):
         with tempfile.TemporaryDirectory() as td:
             d = pathlib.Path(td); (d / 'bin').mkdir()
@@ -30,20 +57,21 @@ class DaemonTest(unittest.TestCase):
             source = isolated_source(d)
             # A failing shell write models tmpfs exhaustion, without host devices.
             source = source.replace('values=\n', '''printf() {
-    case "$2" in '{"timestamp":'*) command printf '%s' '{broken'; return 1;; esac
+    case "$1" in '{"timestamp":'*) command printf '%s' '{broken'; return 1;; esac
     command printf "$@"
 }
 values=
 ''', 1)
             (d / 'daemon').write_text(source)
-            subprocess.run(['busybox', 'ash', str(d / 'daemon'), 'example.com'],
-                           env=dict(os.environ, PATH=str(d / 'bin') + ':' + os.environ['PATH']),
-                           timeout=5)
+            run = subprocess.run(['busybox', 'ash', str(d / 'daemon'), 'example.com'],
+                                 env=dict(os.environ, PATH=str(d / 'bin') + ':' + os.environ['PATH']),
+                                 timeout=5)
+            self.assertEqual(run.returncode, 1, 'the injected publisher write failed')
             self.assertEqual(result.read_bytes(), original, 'failed output must not replace last complete sample')
             self.assertFalse(list(d.glob('result.json.*')))
 
     def test_rolling_window_is_bounded_and_preserves_loss(self):
-        for sequence in ([0, 0.125, None, 10, 999.999, None, 25.5], [None]):
+        for sequence in ([0, 0.125, None, 10, 999.999, None, 25.5], [None], ['000.125', '00', '08']):
             with self.subTest(sequence=sequence), tempfile.TemporaryDirectory() as td:
                 d = pathlib.Path(td); (d / 'bin').mkdir()
                 probes = [sequence[i % len(sequence)] for i in range(30)]
@@ -67,7 +95,8 @@ cat "$FIXTURE/result.json" >> "$FIXTURE/windows"
                 windows = [json.loads(line) for line in (d / 'windows').read_text().splitlines()]
                 self.assertEqual(len(windows), len(probes))
                 for i, actual in enumerate(windows):
-                    window = probes[max(0, i - 9):i + 1]; good = [v for v in window if v is not None]
+                    window = [float(v) if v is not None else None for v in probes[max(0, i - 9):i + 1]]
+                    good = [v for v in window if v is not None]
                     self.assertEqual(actual['samples'], len(window))
                     self.assertEqual(actual['received'], len(good))
                     self.assertEqual(actual['last_ping'], window[-1])
@@ -75,7 +104,7 @@ cat "$FIXTURE/result.json" >> "$FIXTURE/windows"
                     mad = sum(abs(v - sum(good) / len(good)) for v in good) / len(good) if good else None
                     self.assertEqual(actual['deviation'], round(mad, 2) if mad is not None else None)
                 retained = [line.split('values=', 1)[1] for line in result.stderr.splitlines() if line.startswith('+ values=')]
-                self.assertLessEqual(max(len(value.split()) for value in retained), 11)
+                self.assertLessEqual(max(len(value.split()) for value in retained), 10)
                 self.assertFalse(list(d.glob('result.json.*')))
 
     def test_daemon_isolated_execution(self):

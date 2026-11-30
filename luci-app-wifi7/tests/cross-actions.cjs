@@ -8,20 +8,69 @@ async function until(fn){for(let i=0;i<500&&!fn();i++)await tick();assert(fn(),'
  if(!mode||mode==='add') {
   const h=await boot();try {
    const post=h.mods.request.post;let release,hold=false;
+   const reply=(req,result)=>({ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result}))});
    h.mods.request.post=async(url,req)=>{
-    if(hold&&req.params[1]==='session')await new Promise(r=>release=r);
-    if(req.params[1]==='uci'&&req.params[2]==='get'&&req.params[3].config==='network')
-     return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,{values:{lan:{'.name':'lan','.type':'interface','.index':0}}}]}))};
+    const [,object,method,p]=req.params;
+    if(hold&&object==='session')await new Promise(r=>release=r);
+    if(object==='uci'&&method==='get'&&p.config==='network')
+     return reply(req,[0,{values:{lan:{'.name':'lan','.type':'interface','.index':0}}}]);
+    if(object==='uci'&&method==='add'){
+     h.calls.push({object,method,params:p});
+     assert.equal(p.config,'wireless');
+     h.db().staged[p.name]={'.name':p.name,'.type':p.type,'.index':3,...p.values};
+     return reply(req,[0,{section:p.name}]);
+    }
     return post(url,req);
    };
    await h.tab(2);await until(()=>h.q('.mlo-map'));
    const section=h.mods.dom.findClassInstance(h.q('.mlo-map')).children[0];hold=true;
-   const adding=section.handleAdd();await until(()=>release);
+   const addButton=()=>h.q('.mlo-map .cbi-section-create .cbi-button-add');
+   addButton().click();await until(()=>release);
    assert(h.save.disabled,'native add modal loading must hold shared operation');
    h.field('radio0','power').value='24';h.save.dispatchEvent(new h.w.Event('click'));
    await tick();assert.equal(h.writes().length,0,'radio cannot save a partially initialized add');
-   release();await adding;assert(!h.save.disabled);assert(h.w.document.querySelector('.wifi7-mlo-modal'));
-   console.log('PASS native add holds through real modal ACL/render');
+   hold=false;release();await until(()=>h.w.document.querySelector('.wifi7-mlo-modal')&&!addButton().classList.contains('spinning'));
+   const pending=section.map.addedSection;
+   assert(pending,'native Add made a temporary section');
+   assert(h.save.disabled,'unfinished Add must block radio Apply even after the modal has rendered');
+   assert(h.q('[data-mlo-action="apply"]').disabled,'unfinished Add must block MLO Apply');
+   h.save.dispatchEvent(new h.w.Event('click'));
+   h.q('[data-mlo-action="apply"]').dispatchEvent(new h.w.Event('click'));
+   await tick();assert.equal(h.writes().length,0,'neither Apply may leak the unvalidated section');
+   const adds=()=>h.calls.filter(c=>c.method==='add').length;
+   const dialog=h.w.document.querySelector('.wifi7-mlo-modal');
+   await section.handleModalSave(h.mods.dom.findClassInstance(section.getActiveModalMap()),{});
+   assert.equal(adds(),0,'invalid Add must not reach native staging');
+   assert(h.save.disabled,'invalid modal Save retains draft protection');
+   dialog.dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+   await until(()=>!section.map.addedSection);
+   assert.equal(h.mods.uci.get('wireless',pending),null,'native Dismiss removes the temporary section');
+   assert(!h.save.disabled,'dismissing the temporary section unblocks Apply');
+   assert(!h.q('[data-mlo-action="apply"]').disabled);
+   assert(!addButton().disabled,'the real Add button is usable after Escape');
+   addButton().click();await until(()=>h.w.document.querySelector('.wifi7-mlo-modal')&&!addButton().classList.contains('spinning'));
+   const dismiss=h.w.document.querySelector('.wifi7-mlo-modal > .button-row > button:first-child');
+   assert.equal(dismiss.textContent,'Dismiss');dismiss.click();
+   await until(()=>!section.map.addedSection);
+   assert(!addButton().disabled,'the real Add button is usable after Dismiss');
+   await h.clickSave();assert.equal(h.db().committed.radio0.txpower,'24');
+   assert(!h.db().committed[pending]);
+   addButton().click();await until(()=>h.w.document.querySelector('.wifi7-mlo-modal')&&!addButton().classList.contains('spinning'));
+   const next=section.map.addedSection;
+   const editor=h.mods.dom.findClassInstance(section.getActiveModalMap());
+   editor.lookupOption('device',next)[0].getUIElement(next).setValue(h.w.Array.of('radio1','radio2'));
+   for (const [key,value] of [['ssid','New MLO'],['key','fixture-password']]) {
+    const input=h.w.document.getElementById('widget.cbid.wireless.'+next+'.'+key);
+    input.value=value;input.dispatchEvent(new h.w.Event('change',{bubbles:true}));
+   }
+   await section.handleModalSave(editor,{});
+   assert.equal(adds(),1);
+   assert.equal(h.db().staged[next].ssid,'New MLO');
+   assert.equal(h.db().committed[next],undefined,'valid modal Save stages, but does not apply');
+   assert(!h.save.disabled);assert(!h.q('[data-mlo-action="apply"]').disabled);
+   h.q('[data-mlo-action="apply"]').click();await until(()=>!h.save.disabled);
+   assert.equal(h.db().committed[next].ssid,'New MLO');
+   console.log('PASS unfinished Add is protected through validation, Escape and native staging/apply');
   }finally{h.w.close();}
  }
  if(!mode||mode==='sort') {

@@ -11,7 +11,7 @@ var saveSettings = rpc.declare({ object: 'luci.airoha_npu', method: 'saveSetting
 var applySettings = rpc.declare({ object: 'luci.airoha_npu', method: 'applySettings', params: ['expected'], expect: { '': {} }, reject: true });
 
 var settingsCSS = '\
-.npu-settings{container-type:inline-size}@container(max-width:600px){.npu-settings .cbi-value:not(.hidden){display:flex;flex-direction:column;align-items:stretch;gap:8px}.npu-settings .cbi-value-title{float:none;width:auto;flex:none;text-align:start;padding:0}.npu-settings .cbi-value-field{width:100%;min-width:0;margin:0;padding:0}.npu-settings .cbi-value select{max-width:100%}}\
+.npu-settings{container-type:inline-size}@container(max-width:600px){.npu-settings .cbi-value:not(.hidden){display:flex;flex-direction:column;align-items:stretch;gap:8px}.npu-settings .cbi-value > .cbi-value-title{float:none;width:auto;flex:none;text-align:start;padding:0}.npu-settings .cbi-value-field{width:100%;min-width:0;margin:0;padding:0}.npu-settings .cbi-value select{max-width:100%}}\
 .npu-settings select,.npu-settings .cbi-input-select{max-width:280px}\
 @media(max-width:640px){.npu-settings select,.npu-settings .cbi-input-select{max-width:100%}}\
 ';
@@ -75,15 +75,19 @@ return view.extend({
 		}
 
 		var settingsState;
+		function supported(pair) {
+			return govList.indexOf(pair.governor) >= 0 && freqList.indexOf(pair.freq) >= 0;
+		}
 		function paintSettingsState() {
 			if (!settingsState) return;
 			var known = saved && saved.result === 'ok' && status && status.cpu_governor && status.cpu_max_freq;
 			var matches = known && baseline.governor === status.cpu_governor && baseline.freq === String(status.cpu_max_freq);
 			settingsState.hidden = !!matches;
 			settingsState.textContent = !known ? _('Settings status unknown.')
+				: !supported(baseline) ? _('Saved settings are no longer supported. Select supported values before saving or applying.')
 				: matches ? '' : _('Settings pending application.');
 		}
-		var m, s, o;
+		var m, s;
 		// NamedSection renders only sections present in the JSON data model.
 		m = new form.JSONMap({ cpu: {} }, _('Airoha SoC Settings'),
 			_('Adjust CPU governor and maximum frequency. Defaults are restored after reboot.'));
@@ -96,17 +100,24 @@ return view.extend({
 			_('Adjust CPU governor policy and maximum scaling frequency.'));
 		s.anonymous = true;
 
-		o = s.option(form.ListValue, 'governor', _('Governor'));
-		govList.forEach(function(v) {
-			o.value(v, governorLabel(v));
-		});
-		o.default = baseline.governor;
-
-		o = s.option(form.ListValue, 'frequency', _('Maximum CPU frequency'));
-		freqList.forEach(function(v) {
-			o.value(v, frequency(Number(v)));
-		});
-		o.default = baseline.freq;
+		function settingOption(name, title, values, label, key) {
+			var option = s.option(form.ListValue, name, title);
+			values.forEach(function(v) { option.value(v, label(v)); });
+			option.default = baseline[key];
+			var renderWidget = option.renderWidget;
+			option.renderWidget = function() {
+				var node = renderWidget.apply(this, arguments), value = baseline[key];
+				if (value && values.indexOf(value) < 0) {
+					// An absent choice would silently select the first supported one.
+					var select = node.querySelector('select');
+					select.appendChild(E('option', { value: value, disabled: true }, [label(value)]));
+					select.value = value;
+				}
+				return node;
+			};
+		}
+		settingOption('governor', _('Governor'), govList, governorLabel, 'governor');
+		settingOption('frequency', _('Maximum CPU frequency'), freqList, function(v) { return frequency(Number(v)); }, 'freq');
 
 		function getVal(name, section) {
 			var opt = m.lookupOption(name, section);
@@ -137,7 +148,7 @@ return view.extend({
 			}
 			var desired = { governor: getVal('governor', 'cpu'), freq: getVal('frequency', 'cpu') };
 			inFlight = Promise.resolve().then(function() {
-				if (govList.indexOf(desired.governor) < 0 || freqList.indexOf(desired.freq) < 0)
+				if (!supported(desired))
 					fail('invalid');
 				return saveSettings(desired.governor, desired.freq);
 			}).then(checked).then(getSettings).then(function(result) {

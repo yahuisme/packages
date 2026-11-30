@@ -62,6 +62,9 @@ function channelChoices(result, radio) {
 		return telemetry.band(f.mhz) === radio.band && !(f.restricted && (!f.flags || f.flags.indexOf('no_ir') !== -1));
 	}) : [];
 }
+function channelDescription(choices) {
+	return choices.length ? _('Channels reported by the driver; current configuration is preserved.') : _('Channel discovery unavailable; only the current setting is preserved.');
+}
 function channelSelect(id, choices, radio) {
 	var labels = Object.create(null);
 	var values = choices.map(function(f) {
@@ -164,7 +167,7 @@ return view.extend({
 				lockControls();
 			});
 			var box = E('div', { 'class': 'cbi-section-node wifi7-settings-card' }, [ E('h4', {}, id + (names[band] ? ' (' + names[band] + ')' : '')),
-				field(_('Enabled'), enabled), field(_('Operating Channel'), channel, choices.length ? _('Channels reported by the driver; current configuration is preserved.') : _('Channel discovery unavailable; only the current setting is preserved.')),
+				field(_('Enabled'), enabled), field(_('Operating Channel'), channel, channelDescription(choices)),
 				field(_('Bandwidth / Mode'), width), field(_('TX Power (dBm)'), power, _('0-%d dBm, leave empty for regulatory auto').format(POWER_MAX)), field(_('Country Code'), country, _('After changing country, apply and reload to refresh permitted channels.')) ]);
 			var powerNotice = E('p', { 'class': 'cbi-section-descr', hidden: true });
 			box.appendChild(powerNotice);
@@ -244,7 +247,7 @@ return view.extend({
 		});
 		var save = E('button', { 'class': 'cbi-button cbi-button-apply', click: function() {
 			lockControls();
-			if (operation.pending || !root.isConnected || !L.hasViewPermission()) return;
+			if (save.disabled || !root.isConnected) return;
 			if (operation.refreshApplied) {
 				if (!operation.acquire()) return;
 				return operation.refreshApplied().catch(warnApplied).finally(function() { operation.release(); });
@@ -344,8 +347,10 @@ return view.extend({
 				if (c.radar && (!preserveDrafts || c.radar.checked === (old.background_radar === '1'))) c.radar.checked = original.background_radar === '1';
 				if (!changedCountry) return;
 				return settled(frequencies(c.id)).then(function(result) {
-					var replacement = channelSelect(c.channel.id, channelChoices(result, original), original);
+					var choices = channelChoices(result, original);
+					var replacement = channelSelect(c.channel.id, choices, original);
 					c.channel.replaceChildren.apply(c.channel, Array.from(replacement.options));
+					text(c.channel.nextElementSibling, channelDescription(choices));
 					// A country change invalidates choices from the old regulatory list.
 				c.channel.value = channelDraft && Array.from(c.channel.options).some(function(o) { return o.value === channelDraft; }) ? channelDraft : original.channel || 'auto';
 				});
@@ -354,7 +359,7 @@ return view.extend({
 		function lockControls() {
 			var readonly = !L.hasViewPermission();
 			var editingLocked = operation.pending || operation.refreshApplied || readonly;
-			save.disabled = operation.pending || readonly;
+			save.disabled = operation.pending || readonly || !!(operation.hasUnfinishedAdd && operation.hasUnfinishedAdd());
 			text(save, operation.refreshApplied ? _('Refresh applied configuration') : _('Save & Apply'));
 			controls.forEach(function(c) {
 				['enabled', 'channel', 'width', 'power', 'country', 'radar'].forEach(function(key) { if (c[key]) c[key].disabled = editingLocked || c.missing; });

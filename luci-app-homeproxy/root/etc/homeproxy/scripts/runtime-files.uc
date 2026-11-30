@@ -145,11 +145,11 @@ export function readLog(dir, name, offset, cursor) {
 		let data = readAt(fd, start, count);
 		if (reset && start > 0 && readAt(fd, start - 1, 1) !== '\n') {
 			const nl = index(data, '\n');
-			if (nl >= 0)
+			if (nl >= 0 && nl < length(data) - 1)
 				data = substr(data, nl + 1);
 			else {
-				// Very long lines are still useful, but do not begin with a
-				// UTF-8 continuation byte from the discarded prefix.
+				// Keep the tail of an oversized last line, even if it ends in a
+				// newline. Do not start on a UTF-8 continuation byte.
 				let skip = 0;
 				while (skip < 3 && (ord(data, skip) & 0xc0) === 0x80)
 					skip++;

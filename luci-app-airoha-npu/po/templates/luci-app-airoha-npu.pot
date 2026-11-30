@@ -148,6 +148,9 @@ msgstr ""
 msgid "The operation failed. Refresh the page and try again."
 msgstr ""
 
+msgid "Saved settings are no longer supported. Select supported values before saving or applying."
+msgstr ""
+
 msgid "The requested value is not supported by the kernel or is invalid."
 msgstr ""
 

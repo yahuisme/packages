@@ -52,7 +52,7 @@ var css = `
 
 
 function number(value, min, max) { return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : null; }
-function text(value) { return typeof value === 'string' ? value : ''; }
+
 function rate(bytes, previous, seconds) {
 	var current = number(bytes, 0, Number.MAX_SAFE_INTEGER), old = number(previous, 0, Number.MAX_SAFE_INTEGER);
 	return current != null && old != null && seconds > 0 && current >= old ? (current - old) * 8 / seconds / 1000000 : null;
@@ -140,7 +140,7 @@ return view.extend({
 				E('dl', { 'class': 'flowsense-port-metric' }, [E('dt', {}, [ _('RX / TX rate') ]), rate]),
 				E('dl', { 'class': 'flowsense-port-metric' }, [E('dt', {}, [ _('RX / TX errors') ]), errors])
 			]);
-			return portRows[device] = { row: row, name: name, badge: badge, speed: speed, rate: rate, errors: errors };
+			return portRows[device] = { row: row, badge: badge, speed: speed, rate: rate, errors: errors };
 		}
 		function ensureSummary() {
 			if (summaryCells) return summaryCells;
@@ -168,7 +168,8 @@ return view.extend({
 
 				data = data && typeof data === 'object' ? data : {};
 				var jitter = data.jitter && typeof data.jitter === 'object' ? data.jitter : null;
-				var ports = Array.isArray(data.interfaces) ? data.interfaces.filter(function(port) { return port && typeof port.device === 'string' && port.device !== 'eth0'; }) : [];
+				var hasPorts = Array.isArray(data.interfaces);
+				var ports = hasPorts ? data.interfaces.filter(function(port) { return port && typeof port.device === 'string' && port.device !== 'eth0'; }) : [];
 				var priority = ['wan', 'lan2', 'lan3', 'lan4'];
 				ports.sort(function(a, b) {
 					var ai = priority.indexOf(a.device), bi = priority.indexOf(b.device);
@@ -176,7 +177,8 @@ return view.extend({
 				});
 				var uptime = number(data.uptime, 0, Number.MAX_SAFE_INTEGER);
 				var seconds = previous && uptime != null && previous.time != null ? uptime - previous.time : null;
-				var totalRx = 0, totalTx = 0, rxOk = 0, txOk = 0, keep = Object.create(null), order = [];
+				var totalRx = 0, totalTx = 0, rxOk = 0, txOk = 0, connected = 0, carrierKnown = hasPorts;
+				var baselines = Object.create(null), order = [];
 				ports.forEach(function(port) {
 					var stats = port.stats && typeof port.stats === 'object' ? port.stats : {};
 					var old = previous && previous.ports[port.device];
@@ -184,8 +186,10 @@ return view.extend({
 					var rx = rate(stats.rx_bytes, old && old.rx_bytes, seconds), tx = rate(stats.tx_bytes, old && old.tx_bytes, seconds);
 					if (rx != null) { totalRx += rx; rxOk++; } if (tx != null) { totalTx += tx; txOk++; }
 					var row = ensurePort(port.device);
-					keep[port.device] = true; order.push(port.device);
-					text(row.name, port.device.toUpperCase());
+					baselines[port.device] = { ifindex: port.ifindex, rx_bytes: stats.rx_bytes, tx_bytes: stats.tx_bytes };
+					order.push(port.device);
+					if (port.carrier === 1 || port.carrier === true) connected++;
+					else if (port.carrier !== 0 && port.carrier !== false) carrierKnown = false;
 					paintBadge(row.badge, port.carrier);
 					text(row.speed, number(port.speed, 0, 1000000) == null ? '—' : port.speed + ' Mbit/s');
 					text(row.rate, formatRate(rx) + ' / ' + formatRate(tx));
@@ -193,20 +197,21 @@ return view.extend({
 				});
 				// Detached ports disappear; unchanged order keeps the DOM untouched.
 				Object.keys(portRows).forEach(function(device) {
-					if (keep[device]) return;
+					if (baselines[device]) return;
 					portRows[device].row.remove();
 					delete portRows[device];
 				});
-				if (order.join() !== portOrder) {
-					portOrder = order.join();
+				var newOrder = order.join();
+				if (newOrder !== portOrder) {
+					portOrder = newOrder;
 					order.forEach(function(device) { interfaces.appendChild(portRows[device].row); });
 				}
 				var cells = ensureSummary();
 				text(cells[0].value, rxOk === ports.length && ports.length ? formatRate(totalRx) : '—');
-				text(cells[0].sub, rxOk + ' / ' + ports.length);
+				text(cells[0].sub, hasPorts ? rxOk + ' / ' + ports.length : _('Data unavailable'));
 				text(cells[1].value, txOk === ports.length && ports.length ? formatRate(totalTx) : '—');
-				text(cells[1].sub, txOk + ' / ' + ports.length);
-				text(cells[2].value, (Array.isArray(data.interfaces) && ports.every(function(port) { return port.carrier === 0 || port.carrier === 1 || typeof port.carrier === 'boolean'; }) ? ports.filter(function(port) { return port.carrier === 1 || port.carrier === true; }).length : '—') + ' / ' + (Array.isArray(data.interfaces) ? ports.length : '—'));
+				text(cells[1].sub, hasPorts ? txOk + ' / ' + ports.length : _('Data unavailable'));
+				text(cells[2].value, (carrierKnown ? connected : '—') + ' / ' + (hasPorts ? ports.length : '—'));
 				text(cells[2].sub, _('Connected / Total'));
 				text(cells[3].value, jitter && number(jitter.last_ping, 0, 60000) != null ? jitter.last_ping + ' ms' : '—');
 				text(cells[3].sub, jitter && number(jitter.loss, 0, 100) != null ? _('Loss') + ': ' + jitter.loss + '%' : _('Probe data unavailable'));
@@ -214,13 +219,13 @@ return view.extend({
 				text(quality_[0], jitter && number(jitter.last_ping, 0, 60000) != null ? jitter.last_ping + ' ms' : _('Probe data unavailable'));
 				text(quality_[1], jitter && number(jitter.deviation, 0, 60000) != null ? jitter.deviation + ' ms' : '—');
 				text(quality_[2], jitter && number(jitter.loss, 0, 100) != null ? jitter.loss + '%' : '—');
-				previous = { time: uptime, ports: Object.create(null) }; ports.forEach(function(port) { previous.ports[port.device] = { ifindex: port.ifindex, rx_bytes: port.stats && port.stats.rx_bytes, tx_bytes: port.stats && port.stats.tx_bytes }; });
-				message.textContent = data.timestamp ? _('Last update') + ': ' + new Date(data.timestamp * 1000).toLocaleTimeString() : _('Data unavailable');
+				previous = { time: uptime, ports: baselines };
+				text(message, data.timestamp ? _('Last update') + ': ' + new Date(data.timestamp * 1000).toLocaleTimeString() : _('Data unavailable'));
 				}
 		function clear() {
 			if (!root.isConnected) return;
 			previous = null;
-			message.textContent = _('Data unavailable; previous readings cleared.');
+			text(message, _('Data unavailable; previous readings cleared.'));
 			ensureSummary().forEach(function(cell) { text(cell.value, '—'); text(cell.sub, _('Data unavailable')); });
 			ensureQuality().forEach(function(cell) { text(cell, '—'); });
 			// Retain known port identities, not their stale telemetry or rate baseline.

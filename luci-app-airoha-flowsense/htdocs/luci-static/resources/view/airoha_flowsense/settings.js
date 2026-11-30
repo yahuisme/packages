@@ -249,7 +249,7 @@ return view.extend({
 		}
 		return m.render().then(function(node) {
 			root = node; root.classList.add('flowsense-settings');
-			root.prepend(E('style', {}, '.flowsense-settings{container-type:inline-size}.flowsense-settings [data-name="target"] input{max-width:100%;box-sizing:border-box}@container(max-width:600px){.flowsense-settings .cbi-value:not(.hidden){display:flex;flex-direction:column;align-items:stretch;gap:8px}.flowsense-settings .cbi-value-title{float:none;width:auto;flex:none;text-align:start;padding:0}.flowsense-settings .cbi-value-field{width:100%;min-width:0;margin:0;padding:0}}'));
+			root.prepend(E('style', {}, '.flowsense-settings{container-type:inline-size}.flowsense-settings [data-name="target"] input{max-width:100%;box-sizing:border-box}@container(max-width:600px){.flowsense-settings .cbi-value:not(.hidden){display:flex;flex-direction:column;align-items:stretch;gap:8px}.flowsense-settings .cbi-value > .cbi-value-title{float:none;width:auto;flex:none;text-align:start;padding:0}.flowsense-settings .cbi-value-field{width:100%;min-width:0;margin:0;padding:0}}'));
 			accelerationKeys.forEach(function(key) { accelerationInputs[key] = root.querySelector('[data-name="' + key + '"] input[type="checkbox"]'); accelerationInputs[key].addEventListener('change', function() { accelerationDirty[key] = true; }); });
 			target = root.querySelector('[data-name="target"] input[type="text"]');
 			target.maxLength = 253;

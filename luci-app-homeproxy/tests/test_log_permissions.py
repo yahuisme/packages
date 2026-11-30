@@ -154,6 +154,20 @@ homeproxy_prepare_runtime && mkdir -p "$RUN_DIR/.reload.pending" && _homeproxy_s
         self.assertTrue(cleared['reset'], 'an explicit clear resets even with an identical new prefix')
         self.assertEqual(cleared['data'], recreated['data'])
 
+    def test_initial_tail_keeps_last_line_when_it_exceeds_the_window(self):
+        os.chown(self.runtime, 0, 0)
+        log = self.runtime / 'homeproxy.log'
+        text = b'header\n' + b'A' * (65536 - 2) + '中'.encode() + b'B' * (65536 - 2) + b'\n'
+        log.write_bytes(text)
+        initial = self.read_rpc('homeproxy', 0)
+        self.assertEqual((initial['status'], initial['reset'], initial['offset']), ('ok', True, len(text)))
+        self.assertEqual(initial['data'], b'B' * (65536 - 2) + b'\n')
+        with log.open('ab') as handle:
+            handle.write(b'next line\n')
+        appended = self.read_rpc('homeproxy', initial['offset'], initial['cursor'])
+        self.assertFalse(appended['reset'])
+        self.assertEqual(appended['data'], b'next line\n')
+
     def test_incremental_rpc_preserves_raw_utf8_across_chunk_boundary(self):
         os.chown(self.runtime, 0, 0)
         log = self.runtime / 'homeproxy.log'

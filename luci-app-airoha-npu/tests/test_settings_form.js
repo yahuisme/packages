@@ -9,7 +9,7 @@ if (!root) throw new Error('Set LUCI_RESOURCE_DIR to trusted upstream LuCI resou
 const source = fs.readFileSync(process.env.NPU_SETTINGS_JS || path.join(__dirname,
  '../htdocs/luci-static/resources/view/airoha_npu/settings.js'), 'utf8');
 
-async function scenario(readonly = false, loadFailure = false, capability = 'present') {
+async function scenario(readonly = false, loadFailure = false, capability = 'present', pending = null) {
  const j = new JSDOM('<!doctype html><div id="maincontent"><div id="view"></div></div>',
   { url: 'http://localhost/cgi-bin/luci/admin/system/npu', runScripts: 'outside-only' });
  const w = j.window;
@@ -30,7 +30,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
   L.require = n => Promise.resolve(mods[n]); L.hasViewPermission = () => !readonly;
   w.E = mods.dom.create.bind(mods.dom);
   mods.uci = { load: async () => {}, loadPackage: async () => {}, get: () => null };
-  const calls = [], notices = [], noticeClasses = []; let rejectSave = false, staged = capability === 'fixed' ? { governor: 'schedutil', freq: '800000' } : null, fault = null;
+  const calls = [], notices = [], noticeClasses = []; let rejectSave = false, staged = capability === 'fixed' ? { governor: 'schedutil', freq: '800000' } : pending, fault = null;
   let holdSave = null;
   const runtime = { cpu_governor: 'performance', cpu_max_freq: 1000000 };
   mods.rpc = { declare: spec => async (...args) => {
@@ -81,6 +81,35 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
   assert(node.querySelector('style'), 'settings style belongs to view root');
   assert.equal(w.document.head.querySelectorAll('style').length, 0, 'no persistent head styles');
   const map = mods.dom.findClassInstance(node);
+  if (pending) {
+   const governor = map.lookupOption('governor', 'cpu')[0];
+   const freq = map.lookupOption('frequency', 'cpu')[0];
+   const state = () => node.querySelector('[data-settings-state]').textContent;
+   const unsupported = 'Saved settings are no longer supported. Select supported values before saving or applying.';
+   assert.equal(governor.formvalue('cpu'), pending.governor, 'unsupported saved governor must not silently select a replacement');
+   assert.equal(freq.formvalue('cpu'), pending.freq, 'unsupported saved frequency must not silently select a replacement');
+   assert.equal(state(), w._(unsupported));
+   if (process.env.NPU_ZH) assert.equal(state(), '已保存的设置不再受支持。请先选择受支持的值，再保存或应用。');
+   const start = calls.length;
+   await assert.rejects(map.save(true));
+   governor.getUIElement('cpu').setValue('schedutil');
+   await assert.rejects(map.save());
+   assert.equal(calls.length, start, 'incomplete replacement cannot save or apply');
+   await map.reset();
+   assert.equal(governor.formvalue('cpu'), pending.governor, 'Reset returns to the actual saved pair');
+   governor.getUIElement('cpu').setValue('schedutil');
+   freq.getUIElement('cpu').setValue('800000');
+   await map.save();
+   assert.deepEqual(staged, { governor: 'schedutil', freq: '800000' });
+   assert.equal(runtime.cpu_governor, 'performance', 'valid replacement Save still stages only');
+   await map.reset();
+   assert.equal(state(), w._('Settings pending application.'));
+   assert.equal(node.querySelector(`option[value="${pending.governor}"]`), null, 'stale governor is no longer offered after reset');
+   assert.equal(node.querySelector(`option[value="${pending.freq}"]`), null, 'stale frequency is no longer offered after reset');
+   await app.handleSaveApply();
+   assert.equal(runtime.cpu_max_freq, 800000);
+   return;
+  }
   function exportDOM(suffix) {
    if (!process.env.NPU_SETTINGS_EXPORT) return;
    for (const input of node.querySelectorAll('input')) input.setAttribute('value', input.value);
@@ -239,6 +268,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
 (async () => {
  await scenario(false, false, 'absent'); await scenario(false, false, 'fixed');
  await scenario(false, false, 'getInfo'); await scenario(false, false, 'getStatus');
+ await scenario(false, false, 'present', { governor: 'ondemand', freq: '900000' });
  await scenario(true); await scenario(false, true); await scenario();
  console.log('PASS real LuCI form: CPU-only controls, RPC defaults, no-op/save/reset, failure and read-only');
 })().catch(e => { console.error(e); process.exitCode = 1; });

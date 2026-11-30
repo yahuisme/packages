@@ -81,6 +81,26 @@ async function retainedChoices() {
   console.log('PASS readback preserves unlisted channel/mode on an unrelated Apply');
  } finally { h.w.close(); }
 }
+async function channelAvailability() {
+ const h = await boot({frequencyFailure:true});
+ try {
+  const country = h.field('radio0', 'country'), channel = h.field('radio0', 'channel');
+  const description = () => channel.nextElementSibling.textContent;
+  assert.equal(description(), 'Channel discovery unavailable; only the current setting is preserved.');
+  h.state.frequencyFailure = false;
+  country.value = 'US'; country.dispatchEvent(new h.w.Event('change'));
+  await h.clickSave();
+  assert([...channel.options].some(o => o.value === '11'), 'country readback discovers the new choices');
+  assert.equal(description(), 'Channels reported by the driver; current configuration is preserved.');
+  h.state.frequencyFailure = true;
+  country.value = '00'; country.dispatchEvent(new h.w.Event('change'));
+  await h.clickSave();
+  assert(![...channel.options].some(o => o.value === '11'), 'old country choices are discarded on discovery failure');
+  assert.equal(channel.value, '13', 'retain the configured channel');
+  assert.equal(description(), 'Channel discovery unavailable; only the current setting is preserved.');
+  console.log('PASS country-dependent channel options and help recover and fail in sync');
+ } finally { h.w.close(); }
+}
 async function mlo() {
  const h = await boot();
  try {
@@ -140,4 +160,4 @@ async function mlo() {
   console.log('PASS MLO applied snapshot, editor choices, unsaved input and shared lock');
  } finally { h.w.close(); }
 }
-(async()=>{ if(process.argv[2]!=='mlo') { await zero(); await retainedChoices(); } if(process.argv[2]!=='zero') await mlo(); })().catch(e => { console.error(e); process.exitCode=1; });
+(async()=>{ if(process.argv[2]!=='mlo') { await zero(); await retainedChoices(); await channelAvailability(); } if(process.argv[2]!=='zero') await mlo(); })().catch(e => { console.error(e); process.exitCode=1; });

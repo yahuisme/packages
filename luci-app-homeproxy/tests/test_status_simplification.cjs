@@ -71,6 +71,10 @@ async function until(check) { const end=performance.now()+3000; while(!check()) 
   assert(viewer().value.endsWith('b'.repeat(2000)),'newest bytes survive the trim');
   assert.equal(viewer().selectionStart,1000-dropped,'a trimmed head shifts the caret by the dropped bytes');
   assert.equal(viewer().value[viewer().selectionStart],'a','the caret keeps its character');
+  h.log.reply=()=>({status:'ok',reset:false,offset:132001,data:'\n'});
+  for(const poll of h.polls)await poll();
+  assert.equal(viewer().value.length,131072,'terminating an oversized line must not empty a populated log');
+  assert(viewer().value.endsWith('b'.repeat(2000)+'\n'));
   h.log.reply=()=>({status:'ok',reset:true,offset:10,data:'after\nclear'});
   for(const poll of h.polls)await poll();
   assert.equal(viewer().value,'after\nclear','a truncated log replaces the buffer instead of appending');

@@ -42,12 +42,35 @@ prepare_instance() {
 	procd_close_instance
 }
 
+# Keep native procd JSON and locking, but report ubus failures hidden by
+# JSON cleanup and namespace restoration in the procd wrapper.
+submit_instance() (
+	local status=1
+	ubus() {
+		command ubus "$@"
+		status=$?
+		return "$status"
+	}
+	procd_close_service "$1"
+	return "$status"
+)
+
 start_service() {
-	prepare_instance && return 0
-	# rc.common would otherwise submit an empty definition and hide the error.
+	START_STATUS=1
+	if prepare_instance; then
+		# rc_procd uses add only when the caller supplies an instance argument.
+		local method=set
+		[ -z "$1" ] || method=add
+		submit_instance "$method"
+		START_STATUS=$?
+	fi
+	# rc.common must neither resubmit nor publish an empty definition on failure.
 	procd_close_service() { :; }
-	service_started() { return 1; }
-	return 1
+	return "$START_STATUS"
+}
+
+service_started() {
+	return "$START_STATUS"
 }
 
 service_triggers() {
