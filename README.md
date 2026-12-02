@@ -41,6 +41,6 @@ make menuconfig
 
 ## 维护
 
-每天香港时间 02:00 检查 GeoIP、GeoSite 和 sing-box 稳定版更新。Dashboard 仅手动更新。
+每日检查 GeoIP、GeoSite 和 sing-box 稳定版更新。Dashboard 仅手动更新。
 
 [本地测试说明](.github/scripts/TESTING.md)
