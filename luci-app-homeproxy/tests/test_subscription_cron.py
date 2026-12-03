@@ -94,6 +94,27 @@ config_get() { eval "$1=\"\${SCHEDULE:-0 */6 * * *}\""; }
         self.assertIn('cron.update', result.stderr)
         self.assertEqual(self.table.read_text(), OTHER + JOB)
 
+    def test_failed_job_append_keeps_previous_crontab_and_can_retry(self):
+        self.table.write_text(OTHER + JOB)
+        result = self.run_cron(r'''
+printf() {
+    if [ "$1" = '%s %s %s\n' ] && [ "$2" = '15 */8 * * *' ]; then
+        command printf '%s' '15 */8'
+        return 1
+    fi
+    command printf "$@"
+}
+configure_subscription_cron 1 '15 */8 * * *'
+''')
+        self.assertNotEqual(result.returncode, 0, 'failed append must not publish a partial crontab')
+        self.assertEqual(self.table.read_text(), OTHER + JOB)
+        self.assertFalse(self.notice.exists())
+        self.assertFalse(list(self.root.glob('.homeproxy-cron.*')))
+        retry = self.run_cron("configure_subscription_cron 1 '15 */8 * * *'")
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(self.table.read_text(), OTHER + JOB.replace('0 */6', '15 */8'))
+        self.assertEqual(self.notice.read_text(), 'root\n')
+
     def test_sync_respects_client_and_auto_update(self):
         for ready, enabled in ((1, 1), (1, 0), (0, 1), (0, 0)):
             with self.subTest(ready=ready, enabled=enabled):

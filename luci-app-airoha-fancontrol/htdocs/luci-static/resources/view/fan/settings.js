@@ -306,7 +306,7 @@ return view.extend({
 			node.addEventListener('change', refresh);
 			refresh();
 			if (typeof ResizeObserver !== 'undefined') {
-				resize = new ResizeObserver(refresh);
+				resize = new ResizeObserver(function() { if (node.isConnected) refresh(); });
 				var svg = node && node.querySelector('.fan-curve-preview svg');
 				if (svg) {
 					resize._fanTarget = svg;
@@ -319,6 +319,8 @@ return view.extend({
 					if (node.isConnected) return;
 					removal.disconnect();
 					resize.disconnect();
+					// A native Save can finish by rendering a new SVG after detach.
+					resize = null;
 				});
 				removal.observe(host, { childList: true });
 			}

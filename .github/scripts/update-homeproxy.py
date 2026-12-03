@@ -31,6 +31,10 @@ def stable_version(release):
     return tag[1:]
 
 
+def version_key(version):
+    return tuple(map(int, version.split('.')))
+
+
 def api(path):
     return json.loads(subprocess.check_output(['gh', 'api', 'repos/SagerNet/' + path]))
 
@@ -215,13 +219,15 @@ def main():
     # now; recover every target before deciding which ones need publication.
     prepare_publication([target/'resources', makefile, readme])
     original = makefile.read_text()
-    version_match = re.search(r'^PKG_UPSTREAM_VERSION:=(.+)$', original, re.M)
+    version_match = re.search(r'^PKG_UPSTREAM_VERSION:=([0-9]+\.[0-9]+\.[0-9]+)$', original, re.M)
     hash_match = re.search(r'^PKG_HASH:=([0-9a-f]{64})$', original, re.M)
     if not version_match or not hash_match:
         raise ValueError('Invalid current sing-box recipe version or hash')
     current = version_match[1]
     latest = api('sing-box/releases/latest')
     version = stable_version(latest)
+    if version_key(version) < version_key(current):
+        raise ValueError(f'Latest sing-box {version} is older than the packaged version {current}')
     source = download(f'https://codeload.github.com/SagerNet/sing-box/tar.gz/v{version}')
     digest = hashlib.sha256(source).hexdigest()
     if version == current and digest != hash_match[1]:

@@ -21,6 +21,12 @@ function settled(promise) {
 function integer(value) {
 	return /^(0|[1-9][0-9]*)$/.test(value || '');
 }
+function countryCode(value) {
+	return (value || '').toUpperCase();
+}
+function countryChanged(control) {
+	return countryCode(control.country.value) !== countryCode(control.original.country);
+}
 function rate(value) {
 	var match = typeof value === 'string' && value.match(/^\s*([\d.]+)\s*Mbit\/s\b/i);
 	var mbits = match ? Number(match[1]) : value && typeof value === 'object' ? value.rate / 1000 : NaN;
@@ -162,10 +168,7 @@ return view.extend({
 			var width = select(prefix + 'width', modes, r.htmode);
 			var power = E('input', { id: prefix + 'power', name: prefix + 'power', type: 'number', min: '0', max: String(POWER_MAX), step: '1', value: r.txpower || '', placeholder: _('Auto'), 'class': 'cbi-input-text wifi7-narrow-input' });
 			var country = E('input', { id: prefix + 'country', name: prefix + 'country', value: r.country || '', maxlength: '2', pattern: '[A-Za-z0-9]{2}', placeholder: _('Auto'), 'class': 'cbi-input-text wifi7-narrow-input' });
-			country.addEventListener('change', function() {
-				channel.value = controls.find(function(c) { return c.id === id; }).original.channel || 'auto';
-				lockControls();
-			});
+
 			var box = E('div', { 'class': 'cbi-section-node wifi7-settings-card' }, [ E('h4', {}, id + (names[band] ? ' (' + names[band] + ')' : '')),
 				field(_('Enabled'), enabled), field(_('Operating Channel'), channel, channelDescription(choices)),
 				field(_('Bandwidth / Mode'), width), field(_('TX Power (dBm)'), power, _('0-%d dBm, leave empty for regulatory auto').format(POWER_MAX)), field(_('Country Code'), country, _('After changing country, apply and reload to refresh permitted channels.')) ]);
@@ -177,7 +180,12 @@ return view.extend({
 				radar.checked = r.background_radar === '1';
 				box.appendChild(field(_('Background Radar'), radar, _('Requires driver support; channel availability checks may still be required.')));
 			}
-			controls.push({ original: Object.assign({}, r), id: id, enabled: enabled, channel: channel, width: width, power: power, country: country, radar: radar, powerNotice: powerNotice });
+			var control = { original: Object.assign({}, r), id: id, enabled: enabled, channel: channel, width: width, power: power, country: country, radar: radar, powerNotice: powerNotice };
+			country.addEventListener('change', function() {
+				if (countryChanged(control)) restoreSelectValue(channel, control.original.channel || 'auto');
+				lockControls();
+			});
+			controls.push(control);
 			settings.appendChild(box);
 		});
 		var firmware = data[1];
@@ -278,11 +286,11 @@ return view.extend({
 				var power = c.power.value;
 				if (power !== '' && power !== c.original.txpower) power = String(c.power.valueAsNumber);
 				var values = { disabled: c.enabled.checked ? '0' : '1', channel: c.channel.value,
-					htmode: c.width.value, txpower: power, country: c.country.value.toUpperCase() };
+					htmode: c.width.value, txpower: power, country: countryCode(c.country.value) };
 				if (c.radar) values.background_radar = c.radar.checked ? '1' : '0';
 				Object.keys(values).forEach(function(key) {
 					var original = c.original[key] || (key === 'disabled' || key === 'background_radar' ? '0' : key === 'channel' ? 'auto' : '');
-					if (key === 'country') original = original.toUpperCase();
+					if (key === 'country') original = countryCode(original);
 					var pending = c.pending && c.pending.has(key);
 					if (values[key] !== original || pending)
 						changes.push({ id: c.id, key: key, value: values[key] === original ? (c.original[key] || '') : values[key] });
@@ -335,7 +343,7 @@ return view.extend({
 				var original = fresh.find(function(r) { return r['.name'] === c.id; });
 				c.missing = !original;
 				if (!original) return;
-				var old = c.original, changedCountry = old.country !== original.country;
+				var old = c.original, changedCountry = countryCode(old.country) !== countryCode(original.country);
 				var channelDraft = preserveDrafts && c.channel.value !== (old.channel || 'auto') ? c.channel.value : null;
 				c.original = Object.assign({}, original);
 				c.pending = null;
@@ -366,7 +374,7 @@ return view.extend({
 				var legacyPower = integer(c.original.txpower) && Number(c.original.txpower) > POWER_MAX;
 				c.powerNotice.hidden = !legacyPower;
 				c.powerNotice.textContent = legacyPower ? _('Existing power outside 0–30 dBm is retained unchanged. Use Wireless to manage it, or enter a new value within this range.') : '';
-				c.channel.disabled = editingLocked || c.missing || c.country.value.toUpperCase() !== (c.original.country || '').toUpperCase();
+				c.channel.disabled = editingLocked || c.missing || countryChanged(c);
 			});
 		}
 

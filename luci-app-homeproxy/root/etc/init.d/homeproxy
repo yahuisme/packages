@@ -424,7 +424,11 @@ configure_subscription_cron() {
 
 	if [ "$enabled" -eq 1 ]; then
 		if validate_cron "$schedule"; then
-			printf '%s %s %s\n' "$schedule" "$HP_DIR/scripts/update_crond.sh" "$CRON_TAG" >> "$tmp"
+			if ! printf '%s %s %s\n' "$schedule" "$HP_DIR/scripts/update_crond.sh" "$CRON_TAG" >> "$tmp"; then
+				rm -f "$tmp"
+				lock -u "$CRON_LOCK"
+				return 1
+			fi
 		else
 			log "Error: invalid client subscription update schedule."
 		fi

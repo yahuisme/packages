@@ -179,9 +179,9 @@ async function tick(ms = 3000) {
   now += 121000; for (const fn of [...timers.values()]) fn(); assert.equal(points().length, 0, 'stalled RPC still expires history');
   assert.equal(node.querySelector('.npu-chart-area').getAttribute('d'), '', 'outage expires filled history');
   assert.equal(node.querySelector('#npu-summary-freq .npu-card-value').textContent, w._('Unknown'));
-  const beforeDetach = calls; node.remove(); await flush(); assert.equal(mods.poll.queue.length, 0); assert.equal(timers.size, 0);
+  const beforeDetach = calls, lateTick = app.pollFn; node.remove(); await flush(); assert.equal(mods.poll.queue.length, 0); assert.equal(timers.size, 0);
   const old = node.innerHTML; release(); await flush(); assert.equal(node.innerHTML, old, 'detached reply ignored');
-  await app.pollFn(); assert.equal(calls, beforeDetach);
+  await lateTick(); assert.equal(calls, beforeDetach);
   held = false; fail = false;
   const again = app.render(await app.load()); w.document.body.append(again); await flush();
   Object.defineProperty(w.document, 'visibilityState', { configurable: true, value: 'hidden' });
@@ -224,6 +224,17 @@ async function tick(ms = 3000) {
   assert(points().includes(recentPoint), 'a forward clock correction must not erase recent history');
   assert.equal(segments(), recentSegments, 'clock corrections must not split healthy samples');
   wallOffset = 0;
+  statusHeld = true; releaseStatus = null; await tick(3000);
+  assert.equal(typeof releaseStatus, 'function');
+  const retiredFrequency = () => again.querySelector('#npu-current').textContent;
+  const beforeReplacement = retiredFrequency(), finishRetired = releaseStatus;
+  // The old DOM may still be connected until the caller replaces it. A
+  // completed RPC must only paint the render that still owns the view.
+  const replacement = app.render([{ soc_compat: 'airoha,test' }, status(), { enabled: true }, ppe()]);
+  assert(again.isConnected, 'positive control: the previous render has not been removed');
+  statusHeld = false; value = 700000; finishRetired(); await flush();
+  assert.equal(retiredFrequency(), beforeReplacement, 'a retired render must ignore its in-flight reply even while connected');
+  again.replaceWith(replacement); await flush();
   ppeHeld = true; await tick(6000);
   const ppeCalls = methodCalls.filter(c => c.method === 'getPpeStatus').length;
   const cpuBefore = methodCalls.filter(c => c.method === 'getStatus').length;
@@ -231,8 +242,8 @@ async function tick(ms = 3000) {
   assert.equal(methodCalls.filter(c => c.method === 'getPpeStatus').length, ppeCalls, 'PPE remains single flight');
   assert.equal(methodCalls.filter(c => c.method === 'getStatus').length, cpuBefore + 2, 'held PPE does not block CPU sampling');
   w.dispatchEvent(new w.Event('pagehide')); assert.equal(mods.poll.queue.length, 0); assert.equal(timers.size, 0);
-  const detached = again.innerHTML; ppeHeld = false; releasePpe(); await flush();
-  assert.equal(again.innerHTML, detached, 'late PPE reply ignored after teardown');
+  const detached = replacement.innerHTML; ppeHeld = false; releasePpe(); await flush();
+  assert.equal(replacement.innerHTML, detached, 'late PPE reply ignored after teardown');
   console.log('PASS real LuCI DOM/RPC/poll: 3s sampling, 120s expiry, missing/invalid data gaps, stalled transport no overlap, detach/pagehide cleanup');
  } finally { w.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

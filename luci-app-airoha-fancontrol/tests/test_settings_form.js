@@ -20,10 +20,14 @@ const w = j.window;
   L.require=n=>Promise.resolve(mods[n]);L.hasViewPermission=()=>true;w.E=mods.dom.create.bind(mods.dom);
   const values={settings:{'.name':'settings','.type':'fancontrol',mode:'auto',curve_preset:'custom',manual_pwm:'127'},custom:{'.name':'custom','.type':'curve'}};
   [[40,54],[50,69],[60,95],[70,199],[80,255]].forEach(([t,p],i)=>{values.custom[`point${i+1}_temp`]=String(t);values.custom[`point${i+1}_pwm`]=String(p);});
+  let holdSet, setStarted;
   mods.rpc={declare:spec=>async(config,section,options)=>{
    if(spec.object==='session')return true;
    if(spec.method==='get')return w.JSON.parse(JSON.stringify(values));
-   if(spec.method==='set')Object.assign(values[section],options);
+   if(spec.method==='set'){
+    if (holdSet) { setStarted(); await holdSet; }
+    Object.assign(values[section],options);
+   }
    return {};
   }};
   function load(n){const text=read(n),deps=[...text.matchAll(/'require ([^';]+)';/g)].map(m=>m[1]);const C=w.Function(...deps.map(d=>d.split(' as ')[1]||d.split('.').at(-1)),text)(...deps.map(d=>mods[d.split(' as ')[0]]));mods[n]=new C();}
@@ -196,10 +200,20 @@ const w = j.window;
    assert.equal(mods.uci.get('fan','settings','mode'),'auto');
    assert.equal(mods.uci.get('fan','settings','curve_preset'),'balanced');
   });
-  const disconnectsBeforeDetach=disconnects;
+  let releaseSet, startSet;
+  holdSet=new Promise(resolve=>{releaseSet=resolve;});
+  const reachedSet=new Promise(resolve=>{startSet=resolve;});
+  setStarted=startSet;
+  map.lookupOption('mode','settings')[0].getUIElement('settings').setValue('manual');
+  const lateSave=map.save();
+  await Promise.race([reachedSet, lateSave.then(()=>assert.fail('Save must reach the held UCI write'))]);
+  const disconnectsBeforeDetach=disconnects, observationsBeforeDetach=observed.length;
   node.remove();assert.equal(w.document.querySelectorAll('.fan-settings style').length,0);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(disconnects,disconnectsBeforeDetach+1,'detach disposes the final resize observer');
+  releaseSet();await lateSave;
+  assert.equal(values.settings.mode,'manual','an already-dispatched Save still completes');
+  assert.equal(observed.length,observationsBeforeDetach,'a late native Save must not observe a new detached SVG');
   console.log('PASS real LuCI settings: custom section, ten widgets, defaults, fixed PWM, live valid/invalid curve, local style cleanup');
  } finally {j.window.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

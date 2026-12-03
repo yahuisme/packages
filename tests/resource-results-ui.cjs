@@ -55,6 +55,11 @@ const watchdog = setTimeout(() => { console.error('UI test timed out'); process.
   await settle({status:1,resources:[{type:'geoip_cn',status:3},{type:'geosite_cn',status:1},{type:'dashboard',status:0}]});
   expect(0,'已是最新版本','success'); expect(1,'更新失败','error'); expect(2,'已更新','success');
   await map.reset(); expect(0,'已是最新版本','success'); expect(1,'更新失败','error');
+  // A staging failure can terminate the transaction before the second rule is visited.
+  h.button('Update resources').click(); await tick();
+  await settle({status:1,resources:[{type:'geoip_cn',status:1}]});
+  expect(0,'更新失败','error'); expect(1,'更新失败','error'); expect(2,'');
+  await map.reset(); expect(1,'更新失败','error');
   click(2,1); await tick();
   [...h.w.document.querySelectorAll('.modal button')].find(b=>b.textContent===h.w._('Remove')).click();
   await tick(); await settle({status:3}); expect(2,h.w._('Not installed'));
@@ -131,14 +136,27 @@ const watchdog = setTimeout(() => { console.error('UI test timed out'); process.
   expect(0,h.w._('Status unavailable'),'neutral');assert.equal(starts,1,'outage/reset/reentry never starts a second worker');
   statusPending.resolve({state:'running'});
   await until(()=>result(0).textContent===h.w._('Updating…'),'running reply clears unavailable state');
-  expect(0,h.w._('Updating…'),'pending');expect(1,h.w._('Updating…'),'pending');
-  visibility('hidden');await sleep(70);assert.equal(polls,4,'hide cancels the queued next read');
-  visibility('visible');
+  expect(0,h.w._('Updating…'),'pending');expect(1,h.w._('Updating…'),'pending');expect(2,'');
   await until(()=>polls===5,'running job continues');
+  const unchanged = [result(0), result(1)];
+  const textNodes = unchanged.map(node=>node.firstChild);
+  let mutations=0;
+  const observer=new h.w.MutationObserver(records=>{mutations+=records.length;});
+  for (const node of unchanged) observer.observe(node,{childList:true,attributes:true});
+  try {
+   statusPending.resolve({state:'running'});
+   await until(()=>polls===6,'next poll follows unchanged running reply');
+   assert.equal(mutations,0,'an identical running reply must not repaint live results');
+   unchanged.forEach((node,i)=>assert.equal(node.firstChild,textNodes[i]));
+  } finally { observer.disconnect(); }
+  statusPending.resolve({state:'running'});await tick();visibility('hidden');
+  await sleep(70);assert.equal(polls,6,'hide cancels the queued next read');
+  visibility('visible');
+  await until(()=>polls===7,'running job resumes');
   statusPending.resolve({state:'done',status:0,resources:[{type:'geoip_cn',status:0},{type:'geosite_cn',status:3}]});
   await until(()=>[...h.root().querySelectorAll('.hp-resources button')].every(b=>!b.disabled),'terminal evidence unlocks');
   expect(0,'已更新','success');expect(1,'已是最新版本','success');expect(2,'');
-  assert.equal(starts,1);assert.equal(polls,5);assert.equal(detached.innerHTML,detachedHTML,'detached route is not repainted after reentry');
+  assert.equal(starts,1);assert.equal(polls,7);assert.equal(detached.innerHTML,detachedHTML,'detached route is not repainted after reentry');
   console.log('PASS native resource lifecycle: manual pending, hidden/leave pause, held status across reset, Chinese neutral read failures, same-job reentry/offline recovery, terminal-only unlock');
   assert.equal(notifications,0); assert([...h.root().querySelectorAll('.hp-resources button')].every(b=>!b.disabled));
   assert.equal(h.root().querySelectorAll('.hp-resource-version').length,3,'version text has a scoped shrinkable wrapping container');

@@ -101,6 +101,27 @@ async function channelAvailability() {
   console.log('PASS country-dependent channel options and help recover and fail in sync');
  } finally { h.w.close(); }
 }
+async function countryAndChannelDraft() {
+ const h = await boot();
+ try {
+  const country = h.field('radio1', 'country'), channel = h.field('radio1', 'channel');
+  channel.value = '36';
+  country.value = 'au'; country.dispatchEvent(new h.w.Event('change'));
+  assert.equal(channel.value, '36', 'a case-only edit of the country must not discard the channel draft');
+  assert(!channel.disabled);
+  await h.clickSave();
+  assert.equal(h.db().committed.radio1.channel, '36');
+  assert.equal(h.db().committed.radio1.country, 'AU');
+  channel.value = '104';
+  country.value = 'US'; country.dispatchEvent(new h.w.Event('change'));
+  assert.equal(channel.value, '36', 'a genuinely different country invalidates the old channel draft');
+  assert(channel.disabled);
+  await h.clickSave();
+  assert.equal(h.db().committed.radio1.country, 'US');
+  assert.equal(h.db().committed.radio1.channel, '36');
+  console.log('PASS channel drafts are preserved only for an unchanged regulatory country');
+ } finally { h.w.close(); }
+}
 async function mlo() {
  const h = await boot();
  try {
@@ -160,4 +181,4 @@ async function mlo() {
   console.log('PASS MLO applied snapshot, editor choices, unsaved input and shared lock');
  } finally { h.w.close(); }
 }
-(async()=>{ if(process.argv[2]!=='mlo') { await zero(); await retainedChoices(); await channelAvailability(); } if(process.argv[2]!=='zero') await mlo(); })().catch(e => { console.error(e); process.exitCode=1; });
+(async()=>{ if(process.argv[2]!=='mlo') { await zero(); await retainedChoices(); await channelAvailability(); await countryAndChannelDraft(); } if(process.argv[2]!=='zero') await mlo(); })().catch(e => { console.error(e); process.exitCode=1; });

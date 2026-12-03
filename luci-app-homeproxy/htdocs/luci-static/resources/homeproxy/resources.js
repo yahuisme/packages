@@ -94,8 +94,9 @@ function getResources(o, types) {
 		if (root.isConnected) root.replaceWith(fresh);
 	});
 	const setResourceResult = (type, text, status) => {
+		const previous = state.results[type];
+		if (previous?.text === text && previous.status === status) return;
 		state.results[type] = { text, status };
-		if (!root || root.isConnected) paintResult(type, text, status);
 		state.views.forEach((view) => {
 			if (view.connected()) view.paintResult(type, text, status);
 		});
@@ -103,8 +104,8 @@ function getResources(o, types) {
 	const paintResult = (type, text, status) => {
 		const element = resourceResults[type];
 		if (!element) return;
-		element.textContent = text;
-		element.dataset.status = status;
+		if (element.textContent !== text) element.textContent = text;
+		if (element.dataset.status !== status) element.dataset.status = status;
 	};
 	const showResult = (type, res, action) => {
 		let text, status = 'error';
@@ -139,17 +140,18 @@ function getResources(o, types) {
 		report(_('Updating…'), 'pending');
 		return L.resolveDefault(scope === 'status' ? Promise.resolve({}) :
 			scope === 'dashboard' ? callDashboard(action === 'remove' ? 'remove' : 'update') : callResUpdate(scope), {}).then((res) => waitResourceTask(res, report)).then((res) => {
-			if (scope === 'manual' && Array.isArray(res.resources) && res.resources.length) {
-				res.resources.forEach((item) => {
-					if (item && resources.some((r) => r.type === item.type))
-						showResult(item.type, Object.assign({}, item, {
-							apply_failed: res.apply_failed, rollback_failed: res.rollback_failed
-						}));
-				});
+			if (scope === 'manual') {
+				const missing = new Set(targets);
+				for (const item of Array.isArray(res.resources) ? res.resources : []) {
+					if (!item || !resources.some((r) => r.type === item.type)) continue;
+					missing.delete(item.type);
+					showResult(item.type, { ...item, apply_failed: res.apply_failed, rollback_failed: res.rollback_failed });
+				}
+				// A terminal job can stop before visiting every rule. No evidence for a
+				// required rule means failure (or busy), not a lingering progress message.
+				missing.forEach((type) => showResult(type, { ...res, status: res.status === 2 ? 2 : 1 }));
 			} else {
-				// No per-item evidence (e.g. lock/transport failure): never claim success.
-				targets.forEach((type) => showResult(type, scope === 'manual' ?
-					{ status: res.status === 2 ? 2 : 1, apply_failed: res.apply_failed, rollback_failed: res.rollback_failed } : res, action));
+				targets.forEach((type) => showResult(type, res, action));
 			}
 			// Invalidate reads begun before this transaction settled, including detached
 			// widgets still being rendered by a concurrent native Map.reset().
@@ -229,7 +231,7 @@ function getResources(o, types) {
 			const result = E('span', { 'class': 'hp-resource-result', 'aria-live': 'polite' }, []);
 			resourceResults[resource.type] = result;
 			const saved = state.results[resource.type];
-			if (saved) setResourceResult(resource.type, saved.text, saved.status);
+			if (saved) paintResult(resource.type, saved.text, saved.status);
 
 			return [
 				source ? E('a', { 'href': source, 'target': '_blank', 'rel': 'noreferrer noopener' }, [ resource.name ]) : resource.name,

@@ -20,8 +20,16 @@ source+=`(async()=>{
  edit('partial.example');failure='monitor';await mods.app.handleSaveApply();
  assert.equal(staged.target,'partial.example');assert.equal(staged.hardware,-1);
  failure='';await mods.app.handleSaveApply();assert.equal(staged,null);
- overviewError=true;await remount();assert(input('target').disabled);assert(!input('hardware').disabled);
- overviewError=false;await remount();
+ overviewError=true;notification=null;await remount();assert(input('target').disabled);assert(!input('hardware').disabled);
+ const monitorRetry=notification?.querySelector('button');assert(monitorRetry,'an unavailable initial monitor offers recovery without a full page reload');
+ assert.match(notification.textContent,/current configuration/);
+ const hardwareDraft=!input('hardware').checked;
+ input('hardware').checked=hardwareDraft;input('hardware').dispatchEvent(new w.Event('change'));
+ overviewError=false;before=calls.length;monitorRetry.click();await settle();await settle();
+ assert.deepEqual(calls.slice(before),['getSettings','getAcceleration']);
+ assert(!input('target').disabled);assert.equal(input('target').value,'partial.example');
+ assert.equal(input('hardware').checked,hardwareDraft,'monitor recovery must preserve an editable acceleration draft');
+ await mods.app.handleReset();assert.equal(input('hardware').checked,!hardwareDraft);
  // Pending failure must still carry independently observed monitor into readback.
  const post=mods.request.post;let reads=0;
  mods.request.post=async(url,req)=>{
@@ -73,15 +81,48 @@ source+=`(async()=>{
   assert(input('target').disabled,'recovery does not grant permission');writable=true;
  }
  const description=()=>root.querySelector('[data-name="hardware"] .cbi-value-description');
- accelerationError=true;await remount();
+ accelerationError=true;notification=null;await remount();
  assert(input('hardware').disabled && input('hardware').indeterminate);
  assert.equal(description()?.textContent,'Unknown');
- accelerationError=false;await mods.app.refreshSettings();
+ const accelerationRetry=notification?.querySelector('button');assert(accelerationRetry,'an unavailable initial acceleration read offers recovery');
+ edit('draft-during-outage.example');
+ const enabledDraft=!input('enabled').checked;
+ input('enabled').checked=enabledDraft;input('enabled').dispatchEvent(new w.Event('change'));
+ accelerationError=false;before=calls.length;accelerationRetry.click();await settle();await settle();
+ assert.deepEqual(calls.slice(before),['getSettings','getAcceleration']);
+ assert.equal(input('target').value,'draft-during-outage.example','acceleration recovery must preserve the probe draft');
+ assert.equal(input('enabled').checked,enabledDraft);
+ await mods.app.handleReset();assert.equal(input('target').value,'unverified-save.example');
  assert(!input('hardware').disabled && !input('hardware').indeterminate);
  assert(!description(),'successful read removes the old Unknown description');
  accelerationError=true;await mods.app.refreshSettings();
  assert(input('hardware').disabled && input('hardware').indeterminate);
  assert.equal(description()?.textContent,'Unknown','a failed refresh shows the same inline state as a failed initial read');
+ // An object reply is not necessarily a complete acceleration read.
+ accelerationError=false;staged=null;
+ const knownHardware={supported:true,enabled:true,configured:true};
+ accelerationSample.hardware={...knownHardware,enabled:null};
+ accelerationSample.ap={supported:false,enabled:null,configured:null};
+ notification=null;await remount();
+ assert(input('hardware').disabled && input('hardware').indeterminate);
+ assert.match(notification?.textContent || '',/current configuration/);
+ notification.querySelector('button').click();await settle();await settle();
+ assert.match(notification.textContent,/current configuration/,'a partial refresh must not announce full recovery');
+ assert(input('hardware').disabled);
+ accelerationSample.hardware=knownHardware;
+ before=calls.length;notification.querySelector('button').click();await settle();await settle();
+ assert.deepEqual(calls.slice(before),['getSettings','getAcceleration']);
+ assert.match(notification.textContent,/Current state refreshed/);
+ assert(!input('hardware').disabled && input('ap').disabled,'explicit unsupported does not block recovery');
+ // Refresh must merge untouched monitor fields with the new committed state.
+ sample.monitor={target:'raid.example',enabled:true};
+ accelerationError=true;notification=null;await remount();edit('draft-only.example');
+ sample.monitor={target:'raid.example',enabled:false};
+ accelerationError=false;notification.querySelector('button').click();await settle();await settle();
+ assert.equal(input('target').value,'draft-only.example');
+ assert.equal(input('enabled').checked,false,'a draft target must not retain the stale enabled flag');
+ await mods.app.handleSaveApply();
+ assert.deepEqual(sample.monitor,{target:'draft-only.example',enabled:false});
  writable=false;await remount();before=calls.length;await mods.app.handleSaveApply();await mods.app.handleReset();assert.equal(calls.length,before);
  assert(input('target').disabled);assert.equal(count('getOverview') + count('getTelemetry'),0);assert.equal(polls.size,0);
  console.log('PASS Settings committed monitor reuse, RPC counts, Save/Reset/reload, Apply/partial retry, unknown/readonly and pending-error readback');w.close();

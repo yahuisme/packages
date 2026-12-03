@@ -137,6 +137,19 @@ class CoreUpdate(unittest.TestCase):
             self.assertEqual((makefile.read_bytes(), readme.read_bytes()), before)
             self.assertEqual(resources.joinpath('fixture').read_text(), 'new')
 
+    def test_older_latest_release_cannot_downgrade_the_recipe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, makefile, resources, readme, _ = self.fixture(directory)
+            targets = (makefile, resources / 'fixture', readme)
+            before = tuple(path.read_bytes() for path in targets)
+            with patch('sys.argv', ['update-homeproxy.py', '--root', str(root)]), \
+                 patch.object(updater, 'api', return_value={'tag_name': 'v1.9.99', 'draft': False, 'prerelease': False}), \
+                 patch.object(updater, 'download', side_effect=AssertionError('older core must not be fetched')) as download:
+                with self.assertRaisesRegex(ValueError, r'1\.9\.99 is older than.*1\.14\.4'):
+                    updater.main()
+                download.assert_not_called()
+            self.assertEqual(tuple(path.read_bytes() for path in targets), before)
+
     def test_matching_installed_blobs_skip_binary_download_and_publication(self):
         for changed in (False, True):
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:

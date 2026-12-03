@@ -55,7 +55,7 @@ return view.extend({
 		initial = Array.isArray(initial) ? initial[0] : initial;
 		var root, target, enabled, accelerationInputs = {}, accelerationState = initialAcceleration || {};
 		var accelerationDescriptions = {};
-		var accelerationSaving = false, dirty = false, accelerationDirty = {}, completed = null;
+		var accelerationSaving = false, monitorDirty = {}, accelerationDirty = {}, completed = null;
 		function remaining(pending) {
 			if (!pending || !completed) return pending;
 			pending = Object.assign({}, pending);
@@ -85,6 +85,9 @@ return view.extend({
 		function editable(key) {
 			var state = accelerationState[key];
 			return state && state.supported === true && typeof state.enabled === 'boolean' && typeof state.configured === 'boolean';
+		}
+		function accelerationReadable() {
+			return accelerationKeys.every(function(key) { return accelerationState[key].supported === false || editable(key); });
 		}
 		function lockAcceleration() {
 			accelerationKeys.forEach(function(key) { accelerationInputs[key].disabled = accelerationSaving || !settingsReady || !L.hasViewPermission() || !editable(key); });
@@ -117,13 +120,14 @@ return view.extend({
 		}
 		self.resetSettings = function() {
 			if (!root.isConnected || !L.hasViewPermission() || settingsBusy() || !settingsReady) return;
-			dirty = false; accelerationDirty = {};
+			monitorDirty = {}; accelerationDirty = {};
 			paintAcceleration(accelerationState, true);
 			paintMonitor();
 		};
 		function paintMonitor() {
-			if (!dirty) {
+			if (!monitorDirty.target)
 				target.value = monitorState ? baseline && baseline.enabled !== -1 ? baseline.target : monitorState.target : '';
+			if (!monitorDirty.enabled) {
 				enabled.checked = !!(monitorState && (baseline && baseline.enabled !== -1 ? baseline.enabled === 1 : monitorState.enabled));
 				enabled.indeterminate = !monitorState;
 			}
@@ -147,11 +151,13 @@ return view.extend({
 			return self.load().then(function(data) {
 				if (!root.isConnected) return;
 				var ready = !!(data[0] && data[0].success === true);
+				// A partial read can be retried while the other group is editable.
+				// Preserve its drafts, but not after an unverified Save/Apply.
+				if (!settingsReady || !ready) { monitorDirty = {}; accelerationDirty = {}; }
 				settingsReady = ready;
 				baseline = ready ? remaining(data[0].pending) : null;
-				dirty = false; accelerationDirty = {};
-				paint(data[0]); paintAcceleration(data[1], true);
-				if (!ready || !monitorState || !data[1])
+				paint(data[0]); paintAcceleration(data[1], false);
+				if (!ready || !monitorState || !accelerationReadable())
 					warnRead(data[0]);
 				else ui.addNotification(null, E('p', {}, _('Current state refreshed.')), 'info');
 			}).finally(function() { accelerationSaving = false; if (root.isConnected) lockAcceleration(); });
@@ -199,7 +205,7 @@ return view.extend({
 				if (!result || result.success !== true || !result.pending || !Object.keys(desired).every(function(key) { return result.pending[key] === desired[key]; }))
 					fail(result && result.error ? settingsError(result.error) : _('Unable to verify saved settings.'));
 				settingsReady = true;
-				baseline = result.pending; dirty = false; accelerationDirty = {};
+				baseline = result.pending; monitorDirty = {}; accelerationDirty = {};
 				if (!apply) { ui.addNotification(null, E('p', {}, _('Settings saved; not yet applied.')), 'info'); return; }
 				if (!root.isConnected || !L.hasViewPermission()) fail(_('Unable to save settings.'));
 				settingsReady = false;
@@ -245,6 +251,7 @@ return view.extend({
 		};
 		function paint(data) {
 			monitorState = data && data.monitor && validTarget(data.monitor.target) && typeof data.monitor.enabled === 'boolean' ? data.monitor : null;
+			if (!monitorState) monitorDirty = {};
 			paintMonitor();
 		}
 		return m.render().then(function(node) {
@@ -254,9 +261,10 @@ return view.extend({
 			target = root.querySelector('[data-name="target"] input[type="text"]');
 			target.maxLength = 253;
 			enabled = root.querySelector('[data-name="enabled"] input[type="checkbox"]');
-			target.addEventListener('input', function() { dirty = true; }); enabled.addEventListener('change', function() { dirty = true; });
+			target.addEventListener('input', function() { monitorDirty.target = true; });
+			enabled.addEventListener('change', function() { monitorDirty.enabled = true; });
 			paint(initial); paintAcceleration(initialAcceleration, true);
-			if (!settingsReady) warnRead(saved);
+			if (!settingsReady || !monitorState || !accelerationReadable()) warnRead(saved);
 			return root;
 		});
 	}

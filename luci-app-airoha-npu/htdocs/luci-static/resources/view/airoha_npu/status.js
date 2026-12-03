@@ -57,7 +57,6 @@ return view.extend({
 		var flow = data[2] || {};
 		var ppe = data[3] || {};
 		self.cleanup();
-		self.active = true;
 
 		var cards = {
 			freq: { val: E('span', { 'class': 'npu-card-value' }, '—'), sub: E('span', { 'class': 'npu-card-sub' }, '—') },
@@ -273,43 +272,47 @@ return view.extend({
 		sample(status);
 
 		var statusPending = false, flowPending = false, ppePending = false;
-		self.pollFn = function() {
-			if (!self.active || !page.isConnected || document.visibilityState === 'hidden') return;
+		function ownsPage() { return self.pollFn === refresh && page.isConnected; }
+
+		function refresh() {
+			if (!ownsPage() || document.visibilityState === 'hidden') return;
 			var now = performance.now();
 			// Do not give LuCI poll any of these promises: it would block this
 			// whole callback until settlement. Each source owns its single flight.
 			if (!flowPending && now - lastFlowRequest >= 6000) {
 				lastFlowRequest = now; flowPending = true;
 				getFlow().catch(function() { return null; }).then(function(f) {
-					if (!self.active || !page.isConnected) return;
+					if (!ownsPage()) return;
 					updateFlow(f);
 				}).finally(function() { flowPending = false; });
 			}
 			if (!ppePending && now - lastPpeRequest >= 6000) {
 				lastPpeRequest = now; ppePending = true;
 				getPpe().catch(function() { return null; }).then(function(p) {
-					if (!self.active || !page.isConnected) return;
+					if (!ownsPage()) return;
 					updatePpe(p);
 				}).finally(function() { ppePending = false; });
 			}
 			if (statusPending || now - lastRequest < 3000) return;
 			lastRequest = now; statusPending = true;
 			getStatus().catch(function() { return null; }).then(function(s) {
-				if (!self.active || !page.isConnected) return;
+				if (!ownsPage()) return;
 				updateStatus(s); sample(s);
 			}).finally(function() { statusPending = false; });
-		};
+		}
+		self.pollFn = refresh;
 		// Age the window even if a transport stalls; no synthetic samples.
-		self.chartTimer = window.setInterval(drawChart, 1000);
+		self.chartTimer = window.setInterval(function() { if (ownsPage()) drawChart(); }, 1000);
 		self.onHide = function(event) {
 			// A cached document resumes its existing timers; do not tear down the
 			// view on a back/forward cache transition. Hidden ticks already do no work.
-			if (!event.persisted) self.cleanup();
+			if (!event.persisted && self.pollFn === refresh) self.cleanup();
 		};
 		window.addEventListener('pagehide', self.onHide);
 
 		var mounted = false;
 		self.observer = new MutationObserver(function() {
+			if (self.pollFn !== refresh) return;
 			if (page.isConnected && !mounted) {
 				mounted = true;
 				drawChart();
@@ -321,7 +324,7 @@ return view.extend({
 		self.observer.observe(document.getElementById('view') || document.body, { childList: true });
 		// Container changes (including sidebar changes) need no telemetry tick.
 		self.onResize = function() {
-			if (self.active && page.isConnected) drawChart();
+			if (ownsPage()) drawChart();
 		};
 		if (typeof ResizeObserver !== 'undefined') {
 			self.resizeObserver = new ResizeObserver(self.onResize);
@@ -336,16 +339,18 @@ return view.extend({
 	},
 
 	cleanup: function() {
-		this.active = false;
 		if (this.chartTimer != null) window.clearInterval(this.chartTimer);
 		this.chartTimer = null;
 		if (this.pollFn) poll.remove(this.pollFn);
+		this.pollFn = null;
 		if (this.observer) this.observer.disconnect();
+		this.observer = null;
 		if (this.resizeObserver) this.resizeObserver.disconnect();
 		this.resizeObserver = null;
 		if (this.onResize) window.removeEventListener('resize', this.onResize);
 		this.onResize = null;
 		if (this.onHide) window.removeEventListener('pagehide', this.onHide);
+		this.onHide = null;
 	},
 
 	handleSave: null,
