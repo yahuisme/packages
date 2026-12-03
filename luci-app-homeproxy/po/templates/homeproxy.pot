@@ -845,10 +845,6 @@ msgstr ""
 msgid "Generate"
 msgstr ""
 
-#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/status.js:40
-msgid "GitHub"
-msgstr ""
-
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/client.js:358
 msgid "Global"
 msgstr ""
@@ -1142,10 +1138,6 @@ msgstr ""
 
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:533
 msgid "Invalid response"
-msgstr ""
-
-#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/status.js:38
-msgid "JD"
 msgstr ""
 
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/client.js:875

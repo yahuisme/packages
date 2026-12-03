@@ -142,6 +142,19 @@ function explicitSharePort(uri, fallback) {
 	return match ? match[1] : fallback;
 }
 
+// Match the VMess subscription importer's alias precedence and secure default.
+function parseVmessInsecure(...values) {
+	for (let value of values) {
+		if (typeof value === 'string')
+			value = value.trim().toLowerCase();
+		if ([true, 1, '1', 'true', 'yes'].includes(value))
+			return '1';
+		if ([false, 0, '0', 'false', 'no'].includes(value))
+			return '0';
+	}
+	return '0';
+}
+
 function parseShareLink(uri, features) {
 	let config, url, params;
 
@@ -461,16 +474,21 @@ function parseShareLink(uri, features) {
 			 * 	return null;
 			 */
 
+			if ((typeof uri.port !== 'number' && typeof uri.port !== 'string') ||
+			    !/^\d+$/.test(String(uri.port)) || Number(uri.port) < 1 || Number(uri.port) > 65535)
+				return null;
+
 			config = {
 				label: uri.ps,
 				type: 'vmess',
 				address: uri.add,
-				port: uri.port,
+				port: String(uri.port),
 				uuid: uri.id,
-				vmess_alterid: uri.aid,
+				vmess_alterid: uri.aid == null ? null : String(uri.aid),
 				vmess_encrypt: uri.scy || 'auto',
 				transport: (uri.net !== 'tcp') ? uri.net : null,
 				tls: uri.tls === 'tls' ? '1' : '0',
+				tls_insecure: uri.tls === 'tls' ? parseVmessInsecure(uri.allowInsecure, uri.insecure) : '0',
 				tls_sni: uri.sni || uri.host,
 				tls_alpn: uri.alpn ? uri.alpn.split(',') : null,
 				tls_utls: features.with_utls ? uri.fp : null,

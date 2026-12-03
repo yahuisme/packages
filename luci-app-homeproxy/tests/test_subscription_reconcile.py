@@ -489,6 +489,33 @@ config node '{NODE}'
         self.assertEqual(repeated['after'], state['after'])
         self.assertFalse(any(call[0] in ('set', 'delete', 'commit') for call in repeated['calls']))
 
+    def test_vmess_partial_rename_matches_legacy_secure_default_but_not_insecure(self):
+        import base64
+
+        def link(label, **flags):
+            data = dict(v='2', ps=label, add='vmess.example', port=443,
+                        id='11111111-1111-4111-8111-111111111111', aid=0, net='tcp', tls='tls', **flags)
+            return 'vmess://' + base64.b64encode(json.dumps(data).encode()).decode() + '\n'
+
+        def feed(*lines):
+            return base64.b64encode(''.join(lines).encode()).decode()
+
+        node_id = hashlib.md5((GROUP + ':original').encode()).hexdigest()
+        seed = self.run_native(feed(link('original')), original=f"config config 'config'\n option main_node '{node_id}'\n")
+        self.assertEqual(seed['result'].returncode, 0, seed['result'].stderr)
+        self.assertEqual(seed['sections'][node_id]['tls_insecure'], '0')
+        original = '\n'.join(line for line in seed['after'].split('\n') if 'option tls_insecure ' not in line)
+        invalid = 'trojan://broken.example:443\n'
+        partial = self.run_native(feed(link('renamed'), invalid), original=original)
+        self.assertEqual(partial['result'].returncode, 3, partial['result'].stderr)
+        self.assertEqual(set(partial['sections']), {'config', node_id})
+        self.assertEqual(partial['sections'][node_id]['label'], 'renamed')
+        self.assertEqual(partial['sections']['config']['main_node'], node_id)
+        changed = self.run_native(feed(link('insecure', allowInsecure=True), invalid), original=original)
+        self.assertEqual(changed['result'].returncode, 1, changed['result'].stderr)
+        self.assertIn('incomplete response contains unmatched nodes', changed['result'].stderr)
+        self.assertEqual(changed['after'], original)
+
     def test_partial_rename_preserves_active_urltest_selection(self):
         seed = self.run_native(GOOD, original="config config 'config'\n option main_node 'nil'\n")
         self.assertEqual(seed['result'].returncode, 0, seed['result'].stderr)

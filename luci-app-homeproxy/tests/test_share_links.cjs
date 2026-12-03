@@ -5,6 +5,26 @@ const helper = fs.readFileSync(path.join(__dirname, '../htdocs/luci-static/resou
 const hp = new Function('return ({' + helper.slice(helper.indexOf('\tdecodeBase64Str(str)'), helper.indexOf('\tgetBuiltinFeatures()')) + '});')();
 const parse = new Function('hp', '_', src.slice(src.indexOf('function normalizeHysteriaHoppingPort'), src.indexOf('const NODE_LATENCY_ROW_STATES')) + ';return parseShareLink;')(hp, s => s);
 const features = {with_quic: true};
+for (const [tls, flags, expected] of [
+ ['tls', {allowInsecure: ' YES ', insecure: false}, '1'],
+ ['tls', {allowInsecure: 'false', insecure: true}, '0'],
+ ['tls', {allowInsecure: 'invalid', insecure: 1}, '1'],
+ ['tls', {}, '0'], ['', {allowInsecure: true}, '0']
+]) {
+ const vmess = {v: '2', add: 'example.com', port: 443, id: '11111111-1111-4111-8111-111111111111',
+  aid: 0, net: 'tcp', tls, ...flags};
+ const node = parse('vmess://' + Buffer.from(JSON.stringify(vmess)).toString('base64'), features);
+ assert.equal(node.tls_insecure, expected);
+ assert.equal(node.port, '443');
+ assert.equal(node.vmess_alterid, '0');
+}
+for (const [port, expected] of [[0, null], [false, null], [true, null], ['0', null],
+ [65536, null], [1.5, null], [['443'], null], ['443x', null], [1, '1'], ['65535', '65535']]) {
+ const vmess = {v: '2', add: 'example.com', port, id: '11111111-1111-4111-8111-111111111111',
+  aid: 0, net: 'tcp'};
+ const node = parse('vmess://' + Buffer.from(JSON.stringify(vmess)).toString('base64'), features);
+ assert.equal(node ? node.port : null, expected, JSON.stringify(port));
+}
 for (const scheme of ['https', 'hy2', 'hysteria2']) {
   for (const port of ['', ':80', ':443', ':8443']) {
     const n = parse(`${scheme}://secret@example.com${port}/#test`, features);

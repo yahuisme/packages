@@ -44,16 +44,17 @@ sys.exit(status)
             script = root / 'case.uc'
             script.write_text("import {popen} from 'fs';\n" + quote + sites + '\nconst check = ' +
                               method.replace('/usr/bin/curl', str(curl)) + ';\n' +
-                              "print(sprintf('%J', map(['all', 'jd'], site => check({args: {site}}).results)));\n")
+                              "print(sprintf('%J', map(['all', 'google', 'jd', 'github'], site => check({args: {site}}).results)));\n")
             run = subprocess.run(['ucode', str(script)], text=True, capture_output=True, timeout=10)
             self.assertEqual(run.returncode, 0, run.stderr)
-            all_sites, single_site = json.loads(run.stdout)
+            all_sites, single_site, jd, github = json.loads(run.stdout)
             self.assertEqual([(r['site'], r['result'], r['latency_ms'], r['timed_out']) for r in all_sites], [
                 ('baidu', True, 0, False), ('bilibili', True, 42, False),
-                ('jd', False, 0, True), ('google', False, 142, True),
-                ('github', False, 456, False), ('youtube', False, 0, False),
+                ('google', False, 142, True), ('youtube', False, 0, False),
             ])
             self.assertEqual(single_site, [all_sites[2]])
+            self.assertFalse(jd)
+            self.assertFalse(github)
 
     def test_latency_probe_distinguishes_success_http_errors_and_timeout(self):
         rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()

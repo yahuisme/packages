@@ -57,8 +57,13 @@ async function until(check) { const end=performance.now()+3000; while(!check()) 
   const table=h.root().querySelector('table');assert.equal(table.rows[0].cells.length,3,'URL merged into website name');
   assert.equal(table.style.width,'100%','connection and resource tables share the available width');
   assert.equal(table.style.tableLayout,'fixed','connection and resource tables use matching equal column tracks');
-  assert.equal(table.rows[1].cells[0].querySelector('a').textContent,'Baidu');
-  assert.equal(table.rows[1].cells[0].querySelector('a').href,'https://www.baidu.com/');
+  assert.deepEqual(Array.from(table.rows).slice(1).map(row => {
+   const link = row.cells[0].querySelector('a');
+   return [link.textContent, link.href];
+  }), [
+   ['Baidu', 'https://www.baidu.com/'], ['Bilibili', 'https://www.bilibili.com/'],
+   ['Google', 'https://www.google.com/'], ['YouTube', 'https://www.youtube.com/']
+  ]);
   // A burst larger than the window keeps the newest bytes and shifts the caret.
   const viewer=()=>h.root().querySelector('textarea');
   const fill='a'.repeat(130000), dropped=fill.length+2000-131072;

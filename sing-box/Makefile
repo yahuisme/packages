@@ -42,45 +42,24 @@ GO_PKG_LDFLAGS_X:=$(GO_PKG)/constant.Version=$(PKG_UPSTREAM_VERSION)
 include $(INCLUDE_DIR)/package.mk
 include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk
 
-define Package/sing-box/Default
+define Package/sing-box-tiny
   SECTION:=net
   CATEGORY:=Network
   SUBMENU:=Web Servers/Proxies
-  TITLE:=The universal proxy platform
+  TITLE:=The universal proxy platform (tiny/custom version)
   URL:=https://sing-box.sagernet.org/
   DEPENDS:=+ca-bundle +kmod-inet-diag
+  PROVIDES:=sing-box
   USERID:=sing-box=5566:sing-box=5566
 endef
 
-define Package/sing-box
-  $(call Package/sing-box/Default)
-  TITLE+= (full version)
-  DEPENDS+= +kmod-netlink-diag +kmod-tun
-  CONFLICTS:=sing-box-tiny
-  VARIANT:=full
-  DEFAULT_VARIANT:=1
-endef
-
-define Package/sing-box/description
+define Package/sing-box-tiny/description
   Sing-box is a universal proxy platform which supports hysteria, SOCKS, Shadowsocks,
-  ShadowTLS, Tor, trojan, VLess, VMess, WireGuard and so on.
+  ShadowTLS, trojan, VLess, VMess, WireGuard and so on.
 endef
-
-define Package/sing-box/config
-  depends on $(subst @,,$(GO_ARCH_DEPENDS))
-endef
-
-define Package/sing-box-tiny
-  $(call Package/sing-box/Default)
-  TITLE+= (tiny/custom version)
-  PROVIDES:=sing-box
-  VARIANT:=tiny
-endef
-
-Package/sing-box-tiny/description:=$(Package/sing-box/description)
 
 define Package/sing-box-tiny/config
-  $(call Package/sing-box/config)
+  depends on $(subst @,,$(GO_ARCH_DEPENDS))
 
   if PACKAGE_sing-box-tiny
     config SING_BOX_TINY_BUILD_ACME
@@ -125,10 +104,7 @@ define Package/sing-box-tiny/config
   endif
 endef
 
-ifeq ($(BUILD_VARIANT),full)
-  GO_PKG_TAGS:=http2legacy,with_acme,with_clash_api,with_dhcp,with_gvisor,with_quic,with_tailscale,with_utls,with_wireguard
-else
-  GO_PKG_TAGS:=$(subst $(space),$(comma),$(strip \
+GO_PKG_TAGS:=$(subst $(space),$(comma),$(strip \
 	http2legacy \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_ACME),with_acme) \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_CLASH_API),with_clash_api) \
@@ -140,17 +116,14 @@ else
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_UTLS),with_utls) \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_V2RAY_API),with_v2ray_api) \
 	$(if $(CONFIG_SING_BOX_TINY_BUILD_WIREGUARD),with_wireguard) \
-  ))
-endif
+))
 
-define Package/sing-box/conffiles
+define Package/sing-box-tiny/conffiles
 /etc/config/sing-box
 /etc/sing-box/
 endef
 
-Package/sing-box-tiny/conffiles=$(Package/sing-box/conffiles)
-
-define Package/sing-box/install
+define Package/sing-box-tiny/install
 	$(call GoPackage/Package/Install/Bin,$(1))
 
 	$(INSTALL_DIR) $(1)/etc/sing-box
@@ -162,7 +135,4 @@ define Package/sing-box/install
 	$(INSTALL_BIN) ./files/sing-box.init $(1)/etc/init.d/sing-box
 endef
 
-Package/sing-box-tiny/install=$(Package/sing-box/install)
-
-$(eval $(call BuildPackage,sing-box))
 $(eval $(call BuildPackage,sing-box-tiny))

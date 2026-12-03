@@ -257,7 +257,7 @@ def main():
         resources(home, binary, temp, updates)
         pairs = [(home/'resources', target/'resources')] if updates else []
         if version != current:
-            documentation, count = re.subn(r'^(\| `sing-box` \| )`[^`]+`( \|.*)$',
+            documentation, count = re.subn(r'^(\| `sing-box-tiny` \| )`[^`]+`( \|.*)$',
                                           lambda match: match[1] + f'`{version}`' + match[2],
                                           readme.read_text(), flags=re.M)
             if count != 1:

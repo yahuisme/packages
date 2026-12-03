@@ -1,8 +1,35 @@
-import json, subprocess, tempfile, unittest
+import base64, json, subprocess, tempfile, unittest
 from pathlib import Path
 BASE = Path(__file__).resolve().parents[1] / 'root/etc/homeproxy/scripts'
 PREAMBLE = "\nfunction isEmpty(v) { return v === null || v === '' || (type(v) in ['object', 'array'] && length(v) === 0); }\nfunction validation(t,v) { if (t === 'port') return int(v)>0 && int(v)<65536; if(t==='ip6addr') return false; return !!v; }\nfunction urldecode(v) { return type(v)==='string' ? replace(v, /%([0-9a-fA-F]{2})/g, (_, x)=>chr(int(x,16))) : null; }\nfunction urldecode_params(v) { let o={}; for(let p in split(v,'&')) { let kv=split(p,'=',2); o[urldecode(kv[0])]=urldecode(kv[1]); } return o; }\nconst sing_features={with_quic:true,with_utls:true};\nfunction log(...args) {}\nfunction log_missing_quic(...args) {}\nfunction parseECHConfig(v) { return {}; }\n"
 class SubscriptionParsing(unittest.TestCase):
+    def test_vmess_tls_verification_flags(self):
+        node_id = '11111111-1111-4111-8111-111111111111'
+        for active, flags, expected in (
+            (True, {'allowInsecure': ' YES ', 'insecure': False}, '1'),
+            (True, {'allowInsecure': 'false', 'insecure': True}, '0'),
+            (True, {'allowInsecure': 'invalid', 'insecure': 1}, '1'),
+            (True, {}, '0'),
+            (False, {'allowInsecure': True}, '0'),
+        ):
+            with self.subTest(active=active, flags=flags):
+                share = dict(v='2', add='example.com', port=443, id=node_id, aid=0,
+                             net='tcp', tls='tls' if active else '', **flags)
+                link = 'vmess://' + base64.b64encode(json.dumps(share).encode()).decode()
+                result = self.parse('parse_uri(' + json.dumps(link) + ')')
+                self.assertEqual(result['tls_insecure'], expected)
+                self.assertEqual((result['port'], result['vmess_alterid']), ('443', '0'))
+        for active, primary, alias, expected in (
+            (True, 'true', False, '1'), (True, False, True, '0'),
+            (True, 'invalid', True, '1'), (False, True, True, '0'),
+        ):
+            with self.subTest(active=active, primary=primary, alias=alias):
+                proxy = {'nodetype': 'mihomo', 'type': 'vmess', 'name': 'fixture',
+                         'server': 'example.com', 'port': 443, 'uuid': node_id, 'cipher': 'auto',
+                         'tls': active, 'skip-cert-verify': primary, 'insecure': alias}
+                result = self.parse('parse_uri(' + json.dumps(proxy) + ')')
+                self.assertEqual(result['tls_insecure'], expected)
+
     def parse(self, expression, production_ech=False, with_utls=True):
         h=(BASE/'homeproxy.uc').read_text(); s=(BASE/'update_subscriptions.uc').read_text()
         preamble = PREAMBLE.replace('with_utls:true', 'with_utls:' + str(with_utls).lower())

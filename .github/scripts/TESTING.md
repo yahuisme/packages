@@ -81,8 +81,7 @@ source archive must contain the build entry point, Go module and license and
 pass gzip integrity verification through the trailer. The
 updater then prepares the pinned tools and runs `check-core-compatibility.py` against
 that exact digest-verified candidate and the staged rule sets before publishing
-any new bytes. The gate checks the default config shared by both sing-box
-variants and reuses
+any new bytes. The gate checks the default config installed by sing-box-tiny and reuses
 native client/server generation, ACME DNS-01 provider switches, explicit
 DNS/ECH address-family policy, routing, URLTest, UoT/multiplex and retained
 Hysteria obfuscation suites with `SING_BOX_CHECK`, plus the DNS fallback and NTP
@@ -98,7 +97,7 @@ the resource commit. These pre-publication gates do not depend on a push workflo
 being triggered by `GITHUB_TOKEN`. `.github/tests/test_core_update.py` covers the
 conditional gate, refusal/rollback boundaries and real commits to a private local
 Git remote. Future versions must pass the same gates; this is not evidence of
-router startup, feed-built full/tiny binary features, TUN/kernel behavior or
+router startup, feed-built Tiny binary features, TUN/kernel behavior or
 remote protocol interoperability.
 
 For changes affecting HomeProxy permissions or native workers, use the prepared

@@ -45,7 +45,7 @@ class CoreUpdate(unittest.TestCase):
         resources.mkdir(parents=True)
         (resources / 'fixture').write_text('old')
         readme = root / 'README.md'
-        readme.write_text('| `sing-box` | `1.14.4` | official stable |\n| `other` | `keep` | untouched |\n')
+        readme.write_text('| `sing-box-tiny` | `1.14.4` | official stable |\n| `other` | `keep` | untouched |\n')
         return root, makefile, resources, readme, source
 
     def run_update(self, root, source, version, gate):
@@ -74,7 +74,7 @@ class CoreUpdate(unittest.TestCase):
             self.run_update(root, core_source('1.15.0'), '1.15.0', gate)
             self.assertEqual(calls, ['1.15.0'])
             self.assertIn('PKG_UPSTREAM_VERSION:=1.15.0\n', makefile.read_text())
-            self.assertEqual(readme.read_text(), '| `sing-box` | `1.15.0` | official stable |\n| `other` | `keep` | untouched |\n')
+            self.assertEqual(readme.read_text(), '| `sing-box-tiny` | `1.15.0` | official stable |\n| `other` | `keep` | untouched |\n')
             self.assertEqual(resources.joinpath('fixture').read_text(), 'new')
             self.assertFalse(list(root.rglob('*.update-*')))
 
@@ -189,7 +189,7 @@ class CoreUpdate(unittest.TestCase):
             self.assertFalse(list(root.rglob('*.update-*')))
 
     def test_missing_or_duplicate_sing_box_row_refuses_update(self):
-        for text in ('no component row\n', '| `sing-box` | `1.14.4` | x |\n' * 2):
+        for text in ('no component row\n', '| `sing-box-tiny` | `1.14.4` | x |\n' * 2):
             with self.subTest(text=text), tempfile.TemporaryDirectory() as directory:
                 root, makefile, resources, readme, _ = self.fixture(directory)
                 readme.write_text(text)

@@ -50,7 +50,7 @@ def main():
     actual = subprocess.check_output([str(binary), 'version'], text=True, timeout=10)
     if actual.splitlines()[0] != 'sing-box version ' + args.version:
         raise ValueError('Core compatibility binary version mismatch')
-    # Both feed variants install this file. This verifies its schema against
+    # The Tiny recipe installs this file. This verifies its schema against
     # the candidate, not the feature set or ABI of a separately built package.
     with tempfile.TemporaryDirectory(prefix='sing-box-default-') as workdir:
         subprocess.run([str(binary), 'check', '-D', workdir, '-c',

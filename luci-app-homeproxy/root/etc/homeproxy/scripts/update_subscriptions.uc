@@ -214,6 +214,19 @@ function bool_to_uci(value) {
 	return null;
 }
 
+// VMess aliases are ordered: an explicit false must win over a later true.
+function parse_vmess_insecure(...values) {
+	for (let value in values) {
+		if (type(value) === 'string')
+			value = lc(trim(value));
+		if (value in [true, 1, 1.0, '1', 'true', 'yes'])
+			return '1';
+		if (value in [false, 0, 0.0, '0', 'false', 'no'])
+			return '0';
+	}
+	return '0';
+}
+
 function option_value(value) {
 	if (type(value) !== 'array')
 		return to_string(value);
@@ -587,7 +600,8 @@ function parse_mihomo_proxy(proxy) {
 			tls: (proxy.tls === true) ? '1' : '0',
 			tls_sni,
 			tls_alpn: normalize_alpn(proxy.alpn),
-			tls_insecure,
+			tls_insecure: proxy.tls === true ? parse_vmess_insecure(proxy['skip-cert-verify'],
+				proxy.insecure, proxy.allowInsecure) : '0',
 			tls_utls: sing_features.with_utls ? tls_fingerprint : null,
 			tcp_fast_open: (proxy.tfo === true) ? '1' : null
 		};
@@ -1175,13 +1189,14 @@ function parse_uri(uri) {
 				label: uri.ps ? urldecode(uri.ps) : null,
 				type: 'vmess',
 				address: uri.add,
-				port: uri.port,
+				port: to_string(uri.port),
 				uuid: uri.id,
-				vmess_alterid: uri.aid,
+				vmess_alterid: to_string(uri.aid),
 				vmess_encrypt: uri.scy || 'auto',
 				vmess_global_padding: '1',
 				transport: (uri.net !== 'tcp') ? uri.net : null,
 				tls: (uri.tls === 'tls') ? '1' : '0',
+				tls_insecure: uri.tls === 'tls' ? parse_vmess_insecure(uri.allowInsecure, uri.insecure) : '0',
 				tls_sni: uri.sni || uri.host,
 				tls_alpn: uri.alpn ? split(uri.alpn, ',') : null,
 				tls_utls: sing_features.with_utls ? uri.fp : null,
@@ -1423,7 +1438,11 @@ function connection_key(node) {
 		    option === 'grouphash' || option === 'isExisting' ||
 		    match(option, /^(\.|__)/) || !has_value(node[option]))
 			continue;
-		push(options, [option, option_value(node[option])]);
+		const value = option_value(node[option]);
+		// Legacy VMess imports omitted the explicit secure default.
+		if (node.type === 'vmess' && option === 'tls_insecure' && value === '0')
+			continue;
+		push(options, [option, value]);
 	}
 	return node.grouphash + ':' + sprintf('%J', options);
 }

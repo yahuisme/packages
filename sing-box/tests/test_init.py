@@ -172,8 +172,9 @@ printf '%s\n' "$4"
                 data = self.render_procd('procd_open_trigger; service_triggers; procd_close_trigger', enabled=enabled)
                 self.assertEqual(data['triggers'], expected)
 
-    def test_both_variants_install_the_same_non_listening_default(self):
-        recipes = ('include Makefile\n'
+    def test_tiny_is_the_only_package_and_installs_non_listening_default(self):
+        recipes = ('BuildPackage = $(info package=$(1) $(strip $(Package/$(1))))\n'
+                   'include Makefile\n'
                    'install-fixture:\n'
                    '	$(call Package/$(PACKAGE)/install,$(DEST))\n')
         with tempfile.TemporaryDirectory() as directory:
@@ -189,25 +190,27 @@ printf '%s\n' "$4"
 endef
 ''')
             (root / 'fixture').write_text('placeholder binary; no compilation\n')
-            for name, variant in (('sing-box', 'full'), ('sing-box-tiny', 'tiny')):
-                with self.subTest(package=name):
-                    dest = root / name
-                    result = subprocess.run(['make', '-s', '-C', str(INIT.parents[1]), '-f', '-', 'install-fixture',
-                                             f'TOPDIR={root}', f'INCLUDE_DIR={root}', f'PACKAGE={name}',
-                                             f'BUILD_VARIANT={variant}', f'DEST={dest}'],
-                                            input=recipes, text=True, capture_output=True, timeout=10)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    expected = {'etc/sing-box/config.json': ('config.json', 0o644),
-                                'etc/config/sing-box': ('sing-box.conf', 0o600),
-                                'etc/init.d/sing-box': ('sing-box.init', 0o755)}
-                    self.assertEqual({str(p.relative_to(dest)) for p in dest.rglob('*') if p.is_file()},
-                                     {*expected, 'usr/bin/sing-box'})
-                    for relative, (source, mode) in expected.items():
-                        installed = dest / relative
-                        self.assertEqual(installed.read_bytes(), (INIT.parent / source).read_bytes())
-                        self.assertEqual(installed.stat().st_mode & 0o777, mode)
-                    config = json.loads((dest / 'etc/sing-box/config.json').read_bytes())
-                    self.assertFalse(config.get('inbounds'))
+            dest = root / 'sing-box-tiny'
+            result = subprocess.run(['make', '-s', '-C', str(INIT.parents[1]), '-f', '-', 'install-fixture',
+                                     f'TOPDIR={root}', f'INCLUDE_DIR={root}', 'PACKAGE=sing-box-tiny',
+                                     f'DEST={dest}'],
+                                    input=recipes, text=True, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = result.stdout.splitlines()
+            self.assertEqual(len(lines), 1, lines)
+            self.assertTrue(lines[0].startswith('package=sing-box-tiny '), lines)
+            self.assertIn('PROVIDES:=sing-box', lines[0].split())
+            expected = {'etc/sing-box/config.json': ('config.json', 0o644),
+                        'etc/config/sing-box': ('sing-box.conf', 0o600),
+                        'etc/init.d/sing-box': ('sing-box.init', 0o755)}
+            self.assertEqual({str(p.relative_to(dest)) for p in dest.rglob('*') if p.is_file()},
+                             {*expected, 'usr/bin/sing-box'})
+            for relative, (source, mode) in expected.items():
+                installed = dest / relative
+                self.assertEqual(installed.read_bytes(), (INIT.parent / source).read_bytes())
+                self.assertEqual(installed.stat().st_mode & 0o777, mode)
+            config = json.loads((dest / 'etc/sing-box/config.json').read_bytes())
+            self.assertFalse(config.get('inbounds'))
 
     def test_removed_embedded_tor_option_is_not_advertised(self):
         recipe = (INIT.parents[1] / 'Makefile').read_text()

@@ -74,9 +74,7 @@ const RESOURCES = {
 const CONNECTION_SITES = {
 	baidu: 'https://www.baidu.com/',
 	bilibili: 'https://www.bilibili.com/',
-	jd: 'https://www.jd.com/',
 	google: 'https://www.google.com/',
-	github: 'https://github.com/',
 	youtube: 'https://www.youtube.com/'
 };
 

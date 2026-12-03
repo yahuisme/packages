@@ -540,9 +540,6 @@ msgstr "Gecko"
 msgid "Generate"
 msgstr "生成"
 
-msgid "GitHub"
-msgstr "GitHub"
-
 msgid "Global"
 msgstr "全局"
 
@@ -723,9 +720,6 @@ msgstr "无效节点"
 
 msgid "Invalid response"
 msgstr "无效响应"
-
-msgid "JD"
-msgstr "京东"
 
 msgid "Keep locally accessible subnets outside the selected exit node."
 msgstr "保持本地可访问子网不经过所选出口节点。"
