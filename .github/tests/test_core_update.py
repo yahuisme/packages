@@ -37,7 +37,7 @@ def core_source(version, *, omit=None):
 class CoreUpdate(unittest.TestCase):
     def fixture(self, directory):
         root = Path(directory)
-        makefile = root / 'sing-box/Makefile'
+        makefile = root / 'sing-box-tiny/Makefile'
         makefile.parent.mkdir()
         source = core_source('1.14.4')
         makefile.write_text('PKG_UPSTREAM_VERSION:=1.14.4\nPKG_HASH:=' + hashlib.sha256(source).hexdigest() + '\nPKG_RELEASE:=\n')
@@ -328,7 +328,7 @@ class CoreGate(unittest.TestCase):
                     check_default.assert_called_once()
                     args = check_default.call_args.args[0]
                     self.assertEqual(args[:3], [str(binary), 'check', '-D'])
-                    self.assertEqual(args[-2:], ['-c', str(root / 'sing-box/files/config.json')])
+                    self.assertEqual(args[-2:], ['-c', str(root / 'sing-box-tiny/files/config.json')])
                     self.assertTrue(check_default.call_args.kwargs['check'])
 
     def test_workflow_commits_readme_with_core_not_resources(self):
@@ -344,7 +344,7 @@ class CoreGate(unittest.TestCase):
             git('config', 'user.name', 'fixture')
             git('config', 'user.email', 'fixture@example.invalid')
             resource_dir = Path('luci-app-homeproxy/root/etc/homeproxy/resources')
-            inputs = [(Path('README.md'), 'old docs\n'), (Path('sing-box/Makefile'), 'PKG_UPSTREAM_VERSION:=1.14.4\n')]
+            inputs = [(Path('README.md'), 'old docs\n'), (Path('sing-box-tiny/Makefile'), 'PKG_UPSTREAM_VERSION:=1.14.4\n')]
             for kind, _, _ in updater.SOURCES:
                 inputs.extend([(resource_dir / f'{kind}_cn.ver', '20240101000000 ' + 'a' * 40 + '\n'),
                                (resource_dir / f'{kind}_cn.srs', 'old fixture\n')])
@@ -357,14 +357,14 @@ class CoreGate(unittest.TestCase):
             git('remote', 'add', 'origin', str(remote))
             git('push', '-u', 'origin', 'main')
             (checkout / 'README.md').write_text('new docs\n')
-            (checkout / 'sing-box/Makefile').write_text('PKG_UPSTREAM_VERSION:=1.15.0\n')
+            (checkout / 'sing-box-tiny/Makefile').write_text('PKG_UPSTREAM_VERSION:=1.15.0\n')
             # Replacing damaged bytes can legitimately leave the source version unchanged.
             (checkout / resource_dir / 'geoip_cn.srs').write_text('verified fixture\n')
             result = subprocess.run(['bash', '-c', script], cwd=checkout, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(git('show', '-s', '--format=%s', 'HEAD'), 'chore: update HomeProxy resources\n')
             self.assertEqual(set(git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD^').splitlines()),
-                             {'README.md', 'sing-box/Makefile'})
+                             {'README.md', 'sing-box-tiny/Makefile'})
             self.assertEqual(git('show', 'HEAD^:README.md'), 'new docs\n')
             self.assertEqual(git('show', '--format=', '--name-only', 'HEAD').strip(), str(resource_dir / 'geoip_cn.srs'))
             self.assertEqual(git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main'))

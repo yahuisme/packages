@@ -56,11 +56,11 @@ class RunnerTest(unittest.TestCase):
                 self.assertIn('transaction sentinel', result.stdout)
 
     def test_sing_box_service_suite_is_discovered_and_selectable(self):
-        target = self.root / 'sing-box/tests/test_init.py'
+        target = self.root / 'sing-box-tiny/tests/test_init.py'
         target.parent.mkdir(parents=True)
         target.write_text('import unittest\nclass Init(unittest.TestCase):\n'
                           ' def test_failure(self): self.fail("init sentinel")\n')
-        for args in [(), ('sing-box/tests/test_init.py',)]:
+        for args in [(), ('sing-box-tiny/tests/test_init.py',)]:
             with self.subTest(args=args):
                 result = self.run_runner(*args)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)

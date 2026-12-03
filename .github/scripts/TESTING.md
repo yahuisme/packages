@@ -35,7 +35,7 @@ C po2lmo itself.
 Python suites are loaded by exact file path into unittest, including dotted
 filenames and files without a `__main__` block.
 Zero discovered tests fail, including an empty or entirely unverified selection.
-All `.github/tests/test_*.py` updater/runner suites and `sing-box/tests/*.py`
+All `.github/tests/test_*.py` updater/runner suites and `sing-box-tiny/tests/*.py`
 service-init suites are included in default discovery and support focused selection.
 Shared CJS suites and standalone lifecycle helper entrypoints run once. Helper
 exclusions use exact repository-relative paths, never shared basenames. Both default

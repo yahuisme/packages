@@ -208,7 +208,7 @@ def main():
     parser.add_argument('--root', type=Path, default=ROOT)
     args = parser.parse_args()
     root = args.root.resolve()
-    makefile = root/'sing-box/Makefile'
+    makefile = root/'sing-box-tiny/Makefile'
     readme = root/'README.md'
     target = root/'luci-app-homeproxy/root/etc/homeproxy'
     # A prior core update can have completed even if its version is unchanged

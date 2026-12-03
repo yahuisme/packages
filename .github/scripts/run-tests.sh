@@ -113,7 +113,7 @@ sys.exit(0 if result.wasSuccessful() and result.testsRun else 1)
 if [ "$#" -eq 0 ]; then
 	set --
 	for pkg in luci-app-airoha-fancontrol luci-app-airoha-npu luci-app-airoha-flowsense \
-	           luci-app-wifi7 luci-app-homeproxy sing-box; do
+	           luci-app-wifi7 luci-app-homeproxy sing-box-tiny; do
 		for file in "$pkg"/tests/*.js "$pkg"/tests/*.cjs "$pkg"/tests/*.py; do
 			[ ! -f "$file" ] || set -- "$@" "$file"
 		done
@@ -125,7 +125,7 @@ fi
 # Validate all selections before running anything. Paths are repository-relative.
 for file do
 	case "$file" in
-	luci-app-*/tests/*|sing-box/tests/*.py|tests/*.cjs|tests/helpers/test_*_lifecycle.cjs|.github/tests/test_*.py) ;;
+	luci-app-*/tests/*|sing-box-tiny/tests/*.py|tests/*.cjs|tests/helpers/test_*_lifecycle.cjs|.github/tests/test_*.py) ;;
 	*) printf 'Invalid suite: %s\n' "$file" >&2; exit 2 ;;
 	esac
 	case "$file" in *..*|/*) printf 'Invalid suite: %s\n' "$file" >&2; exit 2 ;; esac

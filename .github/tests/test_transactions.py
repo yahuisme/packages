@@ -213,7 +213,7 @@ class Transactions(unittest.TestCase):
             root = Path(temp)
             target = root/'luci-app-homeproxy/root/etc/homeproxy/resources'
             target.mkdir(parents=True)
-            makefile = root/'sing-box/Makefile'
+            makefile = root/'sing-box-tiny/Makefile'
             makefile.parent.mkdir()
             recipe = 'PKG_UPSTREAM_VERSION:=1.14.4\nPKG_HASH:=' + 'a' * 64 + '\n'
             makefile.write_text(recipe)
