@@ -9,7 +9,7 @@ if (!root) throw new Error('Set LUCI_RESOURCE_DIR to trusted upstream LuCI resou
 const source = fs.readFileSync(process.env.NPU_SETTINGS_JS || path.join(__dirname,
  '../htdocs/luci-static/resources/view/airoha_npu/settings.js'), 'utf8');
 
-async function scenario(readonly = false, loadFailure = false, capability = 'present', pending = null) {
+async function scenario(readonly = false, loadFailure = false, capability = 'present', pending = null, recovery = false) {
  const j = new JSDOM('<!doctype html><div id="maincontent"><div id="view"></div></div>',
   { url: 'http://localhost/cgi-bin/luci/admin/system/npu', runScripts: 'outside-only' });
  const w = j.window;
@@ -36,7 +36,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
   mods.rpc = { declare: spec => async (...args) => {
    calls.push([spec.method, ...args]);
    if (spec.object === 'session') return true;
-   if (fault && fault.method === spec.method) {
+   if (fault && !fault.afterWrite && fault.method === spec.method) {
     if (fault.transport) throw new Error('<img src=x onerror=alert(1)> transport details');
     return fault.payload || { error: fault.code };
    }
@@ -48,6 +48,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    if (spec.method === 'saveSettings' && holdSave) await holdSave;
    if (spec.method === 'saveSettings') staged = { governor: args[0], freq: args[1] };
    if (spec.method === 'applySettings') { assert.deepEqual([...spec.params],['expected']); assert.deepEqual(JSON.parse(args[0]),staged,'native Apply transports its verified pair'); runtime.cpu_governor = staged.governor; runtime.cpu_max_freq = Number(staged.freq); }
+   if (fault && fault.afterWrite && fault.method === spec.method) throw Error('response lost after write');
    assert(!spec.method.includes('Flow'), 'CPU settings must never query or manage flow offloading');
    return rejectSave ? { result: 'error', error: 'write_failed' } : { result: 'ok' };
   } };
@@ -148,6 +149,48 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    assert.equal(calls.filter(c => /^(set|save|apply)/.test(c[0])).length, 0, 'forced readonly actions must not write');
    return;
   }
+  if (recovery) {
+   const governor = map.lookupOption('governor', 'cpu')[0];
+   const frequency = map.lookupOption('frequency', 'cpu')[0];
+   const writes = () => calls.filter(c => /^(save|apply)/.test(c[0])).length;
+   const turn = () => new Promise(resolve => setImmediate(resolve));
+   for (const event of ['saveSettings', 'getSettings', 'applySettings', 'getStatus']) {
+    governor.getUIElement('cpu').setValue('schedutil');
+    frequency.getUIElement('cpu').setValue('800000');
+    fault = {method: event, transport: true, afterWrite: /^(save|apply)/.test(event)};
+    const task = event === 'saveSettings' || event === 'getSettings' ? map.save() : app.handleSaveApply();
+    if (event === 'getStatus') {
+     await task;
+     assert.equal(noticeClasses.at(-1), 'warning', 'verified Apply with failed refresh is not failed');
+    } else await assert.rejects(task);
+    assert.deepEqual(staged, {governor:'schedutil',freq:'800000'}, 'write happened before its reply was lost');
+    // Another session stages new values before this page can observe results.
+    staged = {governor:'performance',freq:'1000000'};
+    const before = writes();
+    await Promise.allSettled([map.save(), app.handleSaveApply(), map.reset()]);
+    assert.equal(writes(), before, 'stale Save, Apply and Reset must not overwrite a newer saved pair');
+    assert(governor.getUIElement('cpu').node.querySelector('select').disabled, 'stale inputs locked');
+    const refresh = () => [...w.document.querySelectorAll('.alert-message .cbi-button-neutral')].at(-1);
+    assert.equal(refresh().textContent, w._('Refresh current state'));
+    if (process.env.NPU_ZH) assert.equal(refresh().textContent, '刷新当前状态');
+    fault = {method:'getSettings',transport:true};
+    refresh().click(); await turn();
+    assert.equal(writes(), before);
+    assert(governor.getUIElement('cpu').node.querySelector('select').disabled, 'failed read leaves the controls locked');
+    fault = null;
+    refresh().click(); await turn();
+    assert.equal(writes(), before, 'successful recovery also only reads');
+    assert.equal(governor.formvalue('cpu'), 'performance', 'read adopts the other session’s staged governor');
+    assert.equal(frequency.formvalue('cpu'), '1000000');
+    assert(!governor.getUIElement('cpu').node.querySelector('select').disabled);
+    assert.equal(noticeClasses.at(-1), 'info');
+   }
+   governor.getUIElement('cpu').setValue('schedutil');
+   const before = writes();
+   await map.save();
+   assert.equal(writes(), before + 1, 'fresh edits can be explicitly saved after recovery');
+   return;
+  }
   exportDOM('');
   // Native footer disables only the clicked action. Distinct intents must not
   // silently share a Save-only promise or reset a form while saving.
@@ -227,11 +270,31 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
     for (const failure of [{transport:true}, {code:'<img src=x onerror=alert(1)>'}, {code:'toString'}]) {
      fault = {method, ...failure};
      await assert.rejects(app.handleSaveApply());
-     assert.equal(notices.at(-1), w._('The operation failed. Refresh the page and try again.'),
-      'transport and unknown codes must produce only the localized fallback');
+     const recovery = failure.transport || method === 'getSettings';
+     const action = w._('Refresh current state');
+     assert.equal(notices.at(-1), w._('The operation failed. Refresh the page and try again.') + (recovery ? ' ' + action : ''),
+      'transport and unknown codes must produce only the localized fallback and applicable recovery');
      assert.equal(w.document.querySelectorAll('.alert-message img').length, 0);
+     if (recovery) {
+      fault = null;
+      [...w.document.querySelectorAll('.alert-message .cbi-button-neutral')].at(-1).click();
+      await new Promise(resolve => setImmediate(resolve));
+     }
     }
    }
+   fault = {method:'applySettings', code:'rollback_failed'};
+   await assert.rejects(app.handleSaveApply());
+   assert.equal(notices.at(-1), w._('The change failed and recovery could not be verified. Check the system settings.') + ' ' + w._('Refresh current state'));
+   const afterRollback = calls.length;
+   await map.save();
+   await app.handleSaveApply();
+   await map.reset();
+   assert.equal(calls.length, afterRollback, 'unverified rollback blocks writes and reset until a read-only refresh');
+   fault = null;
+   [...w.document.querySelectorAll('.alert-message .cbi-button-neutral')].at(-1).click();
+   await new Promise(resolve => setImmediate(resolve));
+   assert.deepEqual(calls.slice(afterRollback).map(c => c[0]).sort(), ['getSettings', 'getStatus']);
+   assert.equal(notices.at(-1), w._('Current state refreshed.'));
    for (const failure of [{transport:true}, {code:'unavailable'},
                           {payload:{cpu_governor:'performance',cpu_max_freq:1000000}}]) {
     fault = {method:'getStatus', ...failure};
@@ -240,18 +303,20 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
     assert.equal(calls.filter(c => c[0] === 'applySettings').length, before + 1);
     assert.deepEqual(runtime, {cpu_governor:'schedutil',cpu_max_freq:800000},
      'Apply succeeded before the independent readback fault');
-    assert.equal(notices.at(-1), w._('Settings applied, but the current status could not be refreshed.'));
+    assert.equal(notices.at(-1), w._('Settings applied, but the current status could not be refreshed.') + ' ' + w._('Refresh current state'));
     assert.equal(noticeClasses.at(-1), 'warning', 'confirmed Apply refresh failure is a warning, not an error');
     assert.equal(node.querySelector('[data-settings-state]').textContent, w._('Settings status unknown.'),
      'failed refresh must not fabricate a current runtime reading');
     assert.equal(node.querySelector('[data-settings-state]').hidden, false);
     assert(!notices.at(-1).includes(w._('The operation failed. Refresh the page and try again.')),
      'a confirmed Apply must not invite a duplicate retry');
+    fault = null;
+    [...w.document.querySelectorAll('.alert-message .cbi-button-neutral')].at(-1).click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.filter(c => c[0] === 'applySettings').length, before + 1, 'refresh must not apply again');
+    assert.equal(notices.at(-1), w._('Current state refreshed.'));
    }
-   fault = null;
-   await app.handleSaveApply();
-   assert.equal(notices.at(-1), w._('Settings applied.'));
-   assert.equal(node.querySelector('[data-settings-state]').hidden, true, 'matching state is hidden again after Apply');
+   assert.equal(node.querySelector('[data-settings-state]').hidden, true, 'matching state is hidden again after refresh');
    assert.equal(node.querySelector('[data-settings-state]').textContent, '');
    assert.equal(globalApply, 0);
    const writes = calls.filter(c => /^(set|save|apply)/.test(c[0])).length;
@@ -269,6 +334,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
  await scenario(false, false, 'absent'); await scenario(false, false, 'fixed');
  await scenario(false, false, 'getInfo'); await scenario(false, false, 'getStatus');
  await scenario(false, false, 'present', { governor: 'ondemand', freq: '900000' });
+ await scenario(false, false, 'present', null, true);
  await scenario(true); await scenario(false, true); await scenario();
  console.log('PASS real LuCI form: CPU-only controls, RPC defaults, no-op/save/reset, failure and read-only');
 })().catch(e => { console.error(e); process.exitCode = 1; });

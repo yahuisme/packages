@@ -29,7 +29,7 @@ CRON_FILE="$ROOT/root"
 CRON_LOCK="$ROOT/lock"
 CRON_TAG='#homeproxy_autosetup'
 HP_DIR='/etc/homeproxy'
-lock() { :; }
+lock() { printf '%s\n' "$*" >> "$ROOT/lock-trace"; }
 log() { printf '%s\n' "$*" >> "$ROOT/log"; }
 cron_service() { printf '%s\n' "$*" >> "$ROOT/service-calls"; return 0; }
 config_get_bool() { eval "$1=\${AUTO_UPDATE:-0}"; }
@@ -93,6 +93,31 @@ config_get() { eval "$1=\"\${SCHEDULE:-0 */6 * * *}\""; }
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('cron.update', result.stderr)
         self.assertEqual(self.table.read_text(), OTHER + JOB)
+        self.notice.rmdir()
+
+        # A separate invocation with unchanged input must complete notification.
+        retry = self.run_cron("configure_subscription_cron 1 '0 */6 * * *'")
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(self.notice.read_text() if self.notice.exists() else '', 'root\n')
+        again = self.run_cron("configure_subscription_cron 1 '0 */6 * * *'")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(self.notice.read_text(), 'root\n')
+
+    def test_pending_marker_open_failure_releases_lock_and_can_retry(self):
+        marker = self.root / '.homeproxy-notify-pending'
+        marker.mkdir()
+        result = self.run_cron("configure_subscription_cron 1 '0 */6 * * *'")
+        self.assertNotEqual(result.returncode, 0)
+        lock = self.root / 'lock'
+        self.assertEqual((self.root / 'lock-trace').read_text().splitlines(), [str(lock), '-u ' + str(lock)])
+        self.assertFalse(list(self.root.glob('.homeproxy-cron.*')))
+        self.assertEqual(self.table.read_text(), OTHER)
+        self.assertFalse(self.notice.exists())
+        marker.rmdir()
+        retry = self.run_cron("configure_subscription_cron 1 '0 */6 * * *'")
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(self.table.read_text(), OTHER + JOB)
+        self.assertEqual(self.notice.read_text(), 'root\n')
 
     def test_failed_job_append_keeps_previous_crontab_and_can_retry(self):
         self.table.write_text(OTHER + JOB)

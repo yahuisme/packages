@@ -23,6 +23,7 @@
 const callReadDomainList = rpc.declare({
 	object: 'luci.homeproxy',
 	method: 'domainlist_read',
+	reject: true,
 	params: ['id'],
 	expect: { '': {} }
 });
@@ -90,12 +91,14 @@ function findDomainListConflict(groups) {
 const callCurrentNode = rpc.declare({
 	object: 'luci.homeproxy',
 	method: 'current_node_get',
+	reject: true,
 	expect: { '': {} }
 });
 
 const callTailscaleStatus = rpc.declare({
 	object: 'luci.homeproxy',
 	method: 'tailscale_status',
+	reject: true,
 	expect: { '': {} }
 });
 

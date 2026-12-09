@@ -21,6 +21,7 @@ const callServiceList = rpc.declare({
 const callGetSingBoxFeatures = rpc.declare({
 	object: 'luci.homeproxy',
 	method: 'singbox_get_features',
+	reject: true,
 	expect: { '': {} }
 });
 

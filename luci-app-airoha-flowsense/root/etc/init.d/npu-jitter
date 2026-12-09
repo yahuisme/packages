@@ -10,7 +10,11 @@ start_service() {
     [ "$enabled" != 0 ] || return 0
     target=$(uci -q get npu-monitor.@jitter[0].target)
     [ -n "$target" ] || target=223.5.5.5
-    fs_target "$target" || return 1
+    if ! fs_target "$target"; then
+        # rc.common registers reload triggers before reporting start status.
+        service_started() { return 1; }
+        return 1
+    fi
     procd_open_instance
     procd_set_param command /usr/libexec/npu-jitter-daemon "$target"
     procd_set_param respawn 30 5 0

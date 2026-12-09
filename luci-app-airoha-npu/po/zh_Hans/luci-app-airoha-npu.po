@@ -43,6 +43,9 @@ msgstr "当前运行频率"
 msgid "Current Governor"
 msgstr "当前调速策略"
 
+msgid "Current state refreshed."
+msgstr "当前状态已刷新。"
+
 msgid "Disabled"
 msgstr "已禁用"
 
@@ -120,6 +123,9 @@ msgstr "智能调度"
 
 msgid "Settings"
 msgstr "设置"
+
+msgid "Refresh current state"
+msgstr "刷新当前状态"
 
 msgid "Settings applied."
 msgstr "设置已应用"

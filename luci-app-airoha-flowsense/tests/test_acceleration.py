@@ -453,6 +453,14 @@ else:
         self.assertFalse((self.d / 'restarts').exists())
         self.assertEqual(list((self.d / 'tmp').iterdir()), [])
 
+    def test_multiline_option_cannot_supply_missing_firewall_keys(self):
+        for options, expected in (("", False), (" option flow_offloading '1'\n option flow_offloading_hw '1'\n", True)):
+            with self.subTest(options=options):
+                self.config.write_text("config defaults 'main'\n"
+                    " option note \"contains an apostrophe (')\n"
+                    "firewall.main.flow_offloading=1\nfirewall.main.flow_offloading_hw=1\nend\"\n" + options)
+                self.assertIs(self.call()['hardware']['configured'], expected)
+
     def test_vlan_enable_preserves_explicit_ap_off(self):
         # AP is off solely because VLAN is off, although its other knobs are on.
         self.knob('filter-vlan-tagged').write_text('0\n')
@@ -560,8 +568,10 @@ else:
         import re
         source = (self.d / 'acc.sh').read_text()
         pattern = r'(?m)^(\s*)printf (.+?)( >>? )(\"\$tmp/(?:want|new|old)/[^\"]+\")([^\n]*)$'
-        # Thirteen desired/persistent writes and six runtime snapshots, including
-        # each iteration of the AP and old-value loops (19 actual writes).
+        # Include the optional legacy VLAN copy to exercise every write site:
+        # thirteen desired/persistent writes and six runtime snapshots.
+        with self.conf('12-apmode-offload.conf').open('a') as out:
+            out.write('net.bridge.bridge-nf-filter-vlan-tagged=1\n')
         sites = list(re.finditer(pattern, source))
         self.assertEqual(len(sites), 10)
         def fault(match):
@@ -652,6 +662,22 @@ exec {cp} "$@"
         self.assertTrue(self.call()['hardware']['enabled'])  # no PPE entries required
         self.script('nft', '#!/bin/sh\nprintf "{}"\n')
         self.assertIsNone(self.call()['hardware']['enabled'])
+
+    def test_ap_only_neither_copies_nor_resets_independent_vlan(self):
+        config = self.conf('12-apmode-offload.conf')
+        separate = self.conf('14-vlan-offload.conf')
+        self.knob('filter-vlan-tagged').write_text('0\n')
+        self.assertEqual(self.save(ap=0), {'success': True})
+        self.assertNotIn('filter-vlan-tagged', config.read_text(), 'AP does not acquire a separate VLAN assignment')
+        self.assertEqual(self.knob('filter-vlan-tagged').read_text(), '0\n')
+        separate.unlink()
+        legacy = 'net/bridge/bridge-nf-filter-vlan-tagged = 1 # legacy\n'
+        with config.open('a') as out:
+            out.write(legacy)
+        self.assertEqual(self.save(ap=1, vlan=1), {'success': True})
+        self.assertEqual(self.save(ap=0), {'success': True})
+        self.assertIn(legacy, config.read_text())
+        self.assertIs(self.call()['vlan']['configured'], True)
 
     def test_non_vlan_ap_does_not_disable_vlan(self):
         (self.d / 'sys/class/net/br-lan/bridge/vlan_filtering').write_text('0\n')

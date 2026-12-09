@@ -70,6 +70,7 @@ class ClientRouting(unittest.TestCase):
                               ('wan_proxy_ipv4_ips', '1.2.3.0/24'),
                               ('wan_proxy_ipv6_ips', '2001:db8::/32')]:
             with self.subTest(option=option), ClientGenerator() as fixture:
+                fixture.sections['config']['ipv6_support'] = '1'
                 fixture.sections['control'].update({'lan_whitelist_mode': '1', option: [value]})
                 config = fixture.generate()
                 tun = next(i for i in config['inbounds'] if i['type'] == 'tun')
@@ -78,6 +79,34 @@ class ClientRouting(unittest.TestCase):
             config = fixture.generate(domains={'proxy': 'example.com\n'})
             tun = next(i for i in config['inbounds'] if i['type'] == 'tun')
             self.assertNotIn('route_exclude_address_set', tun)
+
+    def test_wan_ipv6_controls_are_only_active_with_ipv6_enabled(self):
+        def cidrs(rule):
+            return rule.get('ip_cidr', []) + [cidr for child in rule.get('rules', []) for cidr in cidrs(child)]
+
+        with ClientGenerator() as fixture:
+            control = fixture.sections['control']
+            targets = {
+                'direct': ('192.0.2.25', '2001:db8:25::/48', 'bypass', 'direct-out'),
+                'proxy': ('198.51.100.35', '2001:db8:35::/48', 'route', 'main-out'),
+            }
+            for name, (ip4, ip6, _, _) in targets.items():
+                control[f'wan_{name}_ipv4_ips'] = [ip4]
+                control[f'wan_{name}_ipv6_ips'] = [ip6]
+
+            for switch in ('1', '0', '1'):
+                fixture.sections['config']['ipv6_support'] = switch
+                rules = fixture.generate()['route']['rules']
+                before, after = rules[:rules.index({'action': 'sniff'})], rules[rules.index({'action': 'sniff'}) + 1:]
+                for name, (ip4, ip6, action, outbound) in targets.items():
+                    with self.subTest(switch=switch, target=name):
+                        expected = [ip4 + '/32'] + ([ip6] if switch == '1' else [])
+                        pre_rule, = (r for r in before if ip4 + '/32' in cidrs(r))
+                        normal_rule, = (r for r in after if ip4 + '/32' in cidrs(r))
+                        self.assertEqual(pre_rule['action'], action)
+                        self.assertEqual(cidrs(pre_rule), expected)
+                        self.assertEqual(normal_rule, {'ip_cidr': expected, 'action': 'route', 'outbound': outbound})
+                        self.assertEqual(control[f'wan_{name}_ipv6_ips'], [ip6])
 
     def test_existing_ipv6_and_cache_policy_preserved(self):
         for mode in ('global', 'bypass_mainland_china'):

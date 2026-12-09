@@ -405,7 +405,8 @@ notify_cron() {
 
 configure_subscription_cron() {
 	local enabled="$1" schedule="$2"
-	local tmp changed=0
+	# BusyBox crond skips dot-named files when scanning the crontab directory.
+	local tmp status=0 pending="${CRON_FILE%/*}/.homeproxy-notify-pending"
 
 	mkdir -p "${CRON_FILE%/*}" "${CRON_LOCK%/*}" || return 1
 	lock "$CRON_LOCK" || return 1
@@ -447,16 +448,19 @@ configure_subscription_cron() {
 		}
 		rm -f "$tmp"
 	else
-		mv -f "$tmp" "$CRON_FILE" || {
+		# Record the notification obligation before publishing the new table.
+		# If append fails (or this process is interrupted), the next sync retries.
+		if ! command : >> "$pending" || ! mv -f "$tmp" "$CRON_FILE"; then
 			rm -f "$tmp"
 			lock -u "$CRON_LOCK"
 			return 1
-		}
-		changed=1
+		fi
+	fi
+	if [ -f "$pending" ]; then
+		notify_cron && rm -f "$pending" || status=1
 	fi
 	lock -u "$CRON_LOCK" || return 1
-
-	[ "$changed" -eq 0 ] || notify_cron
+	return "$status"
 }
 
 sync_subscription_cron() {

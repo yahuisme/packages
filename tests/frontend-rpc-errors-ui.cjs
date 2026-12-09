@@ -144,4 +144,43 @@ async function connectivity() {
   assert(!row().includes('42 ms'));
  } finally {h.w.close();}
 }
-(async()=>{const cases={upload,generate,domain,log,connectivity};const names=process.argv.slice(2);for(const name of names.length?names:Object.keys(cases)){assert(cases[name],'known case');await cases[name]();}})().catch(e=>{console.error(e);process.exitCode=1;});
+async function reads() {
+ const h=await pageBoot('client');
+ try {
+  // The fixture supplies a version for basic view setup. Use the production
+  // helper's prototype method when testing the feature RPC itself.
+  delete h.mods.homeproxy.getBuiltinFeatures;
+  const replies={
+   current_node_get:{mode:'urltest',active:{label:'fixture URLTest node'}},
+   tailscale_status:{state:'NeedsLogin',auth_url:'https://login.example.invalid/'},
+   singbox_get_features:{version:'fixture-version',with_quic:true},
+   domainlist_read:{content:'legacy.example\n'}
+  };
+  let status=0;const post=h.mods.request.post;
+  h.mods.request.post=async(url,req)=>Object.hasOwn(replies,req.params[2])?response(h,req,replies[req.params[2]],status):post(url,req);
+  const direct=h.map.lookupOption('_direct_list','diversion')[0];
+  const refresh=async()=>{
+   await Promise.all(h.polls().map(p=>p()));
+   const features=await h.mods.homeproxy.getBuiltinFeatures();
+   let legacy;
+   try { legacy=await direct.load('diversion'); }
+   catch(e) { assert.match(String(e),/domainlist_read.*ubus code 6/); legacy='rejected'; }
+   return {
+    running:h.root().querySelector('#service_status strong').textContent,
+    node:h.root().querySelector('#service_status').textContent.includes('fixture URLTest node'),
+    login:!!h.root().querySelector('[data-name="_tailscale_status"] a'),
+    features:JSON.parse(JSON.stringify(features)),legacy
+   };
+  };
+  const success={running:'RUNNING',node:true,login:true,features:replies.singbox_get_features,legacy:'legacy.example\n'};
+  assert.deepEqual(await refresh(),success,'zero statuses reach each consumer');
+  status=6;
+  assert.deepEqual(await refresh(),{running:'RUNNING',node:false,login:false,features:{},legacy:'rejected'},
+    'nonzero statuses must not supply a node, login link, features or editable legacy domains');
+  assert.match(h.root().querySelector('[data-name="_tailscale_status"]').textContent,/status is unavailable/);
+  status=0;
+  assert.deepEqual(await refresh(),success,'all read consumers recover on retry');
+  console.log('PASS native read RPCs: reject nonzero status without trusting payload; OK replies still render and load');
+ } finally {h.w.close();}
+}
+(async()=>{const cases={upload,generate,domain,log,connectivity,reads};const names=process.argv.slice(2);for(const name of names.length?names:Object.keys(cases)){assert(cases[name],'known case');await cases[name]();}})().catch(e=>{console.error(e);process.exitCode=1;});

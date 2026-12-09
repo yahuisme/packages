@@ -184,7 +184,8 @@ printf '%s\n' "$4"
             (root / 'package.mk').touch()
             golang = root / 'feeds/packages/lang/golang'
             golang.mkdir(parents=True)
-            (golang / 'golang-package.mk').write_text('''define GoPackage/Package/Install/Bin
+            (golang / 'golang-package.mk').write_text('''GO_ARCH_DEPENDS:=@(aarch64||x86_64)
+define GoPackage/Package/Install/Bin
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(TOPDIR)/fixture $(1)/usr/bin/sing-box
 endef
@@ -199,7 +200,10 @@ endef
             lines = result.stdout.splitlines()
             self.assertEqual(len(lines), 1, lines)
             self.assertTrue(lines[0].startswith('package=sing-box-tiny '), lines)
-            self.assertIn('PROVIDES:=sing-box', lines[0].split())
+            fields = lines[0].split()
+            self.assertIn('PROVIDES:=sing-box', fields)
+            self.assertIn('DEPENDS:=@(aarch64||x86_64)', fields)
+            self.assertIn('+kmod-tun', fields)
             expected = {'etc/sing-box/config.json': ('config.json', 0o644),
                         'etc/config/sing-box': ('sing-box.conf', 0o600),
                         'etc/init.d/sing-box': ('sing-box.init', 0o755)}

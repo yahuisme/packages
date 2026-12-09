@@ -307,7 +307,7 @@ function source_match(ipv4_option, ipv6_option, mac_option) {
 }
 
 function destination_match(ipv4_option, ipv6_option) {
-	const ips = normalize_cidrs(merge_control_options([ipv4_option, ipv6_option]));
+	const ips = normalize_cidrs(merge_control_options([ipv4_option, ipv6_support === '1' ? ipv6_option : null]));
 	return length(ips) ? { ip_cidr: ips } : null;
 }
 

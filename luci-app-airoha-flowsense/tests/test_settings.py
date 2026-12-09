@@ -449,6 +449,45 @@ esac
         self.script('uci', wrapper.replace('#!/bin/sh\n', '#!/bin/sh\ncase "$*" in *"get npu-monitor.@jitter[0].enabled") exit 1;; esac\n', 1))
         self.run_monitor_form(None)
 
+    def test_monitor_rc_common_propagates_start_failure_without_losing_trigger(self):
+        source = Path(os.environ['OPENWRT_SOURCE'])
+        rc = source / 'package/base-files/files/etc/rc.common'
+        procd = source / 'package/system/procd/files/procd.sh'
+        for path in ('lib/functions', 'usr/share/libubox', 'var/lock'):
+            (self.d / path).mkdir(parents=True)
+        (self.d / 'lib/functions.sh').write_text(r'''
+list_contains() { eval "local list=\${$1}"; case " $list " in *" $2 "*) return 0;; *) return 1;; esac; }
+uci_get() { printf '%s\n' "$4"; }
+ubus() { case "$1:$2:$3" in call:service:set) printf '%s\n' "$4";; call:service:delete) :;; *) return 1;; esac; }
+''')
+        (self.d / 'lib/functions/service.sh').touch()
+        (self.d / 'lib/functions/procd.sh').symlink_to(procd)
+        (self.d / 'usr/share/libubox/jshn.sh').symlink_to(TOOLS / 'share/libubox/jshn.sh')
+        init = self.d / 'npu-jitter'
+        init.write_text((ROOT / 'root/etc/init.d/npu-jitter').read_text()
+                        .replace('/usr/libexec/flowsense-common.sh', str(ROOT / 'root/usr/libexec/flowsense-common.sh'))
+                        .replace('/var/run/npu-jitter.json', str(self.d / 'var/run/npu-jitter.json')))
+        trigger = ['config.change', ['if', ['eq', 'package', 'npu-monitor'],
+                   ['run_script', '/etc/init.d/npu-jitter', 'reload']], 1000]
+        for target, enabled, action, expected in (('example.com', 1, 'start', 0),
+                ('bad target', 0, 'start', 0), ('bad target', 1, 'start', 1),
+                ('bad target', 1, 'restart', 1), ('example.com', 1, 'reload', 0)):
+            with self.subTest(target=target, enabled=enabled, action=action):
+                (self.d / 'etc/config/npu-monitor').write_text(
+                    f"config jitter\n option target '{target}'\n option enabled '{enabled}'\n")
+                result = subprocess.run([self.busybox, 'ash', str(rc), str(init), action],
+                                        env=dict(self.env, IPKG_INSTROOT=str(self.d)),
+                                        text=True, capture_output=True, timeout=10)
+                service = json.loads(result.stdout)
+                self.assertEqual(service['triggers'], [trigger])
+                instances = service.get('instances', {})
+                if enabled and not expected:
+                    self.assertEqual([i['command'] for i in instances.values()],
+                                     [['/usr/libexec/npu-jitter-daemon', target]])
+                else:
+                    self.assertFalse(instances)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_monitor_default_and_individual_read_failures(self):
         config = self.d / 'etc/config/npu-monitor'
         wrapper = (self.d / 'bin/uci').read_text()
@@ -468,6 +507,20 @@ esac
                     self.assertEqual((config.read_bytes(), config.stat().st_mtime_ns), before)
                     self.assertEqual(list((self.d / 'tmp').iterdir()), [])
         self.assertFalse((self.d / 'monitor-restarts').exists())
+
+    def test_multiline_option_cannot_supply_missing_monitor_enabled(self):
+        config = self.d / 'etc/config/npu-monitor'
+        config.write_text("config jitter 'main'\n option target 'example.com'\n"
+                          " option note \"contains an apostrophe (')\n"
+                          "npu-monitor.main.enabled=0\nend\"\n")
+        expected = dict(target='example.com', enabled=True)
+        for method in ('getSettings', 'getOverview'):
+            with self.subTest(method=method):
+                self.assertEqual(self.call(method)['monitor'], expected)
+        self.assertEqual(self.call('setMonitor', dict(target='example.com', enabled=1)), dict(success=True))
+        self.assertFalse((self.d / 'monitor-restarts').exists(), 'unchanged default must not restart')
+        self.assertEqual(self.call('setMonitor', dict(target='example.com', enabled=0)), dict(success=True))
+        self.assertEqual(self.call('getSettings')['monitor'], dict(target='example.com', enabled=False))
 
     def test_monitor_apply_rejects_unknown_old_enabled_and_retains_pending(self):
         config = self.d / 'etc/config/npu-monitor'

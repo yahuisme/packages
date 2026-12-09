@@ -48,7 +48,7 @@ define Package/sing-box-tiny
   SUBMENU:=Web Servers/Proxies
   TITLE:=The universal proxy platform (tiny/custom version)
   URL:=https://sing-box.sagernet.org/
-  DEPENDS:=+ca-bundle +kmod-inet-diag
+  DEPENDS:=$(GO_ARCH_DEPENDS) +ca-bundle +kmod-inet-diag +kmod-tun
   PROVIDES:=sing-box
   USERID:=sing-box=5566:sing-box=5566
 endef
@@ -59,8 +59,6 @@ define Package/sing-box-tiny/description
 endef
 
 define Package/sing-box-tiny/config
-  depends on $(subst @,,$(GO_ARCH_DEPENDS))
-
   if PACKAGE_sing-box-tiny
     config SING_BOX_TINY_BUILD_ACME
     bool "Build with ACME TLS certificate issuer support"

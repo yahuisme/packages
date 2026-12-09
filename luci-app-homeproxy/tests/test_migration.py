@@ -15,17 +15,22 @@ SCRIPTS = APP / 'root/etc/homeproxy/scripts'
 
 
 class Migration(unittest.TestCase):
-    def migrate(self, original, fault=''):
+    def migrate(self, original, fault='', lists=None):
         with tempfile.TemporaryDirectory(prefix='hp-migrate-') as directory:
             root = Path(directory)
             for part in ('config', 'saved', 'hp', 'hp/resources'):
                 (root / part).mkdir()
+            for path, content in (lists or {}).items():
+                target = root / 'hp' / path
+                target.parent.mkdir(exist_ok=True)
+                target.write_bytes(content)
             config = root / 'config/homeproxy'
             config.write_text(original)
             source = (SCRIPTS / 'migrate_config.uc').read_text()
             source = source.replace("import { cursor } from 'uci';", "import { cursor as native_cursor } from 'uci';")
-            # Only the cursor location/fault boundary is substituted. The
-            # migration's checks, ordering, native libuci and commit remain real.
+            # Substitute the cursor location and inject faults only at the I/O
+            # boundaries. Migration checks, native libuci and commit remain real.
+            source = source.replace('unlink, writefile }', 'unlink, writefile as native_writefile }')
             source = source.replace("import { HP_DIR, domainListPath, isEmpty, normalizeDomainList } from 'homeproxy';", '')
             helper = (SCRIPTS / 'homeproxy.uc').read_text()
             helper = helper[helper.index('export function isEmpty'):helper.index('export function splitDomainList')].replace('export function', 'function')
@@ -33,6 +38,13 @@ class Migration(unittest.TestCase):
             preamble += '''
 const native = native_cursor(ARGV[0], ARGV[1]);
 let commits = 0;
+function writefile(path, content) {
+ if (ARGV[2] === 'write-short' || ARGV[2] === 'buffered-short') {
+  const written = native_writefile(path, substr(content, 0, 4));
+  return ARGV[2] === 'write-short' ? written : length(content);
+ }
+ return native_writefile(path, content);
+}
 function cursor() {
  return {
   load: (...args) => ARGV[2] === 'load' ? null : native.load(...args),
@@ -54,7 +66,26 @@ function cursor() {
             result = subprocess.run(['ucode', '-L', os.environ['UCODE_LIB_DIR'], str(script),
                                      str(root / 'config'), str(root / 'saved'), fault],
                                     capture_output=True, text=True, timeout=10)
+            if lists is not None:
+                files = {str(path.relative_to(root / 'hp')): path.read_bytes()
+                         for path in (root / 'hp').rglob('*') if path.is_file()}
+                return result, config.read_text(), files
             return result, config.read_text()
+
+    def test_list_merge_keeps_both_inputs_until_staging_matches(self):
+        old, new = 'resources/direct_list.txt', 'diversion/direct.txt'
+        lists = {old: b'Old.Example\r\nshared.example\r\n', new: b'new.example\nshared.example\n'}
+        for fault in ('write-short', 'buffered-short', ''):
+            with self.subTest(fault=fault):
+                result, config, files = self.migrate(self.legacy(), fault, lists)
+                if fault:
+                    self.assertNotEqual(result.returncode, 0, 'partial staging must not replace either list')
+                    self.assertIn('failed to merge domain lists', result.stderr)
+                    self.assertEqual(config, self.legacy())
+                    self.assertEqual(files, lists)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(files, {new: b'new.example\nshared.example\nold.example\n'})
 
     @staticmethod
     def legacy():

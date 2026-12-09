@@ -26,7 +26,9 @@ function migrateDomainList(source, target) {
 		const merged = normalizeDomainList(current + '\n' + previous);
 		const content = length(merged) ? join('\n', merged) + '\n' : '';
 		const temporary = target + '.new';
-		if (writefile(temporary, content) !== length(content) || !rename(temporary, target)) {
+		/* The buffered write count alone does not verify the staging file. */
+		if (writefile(temporary, content) !== length(content) ||
+		    readfile(temporary) !== content || !rename(temporary, target)) {
 			unlink(temporary);
 			die('HomeProxy: failed to merge domain lists during migration.\n');
 		}

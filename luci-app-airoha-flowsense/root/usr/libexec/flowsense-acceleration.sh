@@ -99,16 +99,17 @@ acc_hardware() {
 acc_hw_config() (
     # A normal UCI read includes other sessions' saved deltas and overrides.
     # Use only committed /etc/config bytes and a private empty search path.
-    local sw=0 hw=0 committed section key value
+    local sw=0 hw=0 committed section options key value
     umask 077
     committed=$(mktemp -d /tmp/flowsense-committed.XXXXXX) || { printf null; return; }
     trap 'rm -rf "$committed"' EXIT
     trap 'exit 1' HUP INT TERM
     section=$(uci -c /etc/config -C "$committed" -t "$committed" -q show firewall.@defaults[0]) || { printf null; return; }
+    options=$(fs_uci_options "$section") || { printf null; return; }
     # Only confirmed absent options inherit firewall4's false defaults.
     # A failed get of a present option is unknown, not an empty false value.
     for key in flow_offloading flow_offloading_hw; do
-        if printf '%s\n' "$section" | grep -q "^[^.]*\\.[^.]*\\.$key="; then
+        case " $options" in *" $key "*)
             value=$(uci -c /etc/config -C "$committed" -t "$committed" -q get "firewall.@defaults[0].$key") || { printf null; return; }
             # Match firewall4's scalar boolean parser; do not guess on invalid data.
             case "$value" in
@@ -116,8 +117,8 @@ acc_hw_config() (
                 0|off|false|no) value=0;;
                 *) printf null; return;;
             esac
-            case "$key" in flow_offloading) sw=$value;; *) hw=$value;; esac
-        fi
+            case "$key" in flow_offloading) sw=$value;; *) hw=$value;; esac;;
+        esac
     done
     case "$sw:$hw" in 1:1) printf 1;; *) printf 0;; esac
 )
@@ -294,11 +295,18 @@ set_acceleration() (
         [ "$value" != null ] || { acc_error read; exit; }
         printf '%s\n' "$value" > "$tmp/want/pass-vlan-input-dev" || { acc_error prepare; exit; }
         printf 'net.bridge.bridge-nf-pass-vlan-input-dev=%s\n' "$value" >> "$tmp/new/12-apmode-offload.conf" || { acc_error prepare; exit; }
-        # Preserve legacy AP-file VLAN assignment when no separate file exists.
-        value=$(acc_config filter-vlan-tagged)
-        [ "$vlan" = -1 ] || value=$vlan
-        [ "$value" != null ] || { acc_error read; exit; }
-        printf 'net.bridge.bridge-nf-filter-vlan-tagged=%s\n' "$value" >> "$tmp/new/12-apmode-offload.conf" || { acc_error prepare; exit; }
+        # Preserve any legacy VLAN assignment in place. Only an explicit VLAN
+        # change should publish a new value (in the later 14-vlan file).
+        file=/etc/sysctl.d/12-apmode-offload.conf
+        if [ -e "$file" ] || [ -L "$file" ]; then
+            [ -f "$file" ] && [ ! -L "$file" ] || { acc_error prepare; exit; }
+            value=$(awk '{ line=$0; sub(/[;#].*$/, "", line); sub(/=.*/, "", line)
+                           gsub(/[ \t]/, "", line); gsub(/\//, ".", line)
+                           if (line=="net.bridge.bridge-nf-filter-vlan-tagged") print }' "$file") || { acc_error prepare; exit; }
+            if [ -n "$value" ]; then
+                printf '%s\n' "$value" >> "$tmp/new/12-apmode-offload.conf" || { acc_error prepare; exit; }
+            fi
+        fi
     fi
     for file in $acc_files; do
         [ -f "$tmp/new/$file" ] || continue

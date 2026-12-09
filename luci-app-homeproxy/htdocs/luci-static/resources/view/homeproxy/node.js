@@ -301,7 +301,7 @@ function parseShareLink(uri, features) {
 				let plugin, plugin_opts;
 				if (url.search && url.searchParams.get('plugin')) {
 					let plugin_info = url.searchParams.get('plugin').split(';');
-					plugin = plugin_info[0];
+					plugin = plugin_info[0] === 'simple-obfs' ? 'obfs-local' : plugin_info[0];
 					plugin_opts = (plugin_info.length > 1) ? plugin_info.slice(1).join(';') : null;
 				}
 

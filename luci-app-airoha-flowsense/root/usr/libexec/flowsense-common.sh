@@ -15,6 +15,34 @@ fs_target() {
     /^[0-9.]+$/ { n=split($0,a,"."); if(n!=4) exit 1; for(i=1;i<=n;i++) if(a[i]=="" || a[i]+0>255 || a[i] !~ /^(0|[1-9][0-9]*)$/) exit 1; exit 0 }
     { n=split($0,a,"."); if(n<1) exit 1; for(i=1;i<=n;i++) if(length(a[i])>63 || a[i] !~ /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/) exit 1 }'
 }
+# UCI show quotes values (including newlines), with escaped apostrophes
+# outside the quotes. Return only actual option keys without decoding values.
+fs_uci_options() {
+    local section line quoted=0 quote="'" backslash='\'
+    {
+        IFS= read -r section || return 1
+        case "$section" in *=*) section=${section%%=*};; *) return 1;; esac
+        [ -n "$section" ] || return 1
+        while IFS= read -r line; do
+            if [ "$quoted" = 0 ]; then
+                case "$line" in
+                    "$section".*=*) line=${line#"$section".}; printf '%s ' "${line%%=*}";;
+                    *) return 1;;
+                esac
+            fi
+            while [ "${line#*"$quote"}" != "$line" ]; do
+                case "$quoted:${line%%"$quote"*}" in
+                    0:*"$backslash") ;;
+                    *) quoted=$((1 - quoted));;
+                esac
+                line=${line#*"$quote"}
+            done
+        done
+    } <<EOF
+$1
+EOF
+    [ "$quoted" = 0 ]
+}
 fs_read() {
     local value
     read -r value < "$1" 2>/dev/null || { printf null; return; }

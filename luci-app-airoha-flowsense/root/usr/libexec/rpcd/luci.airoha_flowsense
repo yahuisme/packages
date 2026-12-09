@@ -90,7 +90,7 @@ get_jitter() {
 }
 
 get_monitor() (
-    local committed section target enabled=1
+    local committed section options target enabled=1
     umask 077
     committed=$(mktemp -d /tmp/flowsense-committed.XXXXXX) || { printf null; return; }
     trap 'rm -rf "$committed"' EXIT
@@ -99,9 +99,10 @@ get_monitor() (
     section=$(uci -c /etc/config -C "$committed" -t "$committed" -q show npu-monitor.@jitter[0]) || { printf null; return; }
     target=$(uci -c /etc/config -C "$committed" -t "$committed" -q get npu-monitor.@jitter[0].target) || { printf null; return; }
     # npu-jitter defaults to enabled only when the option is confirmed absent.
-    if printf '%s\n' "$section" | grep -q '^[^.]*\.[^.]*\.enabled='; then
-        enabled=$(uci -c /etc/config -C "$committed" -t "$committed" -q get npu-monitor.@jitter[0].enabled) || { printf null; return; }
-    fi
+    options=$(fs_uci_options "$section") || { printf null; return; }
+    case " $options" in *' enabled '*)
+        enabled=$(uci -c /etc/config -C "$committed" -t "$committed" -q get npu-monitor.@jitter[0].enabled) || { printf null; return; };;
+    esac
     fs_target "$target" || { printf null; return; }
     case "$enabled" in 0|1) ;; *) printf null; return;; esac
     printf '{"enabled":%s,"target":"%s"}' "$(boolean "$enabled")" "$target"
@@ -140,7 +141,7 @@ set_monitor() (
 
 # Only call while holding flowsense-settings.flock; do not reacquire it.
 set_monitor_locked() {
-    local input target enabled oldtarget oldenabled oldenabled_present=0 oldsection section changes failed=0 rollback=0
+    local input target enabled oldtarget oldenabled oldenabled_present=0 oldsection options section changes failed=0 rollback=0
     read -r input
     target=$(printf '%s' "$input" | jsonfilter -e '@.target' 2>/dev/null); enabled=$(printf '%s' "$input" | jsonfilter -e '@.enabled' 2>/dev/null)
     if ! fs_target "$target" || { [ "$enabled" != 0 ] && [ "$enabled" != 1 ]; }; then printf '{"success":false,"error":"invalid"}'; return; fi
@@ -150,10 +151,11 @@ set_monitor_locked() {
     oldsection=$(uci -q show npu-monitor.@jitter[0]) || { printf '{"success":false,"error":"read"}'; return; }
     oldtarget=$(uci -q get npu-monitor.@jitter[0].target) || { printf '{"success":false,"error":"read"}'; return; }
     # Only a successful section read can establish an absent default-on option.
-    if printf '%s\n' "$oldsection" | grep -q '^[^.]*\.[^.]*\.enabled='; then
+    options=$(fs_uci_options "$oldsection") || { printf '{"success":false,"error":"read"}'; return; }
+    case " $options" in *' enabled '*)
         oldenabled=$(uci -q get npu-monitor.@jitter[0].enabled) || { printf '{"success":false,"error":"read"}'; return; }
-        oldenabled_present=1
-    fi
+        oldenabled_present=1;;
+    esac
     # A retained checkpoint may describe an already verified transaction. Read
     # committed values under the same lock before deciding to restart again.
     if [ "$oldtarget" = "$target" ] && [ "${oldenabled:-1}" = "$enabled" ]; then

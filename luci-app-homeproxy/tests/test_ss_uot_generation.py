@@ -35,6 +35,17 @@ class ShadowsocksUotGeneration(unittest.TestCase):
                         else:
                             self.assertNotIn('udp_over_tcp', outbound)
 
+    def test_retained_simple_obfs_name_is_resolved_by_the_outbound_builder(self):
+        with ClientGenerator() as fixture:
+            node = fixture.sections['node1']
+            node.update(type='shadowsocks', shadowsocks_encrypt_method='aes-128-gcm',
+                        password='fixture-only', shadowsocks_plugin='simple-obfs',
+                        shadowsocks_plugin_opts='obfs=http;obfs-host=cdn.example')
+            outbound = next(o for o in fixture.generate()['outbounds'] if o['type'] == 'shadowsocks')
+            self.assertEqual(outbound['plugin'], 'obfs-local')
+            self.assertEqual(outbound['plugin_opts'], node['shadowsocks_plugin_opts'])
+            self.assertEqual(node['shadowsocks_plugin'], 'simple-obfs', 'generation never rewrites UCI')
+
     def test_shadowsocks_emits_udp_over_tcp_true_and_false(self):
         source = Path(__file__).parents[1] / 'root/etc/homeproxy/scripts/homeproxy.uc'
         text = source.read_text()

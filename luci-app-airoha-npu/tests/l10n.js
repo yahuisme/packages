@@ -9,9 +9,13 @@ module.exports = function(w) {
  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'npu-lmo-'));
  try {
   w.TR = {};
-  for (const po of [path.join(base, 'po/zh_Hans/base.po'), path.join(__dirname, '../po/zh_Hans/luci-app-airoha-npu.po')]) {
-   const actual = po;
-   execFileSync(process.env.PO2LMO || path.join(base, 'src/po2lmo'), [actual, path.join(temp, 'catalog.lmo')]);
+  const basePo = path.join(temp, 'base.po');
+  // Only native footer/notification strings are needed. The prebuilt Python
+  // converter does not distinguish unrelated context-specific base msgids.
+  execFileSync('msggrep', ['-K', '-E', '-e', '^(Save|Save & Apply|Apply unchecked|Reset|Dismiss)$',
+   '-o', basePo, path.join(base, 'po/zh_Hans/base.po')]);
+  for (const po of [basePo, path.join(__dirname, '../po/zh_Hans/luci-app-airoha-npu.po')]) {
+   execFileSync(process.env.PO2LMO || path.join(base, 'src/po2lmo'), [po, path.join(temp, 'catalog.lmo')]);
    const b = fs.readFileSync(path.join(temp, 'catalog.lmo'));
    for (let i = b.readUInt32BE(b.length - 4); i < b.length - 4; i += 16) {
     const key = b.readUInt32BE(i).toString(16).padStart(8, '0');

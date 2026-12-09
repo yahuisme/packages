@@ -522,7 +522,8 @@ export function renderOutbound(node) {
 	case 'shadowsocks':
 		outbound.method = node.shadowsocks_encrypt_method;
 		outbound.password = node.password;
-		outbound.plugin = node.shadowsocks_plugin;
+		// Older manual imports may have stored the SIP003 alias verbatim.
+		outbound.plugin = node.shadowsocks_plugin === 'simple-obfs' ? 'obfs-local' : node.shadowsocks_plugin;
 		outbound.plugin_opts = node.shadowsocks_plugin_opts;
 		outbound.udp_over_tcp = (node.udp_over_tcp === '1' && node.multiplex !== '1') ? {
 			enabled: true,

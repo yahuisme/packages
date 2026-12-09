@@ -43,6 +43,9 @@ msgstr ""
 msgid "Current Governor"
 msgstr ""
 
+msgid "Current state refreshed."
+msgstr ""
+
 msgid "Disabled"
 msgstr ""
 
@@ -119,6 +122,9 @@ msgid "Scheduler utilization"
 msgstr ""
 
 msgid "Settings"
+msgstr ""
+
+msgid "Refresh current state"
 msgstr ""
 
 msgid "Settings applied."

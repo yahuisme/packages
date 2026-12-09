@@ -124,20 +124,68 @@ return view.extend({
 			return opt && opt[0] ? opt[0].formvalue(section) : null;
 		}
 
-		var inFlight = null, applying = false;
+		var inFlight = null, applying = false, needsRefresh = false;
+		function currentPair(current) {
+			return current ? { governor: current.cpu_governor, freq: String(current.cpu_max_freq) } : {};
+		}
+		function lockForRefresh() {
+			status = null;
+			m.readonly = true;
+			paintSettingsState();
+			if (m.root)
+				m.root.querySelectorAll('select').forEach(function(select) { select.disabled = true; });
+		}
+		function setBaseline(result, pair) {
+			saved = result;
+			baseline = result.pending || pair;
+			m.lookupOption('governor', 'cpu')[0].default = baseline.governor;
+			m.lookupOption('frequency', 'cpu')[0].default = baseline.freq;
+			paintSettingsState();
+		}
+		function refreshNotice(text, level) {
+			ui.addNotification(null, E('p', {}, [text, ' ', E('button', {
+				'class': 'cbi-button cbi-button-neutral', type: 'button',
+				click: function() { return refresh(); }
+			}, _('Refresh current state'))]), level);
+		}
+		function refresh() {
+			if (!needsRefresh || !m.root || !m.root.isConnected) return Promise.resolve();
+			if (inFlight) return busyNotice();
+			inFlight = Promise.all([getSettings(), getStatus()]).then(function(data) {
+				if (!m.root.isConnected) return;
+				var pair = currentPair(data[1]);
+				if (!data[0] || data[0].result !== 'ok' || !supported(pair))
+					throw new Error(message(data[0] && data[0].error));
+				status = data[1];
+				setBaseline(data[0], pair);
+				m.readonly = !L.hasViewPermission();
+				return reset.call(m).then(function() {
+					needsRefresh = false;
+					if (m.root.isConnected) ui.addNotification(null, E('p', {}, _('Current state refreshed.')), 'info');
+				});
+			}).catch(function() {
+				lockForRefresh();
+				if (m.root.isConnected) refreshNotice(message(), 'warning');
+			}).finally(function() { inFlight = null; });
+			return inFlight;
+		}
 		function busyNotice() {
 			ui.addNotification(null, E('p', {}, [message('busy')]), 'warning');
 			return Promise.resolve();
 		}
 		var reset = m.reset;
 		m.reset = function() {
-			return inFlight ? busyNotice() : reset.apply(this, arguments);
+			if (inFlight) return busyNotice();
+			if (needsRefresh) { refreshNotice(_('Settings status unknown.'), 'warning'); return Promise.resolve(); }
+			return reset.apply(this, arguments);
 		};
 		m.save = function(apply) {
-			if (m.readonly || !L.hasViewPermission()) return Promise.resolve();
+			if (!L.hasViewPermission()) return Promise.resolve();
 			if (inFlight) return applying === (apply === true) ? inFlight : busyNotice();
+			if (needsRefresh) { refreshNotice(_('Settings status unknown.'), 'warning'); return Promise.resolve(); }
+			if (m.readonly) return Promise.resolve();
 			applying = apply === true;
-			var failureMessage = message(), refreshFailed = false;
+			var failureMessage = message();
 			function fail(code) {
 				failureMessage = message(code);
 				throw new Error(failureMessage);
@@ -146,38 +194,51 @@ return view.extend({
 				if (!result || result.result !== 'ok') fail(result && result.error);
 				return result;
 			}
+			function checkWrite(result) {
+				// Structured errors differ from lost or malformed replies.
+				if (result && typeof result.error === 'string' && result.error &&
+				    result.error !== 'rollback_failed' && result.result !== 'ok') needsRefresh = false;
+				return checked(result);
+			}
 			var desired = { governor: getVal('governor', 'cpu'), freq: getVal('frequency', 'cpu') };
 			inFlight = Promise.resolve().then(function() {
 				if (!supported(desired))
 					fail('invalid');
+				needsRefresh = true;
 				return saveSettings(desired.governor, desired.freq);
-			}).then(checked).then(getSettings).then(function(result) {
+			}).then(checkWrite).then(getSettings).then(function(result) {
 				checked(result);
 				if (!result.pending || result.pending.governor !== desired.governor || result.pending.freq !== desired.freq)
 					fail('unavailable');
-				baseline = result.pending; saved = result; paintSettingsState();
-				m.lookupOption('governor', 'cpu')[0].default = baseline.governor;
-				m.lookupOption('frequency', 'cpu')[0].default = baseline.freq;
+				needsRefresh = false;
+				setBaseline(result);
 				if (apply !== true) return;
 				if (!L.hasViewPermission()) fail('unavailable');
 				status = null; paintSettingsState();
-				return applySettings(JSON.stringify(desired)).then(checked).then(function() {
+				needsRefresh = true;
+				return applySettings(JSON.stringify(desired)).then(checkWrite).then(function() {
 					// The backend already verified both writes. A later status read
 					// cannot turn that confirmed Apply into a failed transaction.
 					return getStatus().then(function(current) {
-						if (!current || current.cpu_governor !== desired.governor || String(current.cpu_max_freq) !== desired.freq)
-							refreshFailed = true;
-						else status = current;
-					}, function() { refreshFailed = true; }).then(paintSettingsState);
+						var pair = currentPair(current);
+						if (pair.governor === desired.governor && pair.freq === desired.freq) {
+							status = current;
+							needsRefresh = false;
+						}
+					}, function() {}).then(paintSettingsState);
 				});
 			}).then(function() {
-				ui.addNotification(null, E('p', {}, [refreshFailed
-					? _('Settings applied, but the current status could not be refreshed.')
-					: apply === true ? _('Settings applied.') : _('Settings saved.')]), refreshFailed ? 'warning' : 'info');
+				if (needsRefresh)
+					refreshNotice(_('Settings applied, but the current status could not be refreshed.'), 'warning');
+				else ui.addNotification(null, E('p', {}, apply === true ? _('Settings applied.') : _('Settings saved.')), 'info');
 			}).catch(function(err) {
-				ui.addNotification(null, E('p', {}, [failureMessage]), 'error');
+				if (needsRefresh) refreshNotice(failureMessage, 'error');
+				else ui.addNotification(null, E('p', {}, [failureMessage]), 'error');
 				throw err;
-			}).finally(function() { inFlight = null; });
+			}).finally(function() {
+				if (needsRefresh) lockForRefresh();
+				inFlight = null;
+			});
 			return inFlight;
 		};
 

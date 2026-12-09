@@ -40,7 +40,14 @@ const { chromium } = require('playwright');
    for(const dark of [false,true]) {
     await page.evaluate(d=>document.documentElement.setAttribute('data-darkmode',String(d)),dark);
     const values=await page.evaluate(()=>{
-     const rgb=color=>{const c=document.createElement('canvas').getContext('2d');c.fillStyle=color;return c.fillStyle.startsWith('#')?c.fillStyle.slice(1).match(/../g).map(n=>parseInt(n,16)):c.fillStyle.match(/[\d.]+/g).slice(0,3).map(Number);};
+     // Computed styles can be Lab/OKLCH; rasterize into an sRGB canvas before applying WCAG luminance.
+     const canvas=document.createElement('canvas');canvas.width=canvas.height=1;
+     const ctx=canvas.getContext('2d',{colorSpace:'srgb',willReadFrequently:true});
+     const rgb=color=>{
+      if(!CSS.supports('color',color))throw Error('Invalid contrast test color: '+color);
+      ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);
+      return Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3));
+     };
      const luminance=color=>rgb(color).map(v=>{v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4);}).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
      const background=e=>{for(let n=e;n;n=n.parentElement){const b=getComputedStyle(n).backgroundColor;if(b!=='rgba(0, 0, 0, 0)'&&b!=='transparent')return b;}return 'rgb(255,255,255)';};
      return ['.fan-curve-table-head','.fan-curve-point','[data-name="point5_pwm"] input'].map(selector=>{const e=document.querySelector('.fan-settings '+selector),color=getComputedStyle(e).color,bg=background(e),a=luminance(color),b=luminance(bg);return{selector,color,background:bg,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};});

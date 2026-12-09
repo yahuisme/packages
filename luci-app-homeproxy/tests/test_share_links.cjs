@@ -2,7 +2,8 @@ const fs = require('fs'), path = require('path'), assert = require('assert/stric
 const src = fs.readFileSync(path.join(__dirname, '../htdocs/luci-static/resources/view/homeproxy/node.js'), 'utf8');
 const helper = fs.readFileSync(path.join(__dirname, '../htdocs/luci-static/resources/homeproxy.js'), 'utf8');
 // Compile only tracked repository helper source, never share-link input.
-const hp = new Function('return ({' + helper.slice(helper.indexOf('\tdecodeBase64Str(str)'), helper.indexOf('\tgetBuiltinFeatures()')) + '});')();
+const passthrough = { extend: data => data };
+const hp = new Function('baseclass', 'rpc', 'form', helper)(passthrough, {declare: () => () => {}}, {DynamicList: passthrough});
 const parse = new Function('hp', '_', src.slice(src.indexOf('function normalizeHysteriaHoppingPort'), src.indexOf('const NODE_LATENCY_ROW_STATES')) + ';return parseShareLink;')(hp, s => s);
 const features = {with_quic: true};
 for (const [tls, flags, expected] of [
@@ -31,6 +32,16 @@ for (const scheme of ['https', 'hy2', 'hysteria2']) {
     assert.equal(n.port, port.slice(1) || '443');
     assert.equal(n.label, 'test');
   }
+}
+for (const [plugin, expected, options] of [
+ ['simple-obfs', 'obfs-local', 'obfs=http;obfs-host=cdn.example'],
+ ['obfs-local', 'obfs-local', 'obfs=tls;obfs-host=cdn.example'],
+ ['v2ray-plugin', 'v2ray-plugin', 'mode=websocket;host=cdn.example']
+]) {
+ const link = 'ss://aes-128-gcm:fixture@example.com:443/?plugin=' + encodeURIComponent(`${plugin};${options}`);
+ const n = parse(link, features);
+ assert.equal(n.shadowsocks_plugin, expected, plugin);
+ assert.equal(n.shadowsocks_plugin_opts, options, 'preserve all plugin arguments');
 }
 for (const [scheme, version] of [['socks4a', '4a'], ['socks4', '4'], ['socks5', '5'], ['SOCKS4a', '4a'], ['SOCKS4', '4'], ['SOCKS5', '5']]) {
  const n = parse(`${scheme}://user:pass@example.com:1080`, features);
