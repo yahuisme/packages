@@ -11,7 +11,8 @@ const basicMessage = 'Supports AnyTLS, HTTP(S), Shadowsocks, SOCKS4/4A/5, Trojan
 const source = node.slice(node.indexOf('function normalizeHysteriaHoppingPort'), node.indexOf('const NODE_LATENCY_ROW_STATES'));
 const helper = fs.readFileSync(path.join(root, 'luci-app-homeproxy/htdocs/luci-static/resources/homeproxy.js'), 'utf8');
 // Compile only tracked repository helpers, never share-link input.
-const hp = new Function('_', 'return ({' + helper.slice(helper.indexOf('\tdecodeBase64Str(str)'), helper.indexOf('\tgetBuiltinFeatures()')) + '});')(s => s);
+const hp = new Function('baseclass', 'form', 'rpc', '_', helper)(
+ {extend: members => members}, {DynamicList: {extend: members => members}}, {declare: () => {}}, s => s);
 const api = new Function('hp', '_', source + ';return { parseShareLink, getShareLinkDescription };')(hp, s => s);
 
 assert.equal(api.getShareLinkDescription({ with_quic: true }), fullMessage);

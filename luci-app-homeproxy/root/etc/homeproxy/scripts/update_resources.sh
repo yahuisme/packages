@@ -277,14 +277,16 @@ for kind in geoip geosite; do
 	if ! blob="$(fetch_sha "$digest_url?ref=$commit")"; then
 		mark_failed "$resource"; continue
 	fi
-	if [ "$(cat "$RESOURCES_DIR/$resource.ver" 2>/dev/null)" = "$version" ] &&
-	   verify_blob "$RESOURCES_DIR/$resource.srs" "$blob" && validate_rule_set "$RESOURCES_DIR/$resource.srs"; then
-		set_result "$resource" 3
-		continue
-	fi
-	if ! download "$source/$commit/$kind-cn.srs" "$TMP_DIR/$resource.srs" ||
-	   ! verify_blob "$TMP_DIR/$resource.srs" "$blob" ||
-	   ! validate_rule_set "$TMP_DIR/$resource.srs"; then
+	downloaded=''
+	if verify_blob "$RESOURCES_DIR/$resource.srs" "$blob" && validate_rule_set "$RESOURCES_DIR/$resource.srs"; then
+		if [ "$(cat "$RESOURCES_DIR/$resource.ver" 2>/dev/null)" = "$version" ]; then
+			set_result "$resource" 3
+			continue
+		fi
+	elif download "$source/$commit/$kind-cn.srs" "$TMP_DIR/$resource.srs" &&
+	     verify_blob "$TMP_DIR/$resource.srs" "$blob" && validate_rule_set "$TMP_DIR/$resource.srs"; then
+		downloaded="$TMP_DIR/$resource.srs"
+	else
 		mark_failed "$resource"; continue
 	fi
 	# Only allocate flash staging after a changed rule has passed validation.
@@ -293,9 +295,11 @@ for kind in geoip geosite; do
 		finish 1
 	fi
 	# Only a fully staged directory is installed, keeping SRS and version paired.
-	if ! cp "$TMP_DIR/$resource.srs" "$RESOURCE_STAGE/$resource.srs" ||
+	if { [ -n "$downloaded" ] && ! cp "$downloaded" "$RESOURCE_STAGE/$resource.srs"; } ||
 	   ! printf '%s\n' "$version" > "$RESOURCE_STAGE/$resource.ver" ||
-	   ! chmod 0644 "$RESOURCE_STAGE/$resource.srs" "$RESOURCE_STAGE/$resource.ver"; then
+	   ! chmod 0644 "$RESOURCE_STAGE/$resource.srs" "$RESOURCE_STAGE/$resource.ver" ||
+	   ! verify_blob "$RESOURCE_STAGE/$resource.srs" "$blob" ||
+	   [ "$(cat "$RESOURCE_STAGE/$resource.ver" 2>/dev/null)" != "$version" ]; then
 		mark_failed "$resource"
 		CORE_UPDATED=0 UPDATED_BRANCHES=""
 		finish 1
@@ -407,10 +411,6 @@ done
 if [ "$cleanup_failed" -eq 1 ]; then
 	mark_failed cleanup
 	finish 1
-fi
-if [ -n "$FAILED_BRANCHES" ]; then
-	[ -z "$UPDATED_BRANCHES" ] && finish 1
-	finish 4
 fi
 [ -n "$UPDATED_BRANCHES" ] || finish 3
 finish 0

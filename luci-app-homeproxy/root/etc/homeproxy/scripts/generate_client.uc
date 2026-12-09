@@ -524,7 +524,6 @@ if (!isEmpty(ntp_server))
 	config.ntp = {
 		enabled: true,
 		server: ntp_server,
-		detour: 'direct-out',
 		domain_resolver: { server: 'default-dns', strategy: dns_default_strategy },
 	};
 
@@ -795,6 +794,17 @@ if (!isEmpty(main_node)) {
 			}, '', '60');
 }
 
+// An explicit core detour rejects a direct outbound with no dial options.
+// Use the rendered options so a tuned Direct, endpoint, proxy or URLTest
+// retains the same DNS path. Resolver and route choices are unchanged.
+const empty_direct = {};
+for (let outbound in config.outbounds)
+	if (outbound.type === 'direct' && length(keys(removeBlankAttrs(outbound))) === 2)
+		empty_direct[outbound.tag] = true;
+for (let server in config.dns.servers)
+	if (server.detour in empty_direct)
+		delete server.detour;
+
 if (isEmpty(config.endpoints))
 	config.endpoints = null;
 /* Outbound end */
@@ -915,8 +925,8 @@ if (!isEmpty(main_node)) {
 /* Routing rules end */
 
 /* Experimental start */
-const enable_clash_api = main_node === 'urltest' ||
-	length(filter(domain_groups, (group) => group.kind === 'urltest')) > 0;
+const enable_clash_api = getenv('HOMEPROXY_WITH_CLASH_API') === '1' &&
+	(main_node === 'urltest' || length(filter(domain_groups, (group) => group.kind === 'urltest')) > 0);
 const enable_cache_file = routing_mode === 'bypass_mainland_china';
 if (enable_clash_api || enable_cache_file) {
 	config.experimental = {

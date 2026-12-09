@@ -126,65 +126,57 @@ function countedMap(a,cb){calls++;slots+=length(a);return map(a,cb);}
         key = updater[updater.index('function connection_key'):updater.index('function main()')]
         phase = updater[updater.index('\tconst existing_ids ='):updater.index('\n\t/* Abort before commit')]
         phase = phase.replace('return false;', 'rejected = true;')
-        start = phase.index('\tfor (let node in node_result) {')
-        end = phase.index('\n\t/* Current label identity', start)
-        old_loop = '''\tfor (let node in node_result) {
- const key=connection_key(node),label_key=node.grouphash+':'+node.label;
- incoming_connections[key]=(incoming_connections[key]||0)+1;
- incoming_labels[label_key]=(incoming_labels[label_key]||0)+1;
- if(reconcile_group[node.grouphash]!==true) node_cache[node.grouphash]={};
- else claimed[node.__section_id]=true;
- }'''
-        source = "function isEmpty(v){return v===null || v==='' || (type(v) in ['object','array'] && !length(v));}\n"
+        source = "import {md5} from 'digest';\nfunction isEmpty(v){return v===null || v==='' || (type(v) in ['object','array'] && !length(v));}\n"
         source += common + key.replace('function connection_key(', 'function original_key(')
         source += '''let calls=0; function connection_key(n){calls++;return original_key(n);}
 function log(s){}
 '''
-        for name, body in [('oldPhase', phase[:start] + old_loop + phase[end:]), ('currentPhase', phase)]:
-            source += 'function ' + name + '''(scenario) {
+        source += '''function currentPhase(scenario) {
  const uciconfig='homeproxy',ucinode='node';let rejected=false;
  const node_result=[],existing=[],node_cache={complete:{}},reconcile_group={complete:true};
  for(let i=0;i<256;i++) {
-  const n={grouphash:'complete',label:'N'+i,__section_id:'n'+i,type:'socks',address:'192.0.2.1',port:'1080'};
-  push(node_result,n);node_cache.complete[n.__section_id]=n;
+  const n={grouphash:'complete',label:'N'+i,type:'socks',address:'192.0.2.1',port:'1080'};
+  push(node_result,n);
  }
  if(scenario!=='complete') {
   reconcile_group.partial=false;node_cache.partial={};
   push(existing,{'.name':'p1',grouphash:'partial',label:'old',type:'socks',address:'192.0.2.1',port:'1080'});
-  push(node_result,{grouphash:'partial',label:'renamed',__section_id:'new',type:'socks',address:'192.0.2.1',port:'1080'});
+  push(node_result,{grouphash:'partial',label:'renamed',type:'socks',address:'192.0.2.1',port:'1080'});
   if(scenario==='claimed') {
-   existing[0]['.name']='n0';
+   existing[0]['.name']=md5('complete:N0');
   } else if(scenario==='ambiguous') {
    push(existing,{...existing[0],'.name':'p2'});
   } else if(scenario==='label-first') {
-   push(node_result,{...node_result[-1],label:'old',address:'192.0.2.99',__section_id:'p1'});
+   push(node_result,{...node_result[-1],label:'old',address:'192.0.2.99'});
   }
  }
  const uci={foreach:function(c,t,cb){for(let n in existing)cb(n);}};
  calls=0;
-''' + body + '''
+''' + phase + '''
  return {calls,nodes:node_result,cache:node_cache,claimed,rejected};
 }
 '''
         source += '''let results=[];
 for(let scenario in ['complete','mixed','claimed','ambiguous','label-first'])
- push(results,{scenario,before:oldPhase(scenario),after:currentPhase(scenario)});
+ push(results,currentPhase(scenario));
 const a={grouphash:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',label:'same',type:'socks',port:1080};
 const b={...a,grouphash:'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'};
 print(sprintf('%J',{results,crossGroupKeys:[connection_key(a),connection_key(b)]}));'''
         data = self.run_ucode('incoming-index', source)
         self.assertNotEqual(*data['crossGroupKeys'])
-        for row in data['results']:
-            for field in ('nodes', 'cache', 'claimed', 'rejected'):
-                self.assertEqual(row['before'][field], row['after'][field], row['scenario'])
-            self.assertEqual(row['before']['calls'] - row['after']['calls'], 256)
-        self.assertEqual(data['results'][0]['after']['calls'], 0)
-        self.assertEqual(data['results'][1]['after']['nodes'][-1]['__section_id'], 'p1')
-        # A complete group's claimed ID cannot be stolen, even by a contrived
-        # preexisting partial section with that ID (hash collisions/manual UCI).
-        self.assertNotIn('__identity_matched', data['results'][2]['after']['nodes'][-1])
-        self.assertEqual(data['results'][4]['after']['nodes'][-1]['__section_id'], 'p1')
-        self.assertNotIn('__identity_matched', data['results'][4]['after']['nodes'][-2])
+        complete, mixed, claimed, ambiguous, label_first = data['results']
+        self.assertEqual([r['calls'] for r in data['results']], [0, 3, 3, 4, 4])
+        self.assertEqual(len(complete['claimed']), 256)
+        self.assertEqual(len(complete['cache']['complete']), 256)
+        self.assertFalse(complete['rejected'])
+        self.assertFalse(mixed['rejected'])
+        self.assertEqual(mixed['nodes'][-1]['__section_id'], 'p1')
+        # An occupied ID from a different group must reject the transaction.
+        self.assertTrue(claimed['rejected'])
+        self.assertTrue(ambiguous['rejected'])
+        self.assertTrue(label_first['rejected'])
+        self.assertEqual(label_first['nodes'][-1]['__section_id'], 'p1')
+        self.assertNotIn('__identity_matched', label_first['nodes'][-2])
 
     def test_helper_alone_retains_main_and_urltest_fallbacks(self):
         helper = (BASE / 'homeproxy.uc').read_text()

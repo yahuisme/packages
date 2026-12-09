@@ -117,10 +117,11 @@ return view.extend({
 
 	render(data) {
 		let m, s, o;
-		let features = data[1];
+		let features = data[1] || {};
 
 		m = new form.Map('homeproxy', _('HomeProxy Server'),
 			_('OpenWrt / ImmortalWrt proxy platform based on sing-box.'));
+		hp.protectSettings(m, data[1]);
 
 		s = m.section(form.TypedSection);
 		s.render = function() {

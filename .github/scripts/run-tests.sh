@@ -11,6 +11,7 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 
 # Driven by another suite with explicit arguments, not standalone.
 HELPERS='luci-app-homeproxy/tests/client_generator_fixture.py
+luci-app-homeproxy/tests/direct_dial_runtime.py
 luci-app-homeproxy/tests/dns_runtime_fixture.py
 luci-app-homeproxy/tests/ntp-bootstrap-runtime.py
 luci-app-homeproxy/tests/subscription_uci_fixture.py

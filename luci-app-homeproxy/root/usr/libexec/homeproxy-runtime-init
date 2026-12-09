@@ -12,12 +12,24 @@ case "${1:-}" in
 --runtime-prepared) ;; # Same serialized init transaction already did this.
 *) exit 1 ;;
 esac
+# The full version report contains the build tags. Probe the core once;
+# parse it in the existing settings snapshot (never evaluate shell text).
+core_report="$(/usr/bin/sing-box version 2>/dev/null)" || core_report=''
 settings="$(ucode -l uci -e '
 	import { logNames, prepareFiles } from "/etc/homeproxy/scripts/runtime-files.uc";
 	const c = uci.cursor();
 	if (!c || c.load("/etc/config/homeproxy") !== true) exit(1);
 	if (!ARGV[0])
 		prepareFiles("/var/run/homeproxy", map(logNames, name => name + ".log"), "homeproxy.log", 0644);
+	const lines = split(ARGV[1], "\n");
+	const version = match(lines[0], /^sing-box version (([0-9]{1,6})\.([0-9]{1,6})\.[0-9]+([+-][0-9A-Za-z.+-]+)?)$/);
+	const supported = version && (int(version[2]) > 1 ||
+	                              (int(version[2]) === 1 && int(version[3]) >= 14));
+	let clash = false;
+	for (let line in lines)
+		if (substr(line, 0, 6) === "Tags: " && "with_clash_api" in split(substr(line, 6), ","))
+			clash = true;
+	print(supported ? version[1] : "-", clash ? " 1 " : " 0 ");
 	let urltest = c.get("homeproxy", "config", "main_node") === "urltest";
 	c.foreach("homeproxy", "domain_route", (section) => {
 		if (section.enabled !== "0" && section.node === "urltest") urltest = true;
@@ -31,8 +43,8 @@ settings="$(ucode -l uci -e '
 	print(c.get("homeproxy", "config", "dashboard_enabled") === "1" ? "1 " : "0 ",
 	      c.get("homeproxy", "tailscale", "enabled") === "1" ? "1 " : "0 ",
 	      urltest ? "1" : "0");
-' "${1:-}")" || exit 1
-read -r dashboard_port dashboard_port_initialized clash_api_port clash_api_port_initialized \
+' -- "${1:-}" "$core_report")" || exit 1
+read -r sing_box_version with_clash_api dashboard_port dashboard_port_initialized clash_api_port clash_api_port_initialized \
 	dashboard_enabled tailscale_enabled urltest_enabled <<EOF
 $settings
 EOF
@@ -40,6 +52,11 @@ EOF
 log() {
 	printf '%s [DAEMON] %s\n' "$(date "+%Y-%m-%d %H:%M:%S")" "$*" >> /var/run/homeproxy/homeproxy.log
 }
+
+if [ "$sing_box_version" = '-' ]; then
+	log "HomeProxy requires sing-box 1.14 or newer (unsupported or unavailable version metadata)."
+	exit 1
+fi
 
 random_port() {
 	/usr/libexec/homeproxy-random-port "$@"
@@ -62,26 +79,10 @@ initialize_port() {
 	printf '%s\n' "$port"
 }
 
-sing_box_version="$(/usr/bin/sing-box version -n 2>/dev/null)"
-sing_box_major="${sing_box_version%%.*}"
-sing_box_minor="${sing_box_version#*.}"
-sing_box_minor="${sing_box_minor%%.*}"
-case "$sing_box_major:$sing_box_minor" in
-*[!0-9:]*|:*)
-	log "HomeProxy requires sing-box 1.14 or newer."
-	exit 1
-	;;
-esac
-if [ "$sing_box_major" -lt 1 ] || \
-   { [ "$sing_box_major" -eq 1 ] && [ "$sing_box_minor" -lt 14 ]; }; then
-	log "HomeProxy requires sing-box 1.14 or newer; found $sing_box_version."
-	exit 1
-fi
-
 clash_api_port="$(initialize_port "$clash_api_port" 9090 "$clash_api_port_initialized" "$dashboard_port")" || exit 1
 dashboard_port="$(initialize_port "$dashboard_port" 9095 "$dashboard_port_initialized" "$clash_api_port")" || exit 1
 
-if [ "$urltest_enabled" = '1' ] && { [ "$dashboard_enabled" = '1' ] || [ "$tailscale_enabled" = '1' ]; } && \
+if [ "$with_clash_api:$urltest_enabled" = '1:1' ] && { [ "$dashboard_enabled" = '1' ] || [ "$tailscale_enabled" = '1' ]; } && \
    [ "$clash_api_port" = "$dashboard_port" ]; then
 	dashboard_port="$(random_port "$clash_api_port")" || exit 1
 	valid_port "$dashboard_port" || exit 1
@@ -116,4 +117,10 @@ ucode -l uci -e '
 			if (actual.get("homeproxy", field[0], field[1]) !== field[2]) exit(1);
 	}
 ' "$clash_api_port" "$dashboard_port" || exit 1
+if [ "${1:-}" = '--runtime-prepared' ]; then
+	if [ "$urltest_enabled:$with_clash_api" = '1:0' ]; then
+		log "URLTest routing is enabled without Clash API; current-node status and manual latency tests are unavailable."
+	fi
+	printf '%s %s\n' "$sing_box_version" "$with_clash_api"
+fi
 exit 0

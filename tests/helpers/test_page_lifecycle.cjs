@@ -57,5 +57,15 @@ if(require.main===module){
    console.log('PASS '+name+' real Map.reset '+JSON.stringify(counts)+'; detach=0 before next tick; held RPC single-flight across reset/reentry; stale success/error ignored; failed transport recovery; poll stop/start; detached callbacks no reads');
   }finally{h.w.close();}
  }
+ const disabled=await pageBoot('client',{}, {values:{tailscale:{enabled:'0'}}});
+ try {
+  const reads=()=>disabled.calls.filter(call=>call.method==='tailscale_status').length;
+  await Promise.all(disabled.polls().map(poll=>poll()));
+  assert.equal(reads(),0,'disabled Tailscale does not make a status RPC');
+  disabled.mods.uci.set('homeproxy','tailscale','enabled','1');
+  await disabled.map.load();await disabled.map.reset();await tick();
+  const before=reads();await Promise.all(disabled.polls().map(poll=>poll()));
+  assert.equal(reads()-before,1,'enabled Tailscale retains its ordinary refresh');
+ } finally {disabled.w.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>clearTimeout(watchdog));
 }

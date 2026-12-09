@@ -50,19 +50,18 @@ class LogPermissions(unittest.TestCase):
         functions = source[source.index('log() {'):source.index('\nstop_service() {')]
         functions = functions.replace('/usr/libexec/homeproxy-runtime-init', 'runtime_init')
         functions = functions.replace('/etc/init.d/dnsmasq', 'dnsmasq')
-        functions = functions.replace('sing-box version -n', 'sing_box_stub version -n')
         functions = functions.replace('sing-box:sing-box', '5566:5566')
         shell = '''
 config_load() { :; }
 config_get() { case "$2.$3" in config.main_node) eval "$1=node";; *) eval "$1=\\\"$4\\\"";; esac; }
 config_get_bool() { case "$2.$3" in server.enabled) eval "$1=1";; *) eval "$1=0";; esac; }
-runtime_init() { :; }
+runtime_init() { printf '1.14.4 1\\n'; }
 sync_subscription_cron() { :; }
 dnsmasq_discover() { :; }
 ucode() { case "$*" in *prepareFiles*) command ucode "$@";; *generate_client*) (umask 077; printf '{"client":"secret"}' > "$RUN_DIR/sing-box-c.json.new");; *generate_server*) (umask 077; printf '{"server":"secret"}' > "$RUN_DIR/sing-box-s.json.new");; esac; }
 check_stub() { :; }
-sing_box_stub() { printf fixture; }
-fw4() { :; }
+# Firewall activation is covered by the dedicated reload fixture.
+firewall_apply() { :; }
 # Resolver activation is a platform boundary in this log ownership fixture.
 dnsmasq_restart() { :; }
 procd_open_instance() { :; }
@@ -76,7 +75,7 @@ homeproxy_prepare_runtime && mkdir -p "$RUN_DIR/.reload.pending" && _homeproxy_s
                    HP_DIR=str(self.root / 'hp'), CACHE_DIR=str(self.root / 'hp/cache'),
                    DASHBOARD_DIR=str(self.root / 'hp/dashboard'),
                    DNSMASQ_DIR=str(self.root / 'dns/dnsmasq-homeproxy.d'),
-                   DNSMASQ_INCLUDE=str(self.root / 'dns/dnsmasq-homeproxy.conf'), HP_DNS_CHANGED='0',
+                   DNSMASQ_INCLUDE=str(self.root / 'dns/dnsmasq-homeproxy.conf'), HP_DNS_CHANGED='0', HP_DNS_RETIRED='0',
                    HP_DNS_PREVIOUS=str(self.root / 'dns/dnsmasq-homeproxy.conf'), PROG='check_stub', CONF='homeproxy')
         result = subprocess.run(['busybox', 'ash', '-c', functions.replace('/etc/homeproxy/scripts/runtime-files.uc', str(MODULE)) + shell], env=self.without_stat(env),
                                 capture_output=True, text=True, timeout=15)

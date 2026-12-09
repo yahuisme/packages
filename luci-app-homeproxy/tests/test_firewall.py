@@ -91,7 +91,7 @@ function cursor() { return {load:()=>true, foreach:(c,t,cb)=>cb(''' +
                     data = {'.name': 'server1', 'type': 'shadowsocks', 'port': '443', 'enabled': '1',
                             'firewall': '1', **changes}
                     program = source.replace("import { cursor } from 'uci';", '''
-function cursor() { return {load:function(){}, foreach:function(c,t,cb){cb(''' +
+function cursor() { return {load:function(){return true;}, foreach:function(c,t,cb){cb(''' +
                                              json.dumps(data) + ''');}}; }
 ''').replace("import { RUN_DIR } from 'homeproxy';",
              'const RUN_DIR=' + json.dumps(str(root)) + ';')

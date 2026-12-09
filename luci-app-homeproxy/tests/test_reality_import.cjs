@@ -1,9 +1,10 @@
-// Compile only tracked production sources, never user/share-link input.
 const fs = require('fs'), path = require('path'), assert = require('assert/strict');
 const root = path.join(__dirname, '..');
 const helper = fs.readFileSync(path.join(root, 'htdocs/luci-static/resources/homeproxy.js'), 'utf8');
 const source = fs.readFileSync(path.join(root, 'htdocs/luci-static/resources/view/homeproxy/node.js'), 'utf8');
-const hp = new Function('_', 'return ({' + helper.slice(helper.indexOf('\tdecodeBase64Str(str)'), helper.indexOf('\tgetBuiltinFeatures()')) + '});')(s => s);
+// Load the tracked module with an identity baseclass and inert RPC declarations.
+const hp = new Function('baseclass', 'form', 'rpc', '_', helper)(
+ {extend: members => members}, {DynamicList: {extend: members => members}}, {declare: () => {}}, s => s);
 const parse = new Function('hp', '_', source.slice(source.indexOf('function normalizeHysteriaHoppingPort'), source.indexOf('const NODE_LATENCY_ROW_STATES')) + ';return parseShareLink;')(hp, s => s);
 const link = 'vless://11111111-1111-4111-8111-111111111111@example.com:443?security=reality&pbk=fixture&sid=1234';
 for (const suffix of ['', '&fp='])

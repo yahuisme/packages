@@ -2665,3 +2665,24 @@ msgstr ""
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/server.js:77
 msgid "Incomplete generator output."
 msgstr ""
+
+msgid "System"
+msgstr ""
+
+msgid "Save already in progress."
+msgstr ""
+
+msgid "Unable to read sing-box capabilities. Reload this page before editing settings."
+msgstr ""
+
+msgid "URLTest still selects nodes automatically, but the active node and manual latency tests require Clash API support."
+msgstr ""
+
+msgid "Latency tests require Clash API support."
+msgstr ""
+
+msgid "Unable to verify node removal. Reload the page before retrying."
+msgstr ""
+
+msgid "Unable to verify diversion changes. Reload the page before retrying."
+msgstr ""

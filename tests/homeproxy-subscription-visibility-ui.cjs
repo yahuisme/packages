@@ -2,6 +2,8 @@
 // Production task + native LuCI; only task transport/timers are private.
 const assert = require('assert/strict');
 const { pageBoot, tick } = require('./helpers/test_page_lifecycle.cjs');
+const job = 'a'.repeat(32);
+const response = (state, extra = {}) => ({code:0, stdout:JSON.stringify({state, job, ...extra})});
 async function until(check, label) {
  const end = performance.now() + 4000;
  while (!check()) {
@@ -25,8 +27,9 @@ async function taskFixture() {
   ? {ok:true, status:200, json:() => h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0', id:req.id, result:[5]}))}
   : post(url, req);
  h.mods.fs.exec = async (_path, args) => {
-  if (args[0] === '--start') { starts++; return {code:0, stdout:'{"state":"running"}'}; }
+  if (args[0] === '--start') { starts++; return response('started'); }
   if (!starts) return {code:0, stdout:'{"state":"idle"}'};
+  assert.deepEqual(Array.from(args), ['--status', job]);
   status++;
   return new Promise((resolve, fail) => { release = resolve; reject = fail; });
  };
@@ -54,7 +57,7 @@ async function visibility() {
   h.advance(); await until(() => h.status(), 'visible task reads existing worker');
   assert.equal(h.starts(), 1, 'visibility never restarts worker');
   const old = h.root(); old.remove(); await tick(); const text = old.textContent;
-  h.reply({code:0, stdout:'{"state":"done","code":0}'}); await running;
+  h.reply(response('done', {code:0})); await running;
   assert.equal(old.textContent, text, 'late terminal success cannot paint detached view');
   assert.equal(h.status(), 1);
   console.log('PASS subscription hidden/visible task: no hidden read, same worker, detached late success ignored');
@@ -74,7 +77,7 @@ async function detach(outcome) {
   await tick();
   const fresh = h.root(), freshText = fresh.textContent;
   if (outcome === 'error') h.fail();
-  if (outcome === 'running') h.reply({code:0, stdout:'{"state":"running"}'});
+  if (outcome === 'running') h.reply(response('running'));
   await running;
   assert.equal(fresh.textContent, freshText, 'old task cannot alter replacement route action labels');
   assert(fresh.querySelector('[data-name="_update_subscriptions"] button').disabled, 'replacement without URLs stays disabled');

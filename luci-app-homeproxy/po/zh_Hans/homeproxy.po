@@ -1732,3 +1732,24 @@ msgstr "无法启动生成器"
 
 msgid "Incomplete generator output."
 msgstr "生成结果不完整"
+
+msgid "System"
+msgstr "系统"
+
+msgid "Save already in progress."
+msgstr "正在保存，请稍候"
+
+msgid "Unable to read sing-box capabilities. Reload this page before editing settings."
+msgstr "无法读取 sing-box 功能，请重新加载页面后再编辑设置"
+
+msgid "URLTest still selects nodes automatically, but the active node and manual latency tests require Clash API support."
+msgstr "URLTest 仍会自动选节点，但查看当前节点和手动测速需要 Clash API 支持"
+
+msgid "Latency tests require Clash API support."
+msgstr "测速需要 Clash API 支持"
+
+msgid "Unable to verify node removal. Reload the page before retrying."
+msgstr "无法确认节点是否已移除，请重新加载页面后再重试"
+
+msgid "Unable to verify diversion changes. Reload the page before retrying."
+msgstr "无法确认分流变更是否已保存，请重新加载页面后再重试"

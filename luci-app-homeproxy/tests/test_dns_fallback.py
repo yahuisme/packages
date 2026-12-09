@@ -25,6 +25,29 @@ def dns_config(mode='bypass_mainland_china', ipv6=False, enabled=True):
 
 
 class DNSFallbackGeneration(unittest.TestCase):
+    def test_only_empty_direct_detours_are_omitted(self):
+        for mode in ('global', 'bypass_mainland_china'):
+            with self.subTest(mode=mode), ClientGenerator() as fixture:
+                fixture.sections['config']['routing_mode'] = mode
+                fixture.sections['infra']['ntp_server'] = 'ntp.example'
+                fixture.sections['node1']['type'] = 'direct'
+                fixture.sections['plain'] = {'.type': 'node', 'type': 'direct', 'label': 'Plain'}
+                fixture.sections['tuned'] = {'.type': 'node', 'type': 'direct', 'label': 'Tuned',
+                                             'tcp_fast_open': '1'}
+                fixture.sections['proxy_node'] = {'.type': 'node', 'type': 'socks', 'label': 'Proxy',
+                                                  'address': '192.0.2.5', 'port': '1080'}
+                for node in ('plain', 'tuned', 'proxy_node'):
+                    fixture.sections['route_' + node] = {'.type': 'domain_route', 'node': node,
+                                                          'domain_list': node.replace('_', '-') + '.test'}
+                config = fixture.generate()
+                servers = {s['tag']: s for s in config['dns']['servers']}
+                self.assertNotIn('detour', servers['main-dns'])
+                self.assertNotIn('detour', servers['domain-route_plain-dns'])
+                self.assertEqual(servers['domain-route_tuned-dns']['detour'], 'Tuned')
+                self.assertEqual(servers['domain-route_proxy_node-dns']['detour'], 'Proxy')
+                self.assertNotIn('detour', config['ntp'])
+                self.assertEqual(config['ntp']['domain_resolver']['server'], 'default-dns')
+
     def test_mainland_fallback_is_final_with_bounded_evaluation(self):
         dns = dns_config()
         with self.subTest('final fallback'):
@@ -96,6 +119,20 @@ class DNSFallbackGeneration(unittest.TestCase):
 
 
 class DNSFallbackRuntime(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('DNS_RUNTIME_BINARY'), 'requires verified official sing-box')
+    def test_real_empty_direct_tcp_dns_and_builtin_ntp(self):
+        worker = Path(__file__).with_name('direct_dial_runtime.py')
+        parent = os.readlink('/proc/self/ns/net')
+        result = subprocess.run(['unshare', '--net', sys.executable, str(worker),
+                                 os.environ['DNS_RUNTIME_BINARY'], parent],
+                                capture_output=True, text=True, timeout=35)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        evidence = json.loads(result.stdout)
+        self.assertNotEqual(evidence['namespace'], parent)
+        self.assertEqual(evidence['interfaces'], ['lo'])
+        self.assertEqual(len(evidence['cases']), 8)
+        print('Isolated direct DNS/NTP evidence: ' + json.dumps(evidence, sort_keys=True))
+
     @unittest.skipUnless(os.environ.get('DNS_RUNTIME_BINARY'), 'Set DNS_RUNTIME_BINARY to a verified official sing-box binary')
     def test_real_sing_box_in_private_loopback_namespace(self):
         worker = Path(__file__).with_name('dns_runtime_fixture.py')

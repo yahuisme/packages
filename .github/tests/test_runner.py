@@ -121,6 +121,7 @@ class RunnerTest(unittest.TestCase):
             'luci-app-wifi7/tests/mlo-luci-dom.cjs',
             'luci-app-airoha-npu/tests/l10n.js',
             'luci-app-homeproxy/tests/client_generator_fixture.py',
+            'luci-app-homeproxy/tests/direct_dial_runtime.py',
             'luci-app-homeproxy/tests/dns_runtime_fixture.py',
             'luci-app-homeproxy/tests/ntp-bootstrap-runtime.py',
             'luci-app-homeproxy/tests/subscription_uci_fixture.py',

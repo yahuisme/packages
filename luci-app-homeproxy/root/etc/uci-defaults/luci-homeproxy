@@ -7,22 +7,7 @@ if ! /usr/libexec/homeproxy-runtime-init; then
 	exit 1
 fi
 
-if ! uci -q batch <<-EOF >"/dev/null"
-	delete firewall.homeproxy_pre
-
-	delete firewall.homeproxy_forward
-
-	delete firewall.homeproxy_input
-	set firewall.homeproxy_input=include
-	set firewall.homeproxy_input.type=nftables
-	set firewall.homeproxy_input.path="/var/run/homeproxy/fw4_input.nft"
-	set firewall.homeproxy_input.position="chain-pre"
-	set firewall.homeproxy_input.chain="input"
-
-	delete firewall.homeproxy_post
-	commit firewall
-EOF
-then
+if ! ucode "/etc/homeproxy/scripts/migrate_config.uc" firewall; then
 	printf '%s\n' 'HomeProxy: failed to configure firewall includes.' >&2
 	exit 1
 fi

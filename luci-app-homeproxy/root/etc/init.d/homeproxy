@@ -153,9 +153,43 @@ homeproxy_prepare_runtime() {
 	' "$RUN_DIR"
 }
 
+# Older fw4 can return the script-includes status instead of nft's status.
+# Give this invocation a fresh, non-verdict rule, even for an empty include
+# or an unchanged rollback. Match zero-length packets (no verdict/counter).
+# Only a successful kernel transaction exposes that generation in the
+# managed chain. Keep native locking and includes, then restore the file.
+firewall_apply() (
+	umask 077
+	local include="$RUN_DIR/fw4_input.nft" stage stamp existed=0 result=1
+	stage="$(mktemp -d "$RUN_DIR/.fw4.XXXXXXXXXX")" || return 1
+	trap 'rm -rf "$stage"' EXIT
+	stamp="!homeproxy: apply ${stage##*.}"
+	if [ -e "$include" ] || [ -L "$include" ]; then
+		[ -f "$include" ] && [ ! -L "$include" ] || return 1
+		cp -p "$include" "$stage/original" || return 1
+		existed=1
+	fi
+	{
+		[ "$existed" -eq 0 ] || cat "$stage/original" || return 1
+		printf '\nmeta length 0 comment "%s"\n' "$stamp"
+	} > "$stage/include" && chmod 644 "$stage/include" &&
+		mv -f "$stage/include" "$include" || return 1
+	if fw4 reload >>"$LOG_PATH" 2>&1 &&
+	   nft -n list chain inet fw4 input > "$stage/live" 2>>"$LOG_PATH" &&
+	   grep -Fq "comment \"$stamp\"" "$stage/live"; then
+		result=0
+	fi
+	if [ "$existed" -eq 1 ]; then
+		mv -f "$stage/original" "$include" || return 1
+	else
+		rm -f "$include" || return 1
+	fi
+	return "$result"
+)
+
 clear_firewall() {
 	: > "$RUN_DIR/fw4_input.nft" || return 1
-	fw4 reload >"/dev/null" 2>&1
+	firewall_apply
 }
 
 dnsmasq_previous() {
@@ -253,6 +287,212 @@ dnsmasq_restart() {
 	return 1
 }
 
+# Check the surviving native processes, not the new DHCP UCI configuration.
+# A DHCP-only sibling may still read includes; port=0 alone proves nothing.
+dnsmasq_retired() {
+	local state pids rc
+	state="$(ubus -t 1 call service list '{"name":"dnsmasq"}')" || return 1
+	command -v pidof >/dev/null || return 1
+	pids="$(pidof dnsmasq)"
+	rc=$?
+	case "$rc:$pids" in 0:?*|1:) ;; *) return 1 ;; esac
+	ucode -l fs -e '
+		const previous = ARGV[0], state = ARGV[1], pids = ARGV[2];
+		const service = json(state);
+		if (type(service) !== "object" || ("dnsmasq" in service &&
+		    type(service.dnsmasq) !== "object")) exit(1);
+		const dnsmasq = service.dnsmasq ?? {};
+		// Native service_dump omits instances when their tree is empty.
+		if ("instances" in dnsmasq && type(dnsmasq.instances) !== "object") exit(1);
+		const known = dnsmasq.instances ?? {};
+		const seen = {};
+		const oldDir = fs.dirname(previous), oldRules = oldDir + "/dnsmasq-homeproxy.d";
+		const oldFile = fs.stat(previous), oldParent = fs.stat(oldDir), oldData = fs.stat(oldRules);
+		const device = value => value.dev.major + ":" + value.dev.minor;
+		function same(a, b) {
+			return a && b && a.inode === b.inode &&
+				a.dev.major === b.dev.major && a.dev.minor === b.dev.minor;
+		}
+		function within(path, dir) {
+			return path === dir || index(path, dir === "/" ? "/" : dir + "/") === 0;
+		}
+		function mounts(proc) {
+			const text = fs.readfile(proc + "/mountinfo"), result = [];
+			if (!text) return null;
+			for (let line in split(trim(text), "\n")) {
+				const fields = split(line, " ");
+				const sep = index(fields, "-");
+				if (sep < 6 || !fields[sep + 1] || !match(fields[2], /^[0-9]+:[0-9]+$/)) return null;
+				push(result, { dev: fields[2], source: fields[3], target: fields[4], type: fields[sep + 1] });
+			}
+			return result;
+		}
+		function mountSeparate(proc, root) {
+			// OpenWrt ujail uses an independent tmpfs root. A surviving jail
+			// cannot have consumed the old tree when none of its mounts expose
+			// that tree, including a bind of a parent or a different local name.
+			const jail = mounts(proc), host = mounts("/proc/self");
+			const jailedRoot = fs.stat(root);
+			const oldRedirect = fs.stat(oldRules + "/redirect-dns.conf");
+			if (!jail || !host || !oldParent || !jailedRoot || fs.realpath(oldDir) !== oldDir ||
+			    (oldFile && oldFile.nlink !== 1) || (oldRedirect && oldRedirect.nlink !== 1)) return false;
+			let base;
+			for (let m in host) {
+				if (m.target !== oldDir && within(m.target, oldDir)) return false;
+				if (!within(oldDir, m.target)) continue;
+				if (!base || length(m.target) > length(base.target)) base = m;
+				else if (m.target === base.target) return false;
+			}
+			if (!base || base.dev !== device(oldParent)) return false;
+			const tail = substr(oldDir, base.target === "/" ? 0 : length(base.target));
+			const source = base.source === "/" && tail ? tail : base.source + tail;
+			const plain = /^\/[a-zA-Z0-9_.\/-]*$/;
+			if (!match(source, plain)) return false;
+			let isolated = false;
+			for (let m in jail) {
+				if (m.target === "/" && m.source === "/" && m.type === "tmpfs" &&
+				    m.dev === device(jailedRoot) && m.dev !== base.dev)
+					isolated = true;
+				if (m.dev === base.dev && (!match(m.source, plain) ||
+				    within(m.source, source) || within(source, m.source))) return false;
+			}
+			return isolated;
+		}
+		// Resolve paths inside the process root. Reject links (native /var ->
+		// tmp excepted), relative paths and syntax we cannot interpret safely.
+		function resolve(root, path) {
+			if (!match(path, /^\/[a-zA-Z0-9_.\/-]+$/)) return null;
+			let absolute = root;
+			for (let part in split(path, "/")) {
+				if (!part) continue;
+				if (part === "." || part === "..") return null;
+				absolute += "/" + part;
+				const entry = fs.lstat(absolute);
+				if (!entry) return null;
+				if (entry.type === "symlink") {
+					if (absolute !== root + "/var" || fs.readlink(absolute) !== "tmp" ||
+					    fs.lstat(root + "/tmp")?.type !== "directory") return null;
+					absolute = root + "/tmp";
+				}
+			}
+			return absolute;
+		}
+		function changed(info, started) {
+			return started !== null && (info.mtime >= started || info.ctime >= started);
+		}
+		function configSeparate(root, path, visited, budget, started) {
+			const actual = resolve(root, path), file = actual && fs.stat(actual);
+			if (!file || file.type !== "file" || changed(file, started) ||
+			    file.size > 1048576 || --budget.left < 0 ||
+			    path === previous || same(file, oldFile) ||
+			    same(fs.stat(fs.dirname(actual)), oldData) || index(path, oldRules + "/") === 0) return false;
+			if (actual in visited) return true;
+			visited[actual] = true;
+			const text = fs.readfile(actual);
+			if (text === null || length(text) !== file.size || index(text, chr(0)) >= 0) return false;
+			for (let raw in split(text, "\n")) {
+				if (length(raw) >= 1024) return false;
+				const line = trim(raw);
+				if (!line || substr(line, 0, 1) === "#") continue;
+				// dnsmasq strips quotes in option names. Inspect any potential
+				// include directive, but only accept the native literal syntax.
+				const key = trim(split(line, "=")[0]);
+				if (index(key, "\"") >= 0) return false;
+				if (key !== "conf-file" && key !== "conf-dir" && key !== "conf-script") continue;
+				const include = match(line, /^(conf-file|conf-dir)[ 	]*=[ 	]*(\/[a-zA-Z0-9_.\/-]+)(,[a-zA-Z0-9_.*,-]*)?$/);
+				if (!include) return false;
+				const target = include[2];
+				if (include[1] === "conf-file") {
+					if (include[3] || !configSeparate(root, target, visited, budget, started)) return false;
+					continue;
+				}
+				const dir = resolve(root, target);
+				const info = dir && fs.stat(dir);
+				const clean = replace(target, /\/+/g, "/"), normalized = replace(clean, /\/$/, "");
+				if (!info || info.type !== "directory" || changed(info, started) ||
+				    normalized === oldDir || normalized === oldRules ||
+				    same(info, oldParent) || same(info, oldData)) return false;
+				const files = fs.lsdir(dir);
+				if (!files || length(files) > 128) return false;
+				// Include filters can only reduce the set: check every candidate
+				// rather than assume a custom filter/path cannot reach the old files.
+				for (let name in files) {
+					if (match(name, /^\.|~$|^#.*#$/)) continue;
+					const entry = fs.lstat(dir + "/" + name);
+					if (!entry || (entry.type !== "directory" &&
+					    !configSeparate(root, target + "/" + name, visited, budget, started))) return false;
+				}
+			}
+			return true;
+		}
+		function startTicks(proc) {
+			const line = fs.readfile(proc + "/stat");
+			const end = line && rindex(line, ") ");
+			const ticks = end > 0 && split(substr(line, end + 2), " ")[19];
+			return ticks && match(ticks, /^[0-9]+$/) ? +ticks : null;
+		}
+		function parentPid(status) {
+			const parent = status && match(status, /\nPPid:[ 	]+([0-9]+)\n/);
+			return parent ? +parent[1] : null;
+		}
+		const procPath = pid => "/proc/" + pid;
+		const executable = "/usr/sbin/dnsmasq", daemon = fs.stat(executable);
+		const ujail = fs.stat("/sbin/ujail"), launchers = {}, paired = {};
+		for (let pid in split(trim(pids), /[[:space:]]+/)) {
+			if (!pid && !pids) break;
+			if (!match(pid, /^[1-9][0-9]*$/)) exit(1);
+			const proc = procPath(pid), root = proc + "/root";
+			const exe = fs.stat(proc + "/exe");
+			const ticks = startTicks(proc);
+			if (ticks === null) exit(1);
+			// BusyBox pidof also matches the comm name set by ujail.
+			// Account for that process only with a verified instance and child.
+			if (same(exe, ujail)) {
+				launchers[pid] = ticks;
+				continue;
+			}
+			if (!same(exe, daemon)) exit(1);
+			const cmd = fs.readfile(proc + "/cmdline"), status = fs.readfile(proc + "/status");
+			const argv = cmd && split(cmd, chr(0));
+			const parent = parentPid(status);
+			const section = argv && match(argv[2], /^\/var\/etc\/dnsmasq\.conf\.([a-zA-Z0-9_]+)$/);
+			if (!section || parent === null || !match(status, /\nUid:[ 	]+[1-9][0-9]*[ 	]/)) exit(1);
+			const name = section[1], instance = known[name];
+			if (name in seen || instance?.running !== true || type(instance.pid) !== "int" ||
+			    cmd !== join(chr(0), [executable, "-C", argv[2], "-k", "-x",
+				"/var/run/dnsmasq/dnsmasq." + name + ".pid", ""])) exit(1);
+			if (instance.pid !== +pid) {
+				const leader = procPath(instance.pid);
+				const leaderTicks = startTicks(leader);
+				if (instance.pid !== parent || leaderTicks === null ||
+				    !same(fs.stat(leader + "/exe"), ujail) || instance.pid in paired) exit(1);
+				paired[instance.pid] = leaderTicks;
+			}
+			let started = null;
+			if (!mountSeparate(proc, root)) {
+				// With no mount proof, consider only config known to predate startup.
+				// Kernel proc stat exports starttime in USER_HZ (100 on OpenWrt).
+				const now = clock();
+				const uptime = match(fs.readfile("/proc/uptime") ?? "", /^([0-9]+\.[0-9]+) /);
+				if (!uptime || ticks > +uptime[1] * 100) exit(1);
+				started = int(now[0] + now[1] / 1e9 - (+uptime[1] - ticks / 100.0) - 0.02);
+			}
+			if (!configSeparate(root, argv[2], {}, { left: 256 }, started) ||
+			    fs.readfile(proc + "/cmdline") !== cmd || startTicks(proc) !== ticks ||
+			    !same(fs.stat(proc + "/exe"), daemon) ||
+			    parentPid(fs.readfile(proc + "/status")) !== parent) exit(1);
+			seen[name] = true;
+		}
+		for (let pid in keys(launchers))
+			if (paired[pid] !== launchers[pid]) exit(1);
+		for (let pid in keys(paired)) {
+			const proc = procPath(pid);
+			if (startTicks(proc) !== paired[pid] || !same(fs.stat(proc + "/exe"), ujail)) exit(1);
+		}
+		exit(length(keys(known)) !== length(keys(seen)));
+	' -- "$HP_DNS_PREVIOUS" "$state" "$pids"
+}
+
 apply_dnsmasq() {
 	local enabled="$1" port="$2" previous_dir='' legacy='' include=''
 	[ -z "$HP_DNS_PREVIOUS" ] || previous_dir="${HP_DNS_PREVIOUS%/*}/dnsmasq-homeproxy.d"
@@ -276,6 +516,10 @@ apply_dnsmasq() {
 			printf 'conf-dir=%s\n' "$DNSMASQ_DIR" | dnsmasq_write "$DNSMASQ_INCLUDE" || return 1
 		fi
 	else
+		if [ -n "$HP_DNS_PREVIOUS" ] && [ -z "$DNSMASQ_SECTION" ]; then
+			dnsmasq_retired || return 1
+			HP_DNS_RETIRED=1
+		fi
 		dnsmasq_remove "$HP_DNS_PREVIOUS" "$previous_dir" &&
 			dnsmasq_remove "$DNSMASQ_INCLUDE" "$DNSMASQ_DIR" &&
 			dnsmasq_remove "$legacy" '' || return 1
@@ -283,7 +527,11 @@ apply_dnsmasq() {
 	if [ "$HP_DNS_CHANGED" -eq 1 ] || { [ "$HP_DNS_PREVIOUS" != "$DNSMASQ_INCLUDE" ] && [ "$enabled" -eq 1 ]; } ||
 	   { [ "$enabled" -eq 0 ] && [ -n "$HP_DNS_PREVIOUS" ]; }; then
 		HP_DNS_CHANGED=1
-		dnsmasq_restart "$include" || return 1
+		if [ "$HP_DNS_RETIRED" -eq 1 ]; then
+			dnsmasq_retired || return 1
+		else
+			dnsmasq_restart "$include" || return 1
+		fi
 	fi
 	if [ "$enabled" -eq 0 ]; then
 		rm -f "$RUN_DIR/dnsmasq.include"
@@ -482,11 +730,17 @@ _homeproxy_start_service() {
 	config_get outbound_node "config" "main_node" "nil"
 	config_get_bool server_enabled "server" "enabled" "0"
 	# Stopping must not depend on startup-only port/core checks or node repair.
+	local core_settings sing_box_version with_clash_api
 	if [ "$outbound_node" != "nil" ] || [ "$server_enabled" -eq 1 ]; then
-		if ! /usr/libexec/homeproxy-runtime-init --runtime-prepared; then
+		if ! core_settings="$(/usr/libexec/homeproxy-runtime-init --runtime-prepared)"; then
 			log "Error: failed to initialize runtime ports."
 			return 1
 		fi
+		read -r sing_box_version with_clash_api <<EOF
+$core_settings
+EOF
+		case "$with_clash_api" in 0|1) ;; *) return 1 ;; esac
+		[ -n "$sing_box_version" ] || return 1
 		if ! ucode -S "$HP_DIR/scripts/cleanup_urltest.uc" >>"$LOG_PATH" 2>&1; then
 			log "Error: failed to clean unavailable URLTest nodes."
 			return 1
@@ -525,7 +779,7 @@ _homeproxy_start_service() {
 
 	# Generate and validate every enabled instance before changing system state.
 	if [ "$outbound_node" != "nil" ]; then
-		if ! ucode -S "$HP_DIR/scripts/generate_client.uc" 2>>"$LOG_PATH" || \
+		if ! HOMEPROXY_WITH_CLASH_API="$with_clash_api" ucode -S "$HP_DIR/scripts/generate_client.uc" 2>>"$LOG_PATH" || \
 		   [ ! -s "$RUN_DIR/sing-box-c.json.new" ]; then
 			log "Error: failed to generate client configuration."
 			rm -f "$RUN_DIR/sing-box-c.json.new"
@@ -600,7 +854,7 @@ _homeproxy_start_service() {
 		client_ready=0
 		rm -f "$RUN_DIR/sing-box-c.json"
 	fi
-	if [ "$firewall_ready" -eq 1 ] && ! fw4 reload >"/dev/null" 2>&1; then
+	if [ "$firewall_ready" -eq 1 ] && ! firewall_apply; then
 		log "Error: failed to apply client firewall rules."
 		[ "${HP_RELOAD:-0}" -ne 1 ] || return 1
 		clear_firewall
@@ -651,7 +905,7 @@ _homeproxy_start_service() {
 	if [ "$client_ready" -eq 0 ] && [ "$server_ready" -eq 1 ] && [ "$firewall_ready" -eq 0 ]; then
 		# A client-only setup failure may have cleared shared firewall includes.
 		if HOMEPROXY_SERVER_READY=1 ucode "$HP_DIR/scripts/firewall_pre.uc" 2>>"$LOG_PATH" && \
-		   fw4 reload >"/dev/null" 2>&1; then
+		   firewall_apply; then
 			firewall_ready=1
 		else
 			log "Error: failed to restore server firewall rules; continuing with the server instance."
@@ -713,8 +967,6 @@ _homeproxy_start_service() {
 		chmod 750 "$HP_DIR/certs"
 	fi
 
-	local sing_box_version
-	sing_box_version="$(sing-box version -n)"
 	if [ "$client_ready" -eq 1 ]; then
 		log "sing-box $sing_box_version client started."
 	elif [ "$outbound_node" != "nil" ]; then
@@ -735,7 +987,7 @@ stop_service() {
 	if [ "${HP_TRANSACTION:-0}" -ne 1 ]; then
 		homeproxy_prepare_runtime || return 1
 		homeproxy_reload_cleanup || return 1
-		local DNSMASQ_DIR DNSMASQ_INCLUDE DNSMASQ_SECTION DNSMASQ_SPEC HP_DNS_PREVIOUS HP_DNS_CHANGED=0
+		local DNSMASQ_DIR DNSMASQ_INCLUDE DNSMASQ_SECTION DNSMASQ_SPEC HP_DNS_PREVIOUS HP_DNS_CHANGED=0 HP_DNS_RETIRED=0
 		dnsmasq_discover
 		dnsmasq_previous || return 1
 	fi
@@ -835,8 +1087,8 @@ homeproxy_reload_phase() {
 
 homeproxy_transaction() {
 	local service_open="${1:-0}" HP_TRANSACTION=1 HP_CLIENT_READY=0 HP_CLIENT_STOPPED=0 HP_SERVER_STOPPED=0
-	local backup="$RUN_DIR/.reload.pending" file status=0 HP_CONFIG_CHANGED=0 HP_NETWORK_CHANGED=0
-	local HP_DNS_CHANGED=0 HP_DNS_PREVIOUS DNSMASQ_DIR DNSMASQ_INCLUDE DNSMASQ_SECTION DNSMASQ_SPEC
+	local backup="$RUN_DIR/.reload.pending" file status=0 firewall_restored=1 HP_CONFIG_CHANGED=0 HP_NETWORK_CHANGED=0
+	local HP_DNS_CHANGED=0 HP_DNS_RETIRED=0 HP_DNS_PREVIOUS DNSMASQ_DIR DNSMASQ_INCLUDE DNSMASQ_SECTION DNSMASQ_SPEC
 	homeproxy_prepare_runtime || return 1
 	[ "$service_open" -eq 1 ] || log "Reloading service..."
 	# Configuration contains credentials; also tighten files from older installs.
@@ -891,17 +1143,23 @@ homeproxy_transaction() {
 	fi
 
 	if [ "$HP_CONFIG_CHANGED" -eq 1 ] || [ "$HP_NETWORK_CHANGED" -eq 1 ]; then
-		for file in sing-box-c.json sing-box-s.json fw4_input.nft; do
+		for file in sing-box-c.json sing-box-s.json; do
 			homeproxy_restore "$backup/$file" "$RUN_DIR/$file" || status=1
 		done
+		homeproxy_restore "$backup/fw4_input.nft" "$RUN_DIR/fw4_input.nft" || firewall_restored=0
 	fi
 	rm -f "$RUN_DIR/sing-box-c.json.new" "$RUN_DIR/sing-box-s.json.new"
-	if [ "$HP_NETWORK_CHANGED" -eq 1 ]; then
-		fw4 reload >"/dev/null" 2>&1 || status=1
+	if [ "$firewall_restored" -ne 1 ]; then
+		status=1
+	elif [ "$HP_NETWORK_CHANGED" -eq 1 ]; then
+		firewall_apply || status=1
 	fi
 	if [ "$HP_DNS_CHANGED" -eq 1 ]; then
 		if ! dnsmasq_snapshot "$backup" restore_dnsmasq_path; then
 			status=1
+		elif [ "$HP_DNS_RETIRED" -eq 1 ]; then
+			# Restored files remain inactive; no daemon needs to reload them.
+			dnsmasq_retired || status=1
 		# Restored bytes in a retired conf-dir don't restore the running rules.
 		# Do not restart again with a config that cannot read the old include.
 		elif [ -n "$HP_DNS_PREVIOUS" ] && [ "$HP_DNS_PREVIOUS" != "$DNSMASQ_INCLUDE" ]; then

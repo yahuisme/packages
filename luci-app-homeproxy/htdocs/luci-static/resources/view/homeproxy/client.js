@@ -182,7 +182,7 @@ return view.extend({
 	render(data) {
 		let m, s, o, ss, so;
 
-		let features = data[1],
+		let features = data[1] || {},
 		    hosts = data[2]?.hosts;
 
 		/* Cache all configured proxy nodes, they will be called multiple times */
@@ -204,60 +204,53 @@ return view.extend({
 		m = new form.Map('homeproxy', _('HomeProxy'),
 			_('OpenWrt / ImmortalWrt proxy platform based on sing-box.'));
 
-		let domainListCache = Object.create(null),
-		    pendingDomainLists = Object.create(null);
+		const pendingDomainLists = new WeakMap();
+		let saving = false, diversionSaveUncertain = false;
 
 		function loadDomainList(id) {
 			const builtin = id === 'direct' || id === 'proxy';
 			const value = uci.get('homeproxy', builtin ? 'diversion' : id,
 				builtin ? id + '_list' : 'domain_list');
-			if (value != null) {
-				domainListCache[id] = value;
+			if (value != null)
 				return Promise.resolve(value);
-			}
 
 			return callReadDomainList(id).then((res) => {
 				if (res.error)
 					throw new Error(res.error);
-				domainListCache[id] = res.content || '';
-				return domainListCache[id];
+				return res.content || '';
 			});
 		}
 
-		function stageDomainList(id, value) {
+		function stageDomainList(map, id, value) {
 			const parsed = parseDomainList(value);
 			if (parsed.error)
 				throw new TypeError(parsed.error);
 
-			pendingDomainLists[id] = parsed.content;
-			domainListCache[id] = parsed.content;
+			pendingDomainLists.get(map).set(id, parsed.content);
 		}
 
-		function domainListContent(id) {
-			return Object.prototype.hasOwnProperty.call(pendingDomainLists, id) ?
-				pendingDomainLists[id] : (domainListCache[id] || '');
-		}
-
-		function validateDomainLists() {
+		async function validateDomainLists(draft, sectionId, options) {
 			const routingMode = uci.get('homeproxy', 'config', 'routing_mode') || 'bypass_mainland_china';
 			let groups = [ { id: 'direct', label: _('Direct List') } ];
 			if (routingMode === 'bypass_mainland_china')
 				groups.push({ id: 'proxy', label: _('Proxy List') });
 			uci.sections('homeproxy', 'domain_route', (section) => {
-				if (section.enabled === '0')
+				const id = section['.name'];
+				const setting = (key) => id === sectionId && options?.has(key) ? options.get(key) : section[key];
+				if (setting('enabled') === '0')
 					return;
 				groups.push({
-					id: section['.name'],
-					label: section.label || section['.name']
+					id,
+					label: setting('label') || id
 				});
 			});
 
-			for (let group of groups) {
-				const parsed = parseDomainList(domainListContent(group.id));
+			await Promise.all(groups.map(async (group) => {
+				const parsed = parseDomainList(draft.get(group.id) ?? await loadDomainList(group.id));
 				if (parsed.error)
 					throw new TypeError(_('%s contains an invalid domain.').format(group.label));
 				Object.assign(group, parsed);
-			}
+			}));
 
 			const conflict = findDomainListConflict(groups);
 			if (conflict)
@@ -267,52 +260,75 @@ return view.extend({
 						conflict.right.value, conflict.right.group.label
 					)
 				);
-
-			return routingMode;
 		}
 
-		function configureDomainListSave(map) {
-			const saveMap = map.save, resetMap = map.reset;
-			map.reset = function() {
-				pendingDomainLists = Object.create(null);
-				return resetMap.call(this);
-			};
-			map.save = function(cb, silent) {
-				return saveMap.call(this, () => Promise.resolve(
-					typeof cb === 'function' ? cb() : null
-				).then(() => {
-					/* Include unopened group editors in cross-list validation. */
-					const ids = ['direct', 'proxy'];
-					uci.sections('homeproxy', 'domain_route', (section) => {
-						ids.push(section['.name']);
-					});
-					return Promise.all(ids.map(loadDomainList));
-				}).then(() => {
-					validateDomainLists();
-					const ids = Object.keys(pendingDomainLists);
-					if (!ids.length)
-						return null;
+		function configureDomainListSave(map, sectionId) {
+			const saveMap = map.save;
+			const options = sectionId ? new Map() : null;
+			if (options) {
+				// LuCI parses regular fields before invoking the Save callback.
+				// Hold this dialog's writes locally until cross-list validation passes.
+				const stage = (config, id, key, value) => {
+					if (config !== map.config || id !== sectionId)
+						throw new TypeError('Unexpected diversion editor field');
+					options.set(key, value ?? null);
+				};
+				map.data = {
+					load: uci.load.bind(uci), get: uci.get.bind(uci), sections: uci.sections.bind(uci),
+					set: stage, unset: (config, id, key) => stage(config, id, key, null),
+					save: uci.save.bind(uci)
+				};
+			}
+			map.save = async function(cb, silent) {
+				const uncertain = _('Unable to verify diversion changes. Reload the page before retrying.');
+				if (diversionSaveUncertain)
+					throw new Error(uncertain);
+				if (saving)
+					throw new Error(_('Save already in progress.'));
+				const draft = new Map();
+				let submitted = false;
+				saving = true;
+				pendingDomainLists.set(this, draft);
+				try {
+					return await saveMap.call(this, async () => {
+						if (typeof cb === 'function') await cb();
+						await validateDomainLists(draft, sectionId, options);
+						if (options) {
+							submitted = true;
+							for (const [key, value] of options)
+								uci.set('homeproxy', sectionId, key, value);
+						}
 
-					/* Keep list text in the same native UCI session as its owner.
-					 * Save stages it; rpcd Apply/rollback/Revert owns persistence. */
-					for (let id of ids) {
-						const builtin = id === 'direct' || id === 'proxy';
-						const section = builtin ? 'diversion' : id;
-						const option = builtin ? id + '_list' : 'domain_list';
-						// LuCI treats '' as unset. A blank line preserves explicit emptiness
-						// and prevents the retained legacy file from becoming active again.
-						uci.set('homeproxy', section, option, pendingDomainLists[id] || '\n');
+						/* Keep list text in the same native UCI session as its owner.
+						 * Save stages it; rpcd Apply/rollback/Revert owns persistence. */
+						for (const [id, content] of draft) {
+							const builtin = id === 'direct' || id === 'proxy';
+							const section = builtin ? 'diversion' : id;
+							const option = builtin ? id + '_list' : 'domain_list';
+							// LuCI treats '' as unset. A blank line preserves explicit emptiness
+							// and prevents the retained legacy file from becoming active again.
+							uci.set('homeproxy', section, option, content || '\n');
+						}
+					}, silent);
+				} catch (error) {
+					if (submitted) {
+						// A lost Save response cannot prove which session changes arrived.
+						diversionSaveUncertain = true;
+						map.readonly = m.readonly = true;
+						error = new Error(uncertain);
 					}
-					pendingDomainLists = Object.create(null);
-					return null;
-				}), silent).catch((error) => {
 					if (silent)
 						ui.addNotification(null, E('p', {}, error.message), 'error');
 					throw error;
-				});
+				} finally {
+					options?.clear();
+					pendingDomainLists.delete(this);
+					saving = false;
+				}
 			};
 		}
 		configureDomainListSave(m);
+		hp.protectSettings(m, data[1]);
 
 		s = m.section(form.TypedSection);
 		s.render = function () {
@@ -324,9 +340,10 @@ return view.extend({
 			}, _('Collecting data...'));
 			let lastStatus;
 			lifecycle.poll(status, 'client-status', () => {
+				const apiUnavailable = features.with_clash_api === false && uci.get('homeproxy', 'config', 'main_node') === 'urltest';
 				return Promise.all([
 					L.resolveDefault(hp.getServiceStatus('sing-box-c'), null),
-					L.resolveDefault(callCurrentNode(), null)
+					apiUnavailable ? { mode: 'urltest', error: 'clash_api_unavailable' } : L.resolveDefault(callCurrentNode(), null)
 				]);
 			}, (res) => {
 					let isRunning = res[0],
@@ -374,7 +391,7 @@ return view.extend({
 		o.retain = true;
 
 		o = s.taboption('routing', hp.CBIStaticList, 'main_urltest_nodes', _('URLTest nodes'),
-			_('List of nodes to test.'));
+			features.with_clash_api === false ? _('URLTest still selects nodes automatically, but the active node and manual latency tests require Clash API support.') : _('List of nodes to test.'));
 		o.renderWidget = function() {
 			const widget = hp.CBIStaticList.prototype.renderWidget.apply(this, arguments);
 			widget.style.maxWidth = '100%';
@@ -470,10 +487,10 @@ return view.extend({
 
 		o = s.taboption('routing', form.ListValue, 'tcpip_stack', _('TCP/IP stack'),
 			_('TCP/IP stack.'));
-		o.value('mixed', 'Mixed');
+		o.value('mixed', _('Mixed'));
 		if (features.with_gvisor)
 			o.value('gvisor', 'gVisor');
-		o.value('system', 'System');
+		o.value('system', _('System'));
 		o.default = 'mixed';
 		o.depends('routing_mode', 'bypass_mainland_china');
 		o.depends('routing_mode', 'global');
@@ -651,10 +668,10 @@ return view.extend({
 				return loadDomainList(id);
 			};
 			option.write = function(_section_id, value) {
-				stageDomainList(id, value);
+				stageDomainList(this.map, id, value);
 			};
 			option.remove = function(/* ... */) {
-				stageDomainList(id, '');
+				stageDomainList(this.map, id, '');
 			};
 			option.validate = function(_section_id, value) {
 				return parseDomainList(value).error || true;
@@ -689,8 +706,8 @@ return view.extend({
 				}
 			});
 		};
-		domainRoutes.addModalOptions = function(section) {
-			configureDomainListSave(section.map);
+		domainRoutes.addModalOptions = function(section, sectionId) {
+			configureDomainListSave(section.map, sectionId);
 		};
 		let domainRouteSerial = 0;
 		function newDomainRouteId() {
@@ -773,24 +790,16 @@ return view.extend({
 			return loadDomainList(section_id);
 		};
 		dro.write = function(section_id, value) {
-			stageDomainList(section_id, value);
+			stageDomainList(this.map, section_id, value);
 		};
 		dro.remove = function(section_id) {
-			stageDomainList(section_id, '');
+			stageDomainList(this.map, section_id, '');
 		};
 		dro.validate = function(_section_id, value) {
 			return parseDomainList(value).error || true;
 		};
 
-		const removeDomainRoute = domainRoutes.handleRemove;
-		domainRoutes.handleRemove = function(section_id, ev) {
-			delete pendingDomainLists[section_id];
-			// Native removal only saves session deltas. Keep the list as a tombstone:
-			// UCI Apply can roll back, or the user can Revert without losing bytes.
-			// Unreferenced files are ignored by the generator; do not eagerly GC
-			// them at a non-transactional UI boundary.
-			return removeDomainRoute.call(this, section_id, ev);
-		};
+
 		/* Diversion settings end */
 
 		/* Tailscale settings start */
@@ -814,11 +823,12 @@ return view.extend({
 
 		so = ss.option(form.DummyValue, '_tailscale_status', _('Login status'));
 		so.depends('enabled', '1');
-		so.renderWidget = function() {
+		so.renderWidget = function(section_id) {
 			const container = E('div', {}, _('Collecting data...'));
 			lifecycle.poll(container, 'tailscale-status',
 				() => L.resolveDefault(callTailscaleStatus(), {}),
-				(status) => dom.content(container, renderTailscaleStatus(status)), 5, true);
+				(status) => dom.content(container, renderTailscaleStatus(status)), 5, true,
+				() => uci.get('homeproxy', 'tailscale', 'enabled') === '1' && this.isActive(section_id));
 			return container;
 		};
 

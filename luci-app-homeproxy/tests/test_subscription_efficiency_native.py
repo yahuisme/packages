@@ -90,8 +90,10 @@ function log_error(...a){warn('ERROR '+sprintf('%J',a)+'\\n');}
             source += updater[updater.index('function has_value'):updater.index('if (!isEmpty(subscription_urls))')]
             source += '''let code=0;
 try{let result=call(main);if(result===false)code=1;else if(result===3)code=3;}catch(e){log_error(e);code=1;}
-let sections=[];native.foreach('homeproxy','node',(n)=>push(sections,n));
-print(sprintf('%J',{ok:code===0,calls,sections,config:native.get_all('homeproxy','config'),node_result,reconcile_group}));
+let sections=[],routes={};
+native.foreach('homeproxy','node',(n)=>push(sections,n));
+native.foreach('homeproxy','domain_route',(n)=>{routes[n['.name']]=n;});
+print(sprintf('%J',{ok:code===0,calls,sections,routes,config:native.get_all('homeproxy','config'),node_result,reconcile_group}));
 exit(code);'''
             script = root / 'main.uc'
             script.write_text(source)
@@ -381,6 +383,183 @@ exit(code);'''
         self.assertNotIn('Successfully updated subscriptions.', state['stderr'])
         results.append(state)
         evidence('native-failures', results)
+
+    def test_same_label_reorder_keeps_node_ids_and_references(self):
+        a = dict(NODE, remarks='North', server='a.example')
+        b = dict(NODE, remarks='North', server='b.example')
+        feed = lambda *rows: {URL: json.dumps(rows)}
+        seed = self.run_main(feed(a, b))
+        self.assertEqual(seed['returncode'], 0, seed['stderr'])
+        ids = {n['address']: n['.name'] for n in seed['sections']}
+        self.assertEqual(set(ids), {'a.example', 'b.example'})
+        selected = seed['after'].replace("option main_node 'nil'", "option main_node '%s'\n list main_urltest_nodes '%s'\n list main_urltest_nodes '%s'" % (ids['a.example'], ids['b.example'], ids['a.example']))
+        for order in ((b, a), (a, b)):
+            state = self.run_main(feed(*order), selected)
+            self.assertEqual(state['returncode'], 0, state['stderr'])
+            self.assertEqual({n['address']: n['.name'] for n in state['sections']}, ids)
+            self.assertEqual(state['config']['main_node'], ids['a.example'])
+            self.assertEqual(state['config']['main_urltest_nodes'], [ids['b.example'], ids['a.example']])
+            self.assertEqual(state['after'], selected)
+            self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in state['calls']))
+
+    def test_literal_label_keeps_separate_identity_from_duplicate_suffix(self):
+        a = dict(NODE, remarks='North', server='a.example')
+        b = dict(NODE, remarks='North', server='b.example')
+        c = dict(NODE, remarks='North:2', server='c.example')
+        feed = lambda *rows: {URL: json.dumps(rows)}
+        seed = self.run_main(feed(a, b, c))
+        self.assertEqual(seed['returncode'], 0, seed['stderr'])
+        ids = {n['address']: n['.name'] for n in seed['sections']}
+        self.assertEqual(set(ids), {'a.example', 'b.example', 'c.example'})
+        self.assertEqual(ids['c.example'], section_id(URL, 'North:2'))
+        # An older installation may have used the literal label's canonical
+        # hash for occurrence two. Its raw source metadata owns that ID.
+        legacy_first = section_id(URL, 'North')
+        legacy_second = section_id(URL, 'North:2')
+        group = hashlib.md5(URL.encode()).hexdigest()
+        old = [n for n in seed['sections'] if n['address'] in ('a.example', 'b.example')]
+        legacy = EMPTY.replace("'nil'", "'%s'\n list main_urltest_nodes '%s'" % (legacy_second, legacy_first))
+        legacy += "config node 'manual'\n option label 'North'\n"
+        for node in old:
+            section = legacy_first if node['address'] == 'a.example' else legacy_second
+            # A manual node took the first display name on the old system.
+            node['label'] = 'North (2)' if section == legacy_first else 'North (3)'
+            legacy += "config node '%s'\n" % section
+            legacy += ''.join(" option %s '%s'\n" % (k, v) for k, v in node.items() if not k.startswith('.'))
+            self.assertEqual(node['grouphash'], group)
+        for snapshot in (legacy, ''.join(line for line in legacy.splitlines(keepends=True)
+                                          if ' subscription_source_label ' not in line)):
+            state = self.run_main(feed(c, b, a), snapshot)
+            self.assertEqual(state['returncode'], 0, state['stderr'])
+            ids = {n['address']: n['.name'] for n in state['sections'] if n.get('grouphash') == group}
+            self.assertEqual(set(ids), {'a.example', 'b.example', 'c.example'})
+            self.assertEqual(ids['a.example'], legacy_first)
+            self.assertEqual(ids['b.example'], legacy_second)
+            self.assertEqual(state['config']['main_node'], legacy_second)
+            self.assertEqual(state['config']['main_urltest_nodes'], [legacy_first])
+        # An incomplete snapshot with just one of the identically named
+        # connections must match the right ID and leave the others untouched.
+        partial = self.run_main(feed(b, dict(c, server_port=0)), state['after'])
+        self.assertEqual(partial['returncode'], 1, partial['stderr'])
+        self.assertEqual(partial['after'], state['after'])
+        self.assertFalse(any(x[0] in ('set', 'delete', 'commit') for x in partial['calls']))
+        unknown = self.run_main(feed(dict(b, server='new.example'), dict(c, server_port=0)), state['after'])
+        self.assertEqual(unknown['returncode'], 1, unknown['stderr'])
+        self.assertIn('incomplete response contains unmatched nodes', unknown['stderr'])
+        self.assertEqual(unknown['after'], state['after'])
+        self.assertFalse(any(x[0] in ('set', 'delete', 'commit') for x in unknown['calls']))
+        repeat = self.run_main(feed(a, b, c), state['after'])
+        self.assertEqual(repeat['returncode'], 0, repeat['stderr'])
+        self.assertEqual(repeat['after'], state['after'])
+        self.assertFalse(any(x[0] in ('set', 'delete', 'commit') for x in repeat['calls']))
+
+    def test_raw_link_list_preserves_partial_response_rules(self):
+        a = 'trojan://secret@a.example:443#A%20node'
+        b = 'trojan://secret@b.example:443#B node'
+        raw = '  ' + a + '\r\n\r\n' + b + '\r\n'
+        seed = self.run_main({URL: raw})
+        self.assertEqual(seed['returncode'], 0, seed['stderr'])
+        self.assertEqual({n['label']: n['address'] for n in seed['sections']},
+                         {'A node': 'a.example', 'B node': 'b.example'})
+        invalid = 'http\nnot a share link\n'
+        first = self.run_main({URL: invalid + raw})
+        self.assertEqual(first['returncode'], 1, first['stderr'])
+        self.assertEqual(first['after'], EMPTY)
+        self.assertFalse(any(x[0] in ('set', 'delete', 'commit') for x in first['calls']))
+        changed = a.replace('secret', 'changed') + '\n' + invalid
+        partial = self.run_main({URL: changed}, seed['after'])
+        self.assertEqual(partial['returncode'], 3, partial['stderr'])
+        self.assertEqual({n['address']: n['password'] for n in partial['sections']},
+                         {'a.example': 'changed', 'b.example': 'secret'})
+        repeat = self.run_main({URL: changed}, partial['after'])
+        self.assertEqual(repeat['returncode'], 1, repeat['stderr'])
+        self.assertEqual(repeat['after'], partial['after'])
+        self.assertFalse(any(x[0] in ('set', 'delete', 'commit') for x in repeat['calls']))
+
+    def test_same_label_with_equivalent_sip008_forms_is_a_noop_on_repeat(self):
+        rows = [NODE, dict(NODE, server_port='443')]
+        seed = self.run_main({URL: json.dumps(rows)})
+        self.assertEqual(seed['returncode'], 0, seed['stderr'])
+        self.assertEqual([n['.name'] for n in seed['sections']], [section_id(URL, 'shared')])
+        repeat = self.run_main({URL: json.dumps(rows[::-1])}, seed['after'])
+        self.assertEqual(repeat['returncode'], 0, repeat['stderr'])
+        self.assertEqual(repeat['after'], seed['after'])
+        self.assertFalse(any(x[0] in ('set', 'delete', 'commit') for x in repeat['calls']))
+
+    def test_retained_equivalent_ids_keep_main_urltest_and_diversion(self):
+        primary, alias, peer = (section_id(URL, label) for label in ('shared', 'shared:2', 'shared:3'))
+        group = hashlib.md5(URL.encode()).hexdigest()
+        rows = [NODE, dict(NODE, server_port='443'), dict(NODE, server='peer.example')]
+        # The old updater could persist both port spellings under separate IDs.
+        # Native libuci stores both ports as strings. Put an unrelated manual
+        # node first so falling back to it cannot mask a lost selection.
+        retained = "config node 'manual'\n option label 'Manual'\n"
+        for sid, label, endpoint in ((alias, 'shared (2)', 'proxy.example'),
+                                     (primary, 'shared', 'proxy.example'),
+                                     (peer, 'shared (3)', 'peer.example')):
+            retained += f"""config node '{sid}'
+ option label '{label}'
+ option grouphash '{group}'
+ option type 'shadowsocks'
+ option address '{endpoint}'
+ option port '443'
+ option shadowsocks_encrypt_method 'aes-128-gcm'
+ option password 'secret'
+"""
+        retained += f"""config domain_route 'fixed'
+ option enabled '0'
+ option node '{alias}'
+config domain_route 'probe'
+ option node 'urltest'
+ option urltest_nodes '{alias}'
+"""
+        def snapshot(main):
+            return f"""config homeproxy 'config'
+ option main_node '{main}'
+ list main_urltest_nodes '{alias}'
+ list main_urltest_nodes '{peer}'
+ list main_urltest_nodes '{primary}'
+""" + retained
+        for main, order in ((alias, rows), ('urltest', rows[::-1])):
+            with self.subTest(main=main):
+                original = snapshot(main)
+                state = self.run_main({URL: json.dumps(order)}, original)
+                self.assertEqual(state['returncode'], 0, state['stderr'])
+                self.assertEqual(state['config']['main_node'], primary if main == alias else main, state['stderr'])
+                self.assertEqual(state['config']['main_urltest_nodes'], [primary, peer], state['stderr'])
+                self.assertEqual(state['routes']['fixed']['node'], primary)
+                self.assertEqual(state['routes']['fixed']['enabled'], '0')
+                self.assertEqual(state['routes']['probe']['node'], 'urltest')
+                self.assertEqual(state['routes']['probe']['urltest_nodes'], primary)
+                self.assertEqual({n['.name']: (n.get('address'), n.get('port')) for n in state['sections']},
+                                 {'manual': (None, None), primary: ('proxy.example', '443'),
+                                  peer: ('peer.example', '443')})
+                for repeated in (order, order[::-1]):
+                    repeat = self.run_main({URL: json.dumps(repeated)}, state['after'])
+                    self.assertEqual(repeat['returncode'], 0, repeat['stderr'])
+                    self.assertEqual(repeat['after'], state['after'])
+                    self.assertFalse(any(x[0] in ('set', 'delete', 'commit') for x in repeat['calls']))
+                    self.assertNotIn('RELOAD', repeat['stderr'])
+
+                # Incomplete feeds must not authorize collapsing old IDs.
+                partial = self.run_main({URL: json.dumps(rows + [dict(NODE, server_port=0)])}, original)
+                self.assertEqual(partial['returncode'], 1, partial['stderr'])
+                self.assertIn('incomplete response contains unmatched nodes', partial['stderr'])
+                self.assertEqual(partial['after'], original)
+                self.assertFalse(any(x[0] in ('set', 'delete', 'commit') for x in partial['calls']))
+
+        request, original = {URL: json.dumps(rows)}, snapshot(alias)
+        refused = self.run_main(request, original, fault=('set', 'homeproxy', 'fixed', 'node'))
+        self.assertEqual(refused['returncode'], 1, refused['stderr'])
+        self.assertIn('failed to set subscription UCI value', refused['stderr'])
+        self.assertEqual(refused['after'], original)
+        self.assertFalse(any(x[0] == 'commit' for x in refused['calls']))
+        self.assertNotIn('RELOAD', refused['stderr'])
+        rolled_back = self.run_main(request, original, reload_ok=False)
+        self.assertEqual(rolled_back['returncode'], 1, rolled_back['stderr'])
+        self.assertIn('RELOAD', rolled_back['stderr'])
+        self.assertEqual(rolled_back['after'], original)
+        self.assertIsNone(rolled_back['recovery'])
 
     def test_native_formats_and_main_fallback(self):
         yaml = 'proxies:\n  - {name: shared, type: ss, server: proxy.example, port: 443, cipher: aes-128-gcm, password: secret}\n'

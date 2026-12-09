@@ -71,7 +71,7 @@ except (ValueError, AssertionError):
     def __exit__(self, *args):
         self.temp.cleanup()
 
-    def generate(self, sections=None, domains=None, system_config=None, ubus_data=None):
+    def generate(self, sections=None, domains=None, system_config=None, ubus_data=None, with_clash_api=True):
         configs = {'homeproxy': copy.deepcopy(self.sections if sections is None else sections),
                    'system': copy.deepcopy(system_config or {})}
         for data in configs.values():
@@ -111,7 +111,8 @@ export function cursor() { return {
         script.write_text(source)
         proc = subprocess.run(['ucode', '-L', str(self.root), '-L',
                                os.environ.get('UCODE_LIB_DIR', '/opt/test-tools/ucode/build'),
-                               str(script)], capture_output=True, text=True, timeout=15)
+                               str(script)], capture_output=True, text=True, timeout=15,
+                              env=dict(os.environ, HOMEPROXY_WITH_CLASH_API=str(int(with_clash_api))))
         if proc.returncode:
             raise AssertionError(proc.stderr)
         if proc.stderr:

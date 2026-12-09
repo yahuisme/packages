@@ -30,19 +30,20 @@ function watch(node, attach, detach) {
 return baseclass.extend({
 	watch: watch,
 
-	poll(node, key, read, update, interval, immediate) {
+	poll(node, key, read, update, interval, immediate, enabled = () => true) {
 		const alive = watch(node, () => {
 			poll.add(refresh, interval);
 			if (immediate)
 				refresh();
 		}, () => poll.remove(refresh));
 		const refresh = () => {
-			if (!alive() || document.visibilityState === 'hidden' || pending[key])
+			if (!alive() || document.visibilityState === 'hidden' || pending[key] || !enabled())
 				return Promise.resolve();
 			pending[key] = true;
-			return Promise.resolve().then(() => alive() ? read() : undefined).then((value) => {
-				if (alive())
-					update(value);
+			return Promise.resolve().then(async () => {
+				if (!alive() || !enabled()) return;
+				const value = await read();
+				if (alive() && enabled()) update(value);
 			}).finally(() => { delete pending[key]; });
 		};
 	}

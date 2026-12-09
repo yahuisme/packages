@@ -8,6 +8,22 @@ class URLTestOptions(unittest.TestCase):
     def configure(self, fixture):
         fixture.sections['config'].update(main_node='urltest', main_urltest_nodes=['node1'])
 
+    def test_urltest_routing_does_not_require_clash_api(self):
+        with ClientGenerator() as fixture:
+            self.configure(fixture)
+            fixture.sections['route_test'] = {'.type': 'domain_route', 'node': 'urltest',
+                'urltest_nodes': ['node1'], 'domain_list': 'group.test'}
+            with_api = fixture.generate()
+            without_api = fixture.generate(with_clash_api=False)
+            self.assertEqual(sum(o['type'] == 'urltest' for o in with_api['outbounds']), 2)
+            self.assertIn('clash_api', with_api['experimental'])
+            self.assertNotIn('clash_api', without_api['experimental'])
+            self.assertEqual(without_api['outbounds'], with_api['outbounds'])
+            self.assertEqual(without_api['route'], with_api['route'])
+            self.assertEqual(without_api['dns'], with_api['dns'])
+            self.assertEqual(without_api['experimental']['cache_file'],
+                             with_api['experimental']['cache_file'])
+
     def test_tolerance_rejects_non_uint16_values(self):
         with ClientGenerator() as fixture:
             self.configure(fixture)

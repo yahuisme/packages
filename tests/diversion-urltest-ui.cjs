@@ -5,7 +5,7 @@ const {walk}=require('./homeproxy-editor-parity.cjs');
 const watchdog=setTimeout(()=>{console.error('FAIL diversion URLTest gate stalled');process.exit(1);},45000);
 (async()=>{
  const h=await pageBoot('client',{}, {values:{
-  diversion:{direct_list:'',proxy_list:''},
+  diversion:{direct_list:'existing.example\n',proxy_list:''},
   n2:{'.type':'node',type:'socks',label:'<img src=x onerror=evil()> & node',address:'other.invalid',port:'1080'},
   route_test:{'.type':'domain_route',enabled:'1',label:'Independent group',node:'urltest',urltest_nodes:['n1','n2'],domain_list:'route.example\n',urltest_interrupt_exist_connections:'1'}
  }});
@@ -48,6 +48,26 @@ const watchdog=setTimeout(()=>{console.error('FAIL diversion URLTest gate stalle
   await h.map.save(null,true);
   assert.deepEqual(Array.from(persisted.route_test.urltest_nodes),['n2'],'Parent save retains members after modal closes');
   await grid.renderMoreOptionsModal('route_test');
+  const modalNode=grid.getActiveModalMap(), draft=h.mods.dom.findClassInstance(modalNode);
+  const draftFields=walk(draft),list=draftFields.find(o=>o.option==='_domain_list');
+  const label=draftFields.find(o=>o.option==='label');
+  const target=draftFields.find(o=>o.option==='node');
+  const unrelated=h.map.lookupOption('routing_port','config')[0];
+  unrelated.getUIElement('config').setValue('53,443');unrelated.triggerValidation('config');
+  label.getUIElement('route_test').setValue('Discarded label');label.triggerValidation('route_test');
+  target.getUIElement('route_test').setValue('n1');target.triggerValidation('route_test');draft.checkDepends();
+  list.getUIElement('route_test').setValue('sub.existing.example\n');list.triggerValidation('route_test');
+  await assert.rejects(draft.save(null,true),/conflicts/);
+  assert.equal(persisted.route_test.domain_list,'route.example\n');
+  const dismiss=Array.from(modalNode.closest('.modal').querySelectorAll('button')).find(b=>b.textContent==='Dismiss');
+  dismiss.click();
+  assert(!grid.getActiveModalMap(),'native Dismiss closes the failed editor');
+  await h.map.save(null,true);
+  assert.equal(persisted.route_test.domain_list,'route.example\n','discarded modal text never reaches the parent Save');
+  assert.equal(persisted.route_test.label,'Independent group','discarded name never reaches the parent Save');
+  assert.equal(persisted.route_test.node,'urltest','discarded routing target never reaches the parent Save');
+  assert.equal(persisted.config.routing_port,'53,443','parent form draft remains saveable');
+  await grid.renderMoreOptionsModal('route_test');
   const again=h.mods.dom.findClassInstance(grid.getActiveModalMap());
   const later=walk(again),get=name=>later.find(o=>o.option===name);
   get('node').getUIElement('route_test').setValue('n1');get('node').triggerValidation('route_test');again.checkDepends();
@@ -59,6 +79,28 @@ const watchdog=setTimeout(()=>{console.error('FAIL diversion URLTest gate stalle
   h.mods.ui.hideModal();h.mods.ui.showModal('Unrelated modal',[h.w.E('p',{},['Unrelated content'])]);
   assert(!h.w.document.querySelector('#modal_overlay > .modal').classList.contains('hp-diversion-modal'));
   assert(!h.w.document.querySelector('#modal_overlay > .modal style'),'Local modal style is removed by native showModal');
+  h.mods.ui.hideModal();
+  await grid.renderMoreOptionsModal('route_test');
+  const last=h.mods.dom.findClassInstance(grid.getActiveModalMap());
+  const fieldLabel=walk(last).find(o=>o.option==='label');
+  fieldLabel.getUIElement('route_test').setValue('Session change');fieldLabel.triggerValidation('route_test');
+  const okPost=h.mods.request.post;
+  let release, writes=0;
+  h.mods.request.post=async(url,req)=>{
+   if(req.params[1]==='uci'&&req.params[2]==='set'){
+    writes++;
+    await new Promise(r=>release=r);
+    throw Error('lost save reply');
+   }
+   return okPost(url,req);
+  };
+  const failed=assert.rejects(last.save(null,true),/Reload the page/);
+  const deadline=performance.now()+3000;
+  while(!release){assert(performance.now()<deadline,'native diversion Save reaches RPC');await new Promise(r=>setTimeout(r,5));}
+  await assert.rejects(h.map.save(null,true),/already in progress/);
+  release();await failed;
+  await assert.rejects(h.map.save(null,true),/Reload the page/);
+  assert.equal(writes,1,'no replay after a lost diversion save reply');
   console.log('PASS independent diversion URLTest: native modal, valid selection, save/reset/reopen, inactive member retention, literal labels and deleted-node reconciliation');
  }finally{h.w.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>clearTimeout(watchdog));

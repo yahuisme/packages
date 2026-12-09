@@ -8,13 +8,14 @@ import unittest
 APP = Path(__file__).resolve().parents[1]
 
 
-def generate(kind, output, status=0, available=True):
+def call(method, kind, output, status=0, available=True):
     rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
     start = rpc.index('\tsingbox_generator:')
-    block = rpc[start:rpc.index('\n\tsingbox_get_features:', start)]
+    block = rpc[start:rpc.index('\n\tresources_get:', start)]
     helper = (APP / 'root/etc/homeproxy/scripts/homeproxy.uc').read_text()
     quote = helper[helper.index('export function shellQuote'):helper.index('export function isBinary')].replace('export function', 'function')
-    source = "import { popen as native_popen } from 'fs';\n" + quote + '\nconst input = ' + json.dumps({'kind': kind, 'output': output, 'status': status, 'available': available}) + ''';
+    source = "import { popen as native_popen } from 'fs';\n" + quote + '\nconst input = ' + json.dumps({'method': method, 'kind': kind, 'output': output, 'status': status, 'available': available}) + ''';
+function hasKernelModule(name) { return false; }
 function popen(command) {
  if (!input.available) return null;
  // Only the core command is replaced; native pipe reads and close/wait status
@@ -22,7 +23,7 @@ function popen(command) {
  return native_popen('printf %s ' + shellQuote(input.output) + '; exit ' + input.status, 'r');
 }
 const methods = {''' + block + '''};
-print(sprintf('%J', methods.singbox_generator.call({args:{type:input.kind,params:''}})));
+print(sprintf('%J', methods[input.method].call({args:{type:input.kind,params:''}})));
 '''
     with tempfile.TemporaryDirectory(prefix='hp-generator-rpc-') as directory:
         script = Path(directory) / 'case.uc'
@@ -33,7 +34,24 @@ print(sprintf('%J', methods.singbox_generator.call({args:{type:input.kind,params
         return json.loads(run.stdout)
 
 
+def generate(kind, output, status=0, available=True):
+    return call('singbox_generator', kind, output, status, available)
+
+
 class GeneratorRpc(unittest.TestCase):
+    def test_features_distinguish_absent_clash_api_from_failed_probe(self):
+        def probe(*args):
+            return call('singbox_get_features', None, *args)
+
+        core = 'sing-box version 1.14.8\n\nEnvironment: go linux/arm64\n'
+        self.assertEqual(probe(core + 'Tags: with_quic,with_clash_api\n'),
+                         {'version': '1.14.8', 'with_quic': True, 'with_clash_api': True, 'hp_has_tcp_brutal': False})
+        self.assertEqual(probe(core + 'Tags: with_quic\n'),
+                         {'version': '1.14.8', 'with_quic': True, 'with_clash_api': False, 'hp_has_tcp_brutal': False})
+        self.assertEqual(probe(core + 'Tags: with_quic\n', 1), {})
+        self.assertEqual(probe('Tags: with_quic\n'), {})
+        self.assertEqual(probe(core, 0, False), {})
+
     def test_complete_keypairs_remain_supported(self):
         for kind in ('reality-keypair', 'wg-keypair', 'vapid-keypair'):
             with self.subTest(kind=kind):

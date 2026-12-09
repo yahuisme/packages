@@ -6,6 +6,13 @@ const { pageBoot, tick } = require('./helpers/test_page_lifecycle.cjs');
 
 const UPDATE = 'Save and update subscriptions';
 const REMOVE = 'Remove 1 nodes';
+const JOB = 'a'.repeat(32);
+const startedTask = { code: 0, stdout: JSON.stringify({ state: 'started', job: JOB }) };
+function statusTask(args) {
+	if (args.length === 1) return { code: 0, stdout: '{"state":"idle"}' };
+	assert.deepEqual(Array.from(args), ['--status', JOB]);
+	return { code: 0, stdout: JSON.stringify({ state: 'done', job: JOB, code: 0 }) };
+}
 
 function deferred() {
 	let resolve, reject;
@@ -59,7 +66,7 @@ async function fixture(translations = {}, realTimers = false) {
 		return originalPost(url, req);
 	};
 	h.mods.fs.exec = async (path, args) => {
-		if (args?.[0] === '--status') return { code: 0, stdout: '{"state":"idle"}' };
+		if (args?.[0] === '--status') return statusTask(args);
 		assert.deepEqual(Array.from(args || []), ['--start']);
 		calls.push('exec');
 		assert.equal(path, '/etc/homeproxy/scripts/update_subscriptions.sh');
@@ -69,7 +76,7 @@ async function fixture(translations = {}, realTimers = false) {
 			return { code: 1, stderr: 'injected updater status' };
 		if (failures.exec)
 			throw failures.exec;
-		return { code: 0, stdout: '{"state":"done","code":0}', stderr: '' };
+		return startedTask;
 	};
 	const nativeNotification = Object.getPrototypeOf(h.mods.ui).addNotification;
 	h.mods.ui.addNotification = (title, node, level) => {
@@ -215,7 +222,7 @@ async function fixture(translations = {}, realTimers = false) {
 	try {
 		const original = h.mods.request.post;
 		let updated = false;
-		h.mods.fs.exec = async (_path, args) => { if (args?.[0] === '--status') return { code: 0, stdout: '{"state":"idle"}' }; updated = true; return { code: 0, stdout: '{"state":"done","code":0}' }; };
+		h.mods.fs.exec = async (_path, args) => { if (args?.[0] === '--status') return statusTask(args); updated = true; return startedTask; };
 		h.mods.request.post = async (url, req) => {
 			const response = await original(url, req);
 			if (updated && req.params[1] === 'uci' && req.params[2] === 'get') {
@@ -397,7 +404,7 @@ async function fixture(translations = {}, realTimers = false) {
 		const confirm = [...h.w.document.querySelectorAll('#modal_overlay button')].find(el => el.textContent.trim() === 'Remove');
 		assert(confirm, 'removal confirmation must offer destructive action');
 		confirm.click();
-		await settleUntil(() => h.calls.includes('reset'), 'confirmed removal did not settle');
+		await settleUntil(() => h.calls.includes('saved') && !h.w.document.body.classList.contains('modal-overlay-active'), 'confirmed removal did not settle');
 		assert(h.mutations.some(call => call[0] === 'remove' && call[2] === sid), 'confirmed removal must delete subscription node');
 		assert(h.mutations.some(call => call[0] === 'set' && call[2] === 'config' && call[3] === 'main_node' && call[4] === 'nil'),
 			'confirmed removal must clear main node');
@@ -407,15 +414,38 @@ async function fixture(translations = {}, realTimers = false) {
 	try {
 		const sid = 'n1';
 		h.mods.uci.set('homeproxy', sid, 'grouphash', 'fixture');
+		const ua = h.map.lookupOption('user_agent', 'subscription')[0];
+		ua.getUIElement('subscription').setValue('Unsaved draft');
 		h.map.parse = async () => { throw Error('injected validation failure'); };
 		h.removeButton.textContent = h.removeOption.inputtitle('subscription');
 		h.removeButton.disabled = false;
 		h.removeButton.click();
 		await tick();
 		[...h.w.document.querySelectorAll('#modal_overlay button')].find(el => el.textContent.trim() === 'Remove').click();
-		await settleUntil(() => h.calls.includes('reset'), 'failed removal did not settle');
+		await settleUntil(() => h.w.document.querySelector('#modal_overlay .hp-subscription-remove-error')?.textContent, 'failed removal did not settle');
+		assert(!h.calls.includes('reset'), 'failed removal cannot reset the page');
+		assert.equal(ua.formvalue('subscription'), 'Unsaved draft');
 		assert(!h.mutations.some(call => call[0] === 'remove'), 'save failure must not remove subscription nodes');
 		assert(!h.mutations.some(call => call[0] === 'set' && call[3] === 'main_node'), 'save failure must not alter main node');
+	} finally { h.close(); }
+
+	h = await fixture();
+	try {
+		h.mods.uci.set('homeproxy', 'n1', 'grouphash', 'fixture');
+		const data = h.map.data;
+		let attempts = 0;
+		data.save = async () => { attempts++; throw Error('lost save reply'); };
+		h.removeButton.disabled = false;
+		h.removeButton.click();
+		await tick();
+		const confirm = [...h.w.document.querySelectorAll('#modal_overlay button')].find(el => el.textContent.trim() === 'Remove');
+		confirm.click();
+		await settleUntil(() => h.w.document.querySelector('#modal_overlay .hp-subscription-remove-error')?.textContent.includes('Reload the page'), 'uncertain removal must request readback');
+		assert.equal(attempts, 1);
+		assert(!h.calls.includes('reset'));
+		await assert.rejects(h.map.save(null, true), /Reload the page/);
+		confirm.click();await tick();
+		assert.equal(attempts, 1, 'uncertain writes cannot be retried from this page');
 	} finally { h.close(); }
 
  let committed = null, deltas = {}, updates = [];
@@ -450,7 +480,7 @@ async function fixture(translations = {}, realTimers = false) {
     widget.setValue(['https://example.invalid/changed']);
     assert.deepEqual(Array.from(option.formvalue('subscription')),['https://example.invalid/changed']);
    }
-   h.mods.fs.exec=async (path,args)=>{assert.equal(path,'/etc/homeproxy/scripts/update_subscriptions.sh');if(args?.[0]==='--status')return {code:0,stdout:'{"state":"idle"}'};updates.push(JSON.parse(JSON.stringify(committed.subscription)));return {code:0,stdout:'{"state":"done","code":0}'};};
+   h.mods.fs.exec=async (path,args)=>{assert.equal(path,'/etc/homeproxy/scripts/update_subscriptions.sh');if(args?.[0]==='--status')return statusTask(args);updates.push(JSON.parse(JSON.stringify(committed.subscription)));return startedTask;};
    await h.update();
    assert.equal(h.notices.filter(n=>n.level==='error').length,0);
    assert.equal(updates.length,['initial-default-save','unchanged-repeat','edited-url','unchanged-after-edit'].indexOf(stage)+1);

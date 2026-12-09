@@ -175,7 +175,7 @@ async function reads() {
   const success={running:'RUNNING',node:true,login:true,features:replies.singbox_get_features,legacy:'legacy.example\n'};
   assert.deepEqual(await refresh(),success,'zero statuses reach each consumer');
   status=6;
-  assert.deepEqual(await refresh(),{running:'RUNNING',node:false,login:false,features:{},legacy:'rejected'},
+  assert.deepEqual(await refresh(),{running:'RUNNING',node:false,login:false,features:null,legacy:'rejected'},
     'nonzero statuses must not supply a node, login link, features or editable legacy domains');
   assert.match(h.root().querySelector('[data-name="_tailscale_status"]').textContent,/status is unavailable/);
   status=0;
@@ -183,4 +183,35 @@ async function reads() {
   console.log('PASS native read RPCs: reject nonzero status without trusting payload; OK replies still render and load');
  } finally {h.w.close();}
 }
-(async()=>{const cases={upload,generate,domain,log,connectivity,reads};const names=process.argv.slice(2);for(const name of names.length?names:Object.keys(cases)){assert(cases[name],'known case');await cases[name]();}})().catch(e=>{console.error(e);process.exitCode=1;});
+async function capabilities() {
+ for(const name of ['client','node','server']) {
+  const h=await pageBoot(name,{}, {stack:'gvisor', values:{n1:{type:'hysteria2'},s1:{type:'hysteria2'}}});
+  try {
+   const post=h.mods.request.post;
+   let payload={version:'fixture-version',with_gvisor:true,with_quic:true,with_clash_api:false}, status=6;
+   delete h.mods.homeproxy.getBuiltinFeatures;
+   h.mods.request.post=async(url,req)=>req.params[2]==='singbox_get_features'?response(h,req,payload,status):post(url,req);
+   async function reopen() {
+    h.root().remove();await tick();
+    h.w.document.querySelector('#view').append(await h.app.render(await h.app.load()));
+    return h.mods.dom.findClassInstance(h.root());
+   }
+   const before=JSON.stringify(h.mods.uci.sections('homeproxy'));
+   let map=await reopen();
+   assert(map.readonly,name+' protects settings after an RPC error');
+   assert.match(h.root().textContent,/Unable to read sing-box capabilities/);
+   await assert.rejects(map.save(null,true),/Reload this page/);
+   assert.equal(JSON.stringify(h.mods.uci.sections('homeproxy')),before);
+   status=0;const valid=payload;payload={};
+   assert((await reopen()).readonly,name+' treats a missing version as unknown');
+   payload=valid;map=await reopen();
+   assert(!map.readonly,name+' recovers when the core version is known');
+   if(name==='client')assert.equal(map.lookupOption('tcpip_stack','config')[0].formvalue('config'),'gvisor');
+   if(name==='node') {
+    const button=Array.from(h.root().querySelectorAll('[data-sid="n1"] button')).find(b=>b.textContent==='Test');
+    assert(button?.disabled);assert.match(button.title,/Clash API/);
+   }
+  }finally{h.w.close();}
+ }
+}
+(async()=>{const cases={upload,generate,domain,log,connectivity,reads,capabilities};const names=process.argv.slice(2);for(const name of names.length?names:Object.keys(cases)){assert(cases[name],'known case');await cases[name]();}})().catch(e=>{console.error(e);process.exitCode=1;});

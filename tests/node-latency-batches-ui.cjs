@@ -39,6 +39,19 @@ const {walk}=require('./homeproxy-editor-parity.cjs');
   } finally { release(); }
   while(!row.textContent.includes('Timeout')){assert(performance.now()<deadline,'requested row receives its own result');await new Promise(r=>setTimeout(r,5));}
   assert(!button.disabled,'row action recovers after request');
+  release=null;
+  const before=calls.length,pending=grid.handleNodeLatencyTests(nodes);
+  const detachDeadline=performance.now()+3000;
+  while(!release){assert(performance.now()<detachDeadline,'detached test reaches the first RPC');await tick();}
+  h.root().remove();await tick();
+  const releaseFirst=release;
+  h.mods.request.post=async(url,req)=>{
+   if(req.params[2]!=='node_latency_test')return post(url,req);
+   calls.push(Array.from(req.params[3].nodes));
+   return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,{results:[]}]}))};
+  };
+  releaseFirst();await pending;
+  assert.deepEqual(calls.slice(before).map(c=>c.length),[16],'detached page cannot send more latency batches');
   console.log('PASS: sequential 16/16/3 batches with progress; actual row Test click sends n1 and updates its row');
  }finally{h.w.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

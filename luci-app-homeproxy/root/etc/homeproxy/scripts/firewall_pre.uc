@@ -8,7 +8,8 @@ import { RUN_DIR } from 'homeproxy';
 
 const cfgname = 'homeproxy';
 const uci = cursor();
-uci.load(cfgname);
+if (!uci || uci.load(cfgname) !== true)
+	exit(1);
 
 let input = [];
 if (getenv('HOMEPROXY_SERVER_READY') === '1')

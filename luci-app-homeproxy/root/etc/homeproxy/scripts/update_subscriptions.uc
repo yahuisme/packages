@@ -860,6 +860,8 @@ function parse_uri(uri) {
 		}
 	} else if (type(uri) === 'string') {
 		uri = split(trim(uri), '://', 2);
+		if (length(uri) !== 2 || !uri[1])
+			return null;
 		uri[0] = lc(uri[0]);
 
 		switch (uri[0]) {
@@ -1481,17 +1483,22 @@ function main() {
 			} catch(e) {
 				nodes = parse_mihomo_yaml(res);
 				if (isEmpty(nodes)) {
-					nodes = decodeBase64Str(res);
-					const decoded_nodes = parse_mihomo_yaml(nodes);
-					if (!isEmpty(decoded_nodes))
-						nodes = decoded_nodes;
-					else
-						nodes = nodes ? split(trim(replace(nodes, / /g, '_')), '\n') : [];
+					// Identify raw links without dropping malformed nonblank siblings.
+					if (match(res, /(^|\n)[ 	]*[A-Za-z][A-Za-z0-9+.-]*:\/\//))
+						nodes = filter(split(res, '\n'), (line) => length(trim(line)) > 0);
+					else {
+						nodes = decodeBase64Str(res);
+						const decoded_nodes = parse_mihomo_yaml(nodes);
+						if (!isEmpty(decoded_nodes))
+							nodes = decoded_nodes;
+						else
+							nodes = nodes ? split(trim(replace(nodes, / /g, '_')), '\n') : [];
+					}
 				}
 			}
 
 			let count = 0, parse_complete = true;
-			const label_occurrences = {};
+			const first_by_label = {}, connections_by_label = {};
 			for (let node in nodes) {
 				try {
 					if (isEmpty(node))
@@ -1512,26 +1519,28 @@ function main() {
 					else if (node_config_cache[groupHash][confHash])
 						log(sprintf('Skipping duplicate node: %s.', config.label));
 					else {
-						const occurrence = (label_occurrences[label] || 0) + 1;
-						label_occurrences[label] = occurrence;
-						const nameHash = md5(groupHash + ':' + label +
-							(occurrence > 1 ? ':' + occurrence : ''));
-
-						if (node_cache[groupHash][nameHash]) {
-							log(sprintf('Skipping duplicate node: %s.', config.label));
-							continue;
-						}
-
 						if (config.tls === '1' && allow_insecure === '1')
 							config.tls_insecure = '1';
 						if (config.type in ['vless', 'vmess'] && isEmpty(config.packet_encoding))
 							config.packet_encoding = packet_encoding;
 
 						config.grouphash = groupHash;
-						config.__section_id = nameHash;
+						// Same-label rows that normalize to the same connection
+						// (for example SIP008 ports as strings vs. numbers) are
+						// duplicates, not independently distinguishable nodes.
+						if (first_by_label[label]) {
+							if (!connections_by_label[label])
+								connections_by_label[label] = { [connection_key(first_by_label[label])]: true };
+							const key = connection_key(config);
+							if (connections_by_label[label][key]) {
+								log(sprintf('Skipping duplicate node: %s.', label));
+								continue;
+							}
+							connections_by_label[label][key] = true;
+						} else
+							first_by_label[label] = config;
 						push(node_result, config);
 						node_config_cache[groupHash][confHash] = true;
-						node_cache[groupHash][nameHash] = config;
 
 						count++;
 					}
@@ -1563,67 +1572,107 @@ function main() {
 
 	/* Resolve current source-label identities before writes: a label hash may
 	 * already belong to a renamed connection, even in a complete response. */
-	const existing_ids = {}, existing_labels = {}, incoming_labels = {},
-	      existing_connections = {}, incoming_connections = {}, claimed = {}, matched = {};
+	const existing_ids = {}, existing_labels = {}, incoming_labels = {}, canonical_ids = {}, canonical_labels = {},
+	      group_sizes = {}, legacy_ids = {},
+	      existing_connections = {}, incoming_connections = {}, claimed = {};
+	for (let node in node_result) {
+		const key = node.grouphash + ':' + node.label;
+		const canonical_id = canonical_ids[key] ||= md5(key);
+		canonical_labels[canonical_id] = key;
+		incoming_labels[key] = (incoming_labels[key] || 0) + 1;
+		if (reconcile_group[node.grouphash] !== true) {
+			const connection = connection_key(node);
+			incoming_connections[connection] = (incoming_connections[connection] || 0) + 1;
+		}
+	}
 	uci.foreach(uciconfig, ucinode, (cfg) => {
 		existing_ids[cfg['.name']] = cfg;
+		if (cfg.grouphash && node_cache[cfg.grouphash])
+			group_sizes[cfg.grouphash] = (group_sizes[cfg.grouphash] || 0) + 1;
+	});
+	for (let id, cfg in existing_ids) {
 		if (cfg.grouphash && node_cache[cfg.grouphash]) {
-			const label_key = cfg.grouphash + ':' + (cfg.subscription_source_label || cfg.label);
+			const prefix = cfg.grouphash + ':';
+			let label_key = prefix + (cfg.subscription_source_label || cfg.label);
+			if (!cfg.subscription_source_label) {
+				// Legacy display labels can be suffixed. Use the historical
+				// ID to disambiguate them from literal source-label text.
+				const display = match(cfg.label || '', /^(.*) \(([0-9]+)\)$/);
+				if (display && id !== md5(label_key)) {
+					const base = prefix + display[1];
+					if (id === md5(base) || id === md5(base + ':' + display[2]))
+						label_key = base;
+					else if (incoming_labels[base] || canonical_labels[id]) {
+						// Display suffixes were global, but ID occurrences
+						// were group-local. Check only plausible old IDs.
+						const candidates = legacy_ids[base] ||= { next: 2, ids: {} };
+						const limit = min(int(display[2]), group_sizes[cfg.grouphash]);
+						while (candidates.next <= limit)
+							candidates.ids[md5(base + ':' + candidates.next++)] = true;
+						if (candidates.ids[id])
+							label_key = base;
+					}
+				}
+				if (label_key === prefix + cfg.label && index(canonical_labels[id] || '', prefix) === 0)
+					label_key = canonical_labels[id];
+			}
 			existing_labels[label_key] ||= [];
-			push(existing_labels[label_key], cfg['.name']);
+			push(existing_labels[label_key], id);
 			if (reconcile_group[cfg.grouphash] !== true) {
 				const key = connection_key(cfg);
 				existing_connections[key] ||= [];
-				push(existing_connections[key], cfg['.name']);
+				push(existing_connections[key], id);
 			}
 		}
-	});
-	for (let node in node_result) {
-		if (reconcile_group[node.grouphash] === true) {
-			claimed[node.__section_id] = true;
-			const key = node.grouphash + ':' + node.label;
-			incoming_labels[key] = (incoming_labels[key] || 0) + 1;
-			continue;
-		}
-		const key = connection_key(node), label_key = node.grouphash + ':' + node.label;
-		incoming_connections[key] = (incoming_connections[key] || 0) + 1;
-		incoming_labels[label_key] = (incoming_labels[label_key] || 0) + 1;
 	}
-	/* Current label identity takes priority over hashes and connection renames. */
-	for (let node in node_result) {
-		const cfg = existing_ids[node.__section_id];
-		const key = node.grouphash + ':' + node.label, candidates = existing_labels[key];
-		let id = null;
-		/* Legacy nodes have only a display label, possibly globally suffixed.
-		 * Their original group-local hash remains authoritative until tagged. */
-		if (cfg && cfg.grouphash === node.grouphash &&
-		    (!cfg.subscription_source_label || cfg.subscription_source_label === node.label))
-			id = node.__section_id;
-		else if (incoming_labels[key] === 1 && length(candidates) === 1)
-			id = candidates[0];
-		if (!id || matched[id])
-			continue;
+	function claim(node, id) {
 		node.__section_id = id;
 		node.__identity_matched = true;
 		claimed[id] = true;
-		matched[id] = true;
 	}
-	/* Reserve complete-group IDs before partial connection matching. A foreign
-	 * section is never ours to replace, including a manually chosen hash ID. */
+	/* A unique label retains its ID through credential changes. With duplicate
+	 * labels, match the exact normalized connection within that label. */
+	const duplicate_incoming = {}, duplicate_existing = {}, aliases = {};
 	for (let node in node_result) {
-		if (reconcile_group[node.grouphash] !== true || node.__identity_matched)
+		const label_key = node.grouphash + ':' + node.label;
+		const candidates = existing_labels[label_key];
+		if (!length(candidates))
 			continue;
-		let id = node.__section_id;
-		if (existing_ids[id] && existing_ids[id].grouphash !== node.grouphash) {
-			log('Failed to update subscriptions: node ID belongs to another source; keeping the existing configuration.');
-			return false;
-		} else if (matched[id] || existing_ids[id]) {
-			let suffix = 2;
-			while (claimed[id] || existing_ids[id])
-				id = node.__section_id + '_' + suffix++;
-			node.__section_id = id;
+		if (incoming_labels[label_key] === 1 && length(candidates) === 1) {
+			claim(node, candidates[0]);
+			continue;
 		}
-		claimed[id] = true;
+		if (!duplicate_existing[label_key]) {
+			const by_connection = duplicate_existing[label_key] = {};
+			for (let id in candidates) {
+				const key = connection_key(existing_ids[id]);
+				by_connection[key] ||= [];
+				push(by_connection[key], id);
+			}
+		}
+		const key = connection_key(node);
+		const incoming = duplicate_incoming[label_key] ||= {};
+		incoming[key] = key in incoming ? null : node;
+	}
+	for (let label_key, nodes in duplicate_incoming) {
+		for (let key, node in nodes) {
+			const ids = duplicate_existing[label_key][key];
+			if (!node || !length(ids))
+				continue;
+			if (length(ids) === 1) {
+				claim(node, ids[0]);
+			} else if (reconcile_group[node.grouphash] === true) {
+				// Older imports could persist several IDs for a single
+				// connection. Keep the canonical ID if present, otherwise
+				// the first in UCI order, and redirect only proven aliases.
+				const canonical = canonical_ids[label_key];
+				const id = canonical in ids ? canonical : ids[0];
+				claim(node, id);
+				for (let alias in ids)
+					if (alias !== id)
+						aliases[alias] = id;
+			}
+		}
 	}
 	/* Partial groups may additionally match a unique unchanged connection. */
 	for (let node in node_result) {
@@ -1632,9 +1681,7 @@ function main() {
 		const key = connection_key(node), candidates = existing_connections[key];
 		if (incoming_connections[key] !== 1 || length(candidates) !== 1 || claimed[candidates[0]])
 			continue;
-		node.__section_id = candidates[0];
-		node.__identity_matched = true;
-		claimed[node.__section_id] = true;
+		claim(node, candidates[0]);
 	}
 	/* An incomplete feed cannot distinguish a new node from a replacement
 	 * whose label and connection both changed. Adding it while retaining all
@@ -1648,12 +1695,26 @@ function main() {
 			return false;
 		}
 	}
-	/* Reindex parsed IDs after matching; retain empty keys for failed feeds. */
-	for (let group, nodes in node_cache)
-		if (length(nodes))
-			node_cache[group] = {};
-	for (let node in node_result)
+	/* Allocate only after existing claims and the partial-feed gate. Preserve
+	 * canonical IDs for unique labels; encode duplicates in a distinct ID
+	 * format that cannot overlap with a literal label's hash. */
+	for (let node in node_result) {
+		if (!node.__identity_matched) {
+			const count = incoming_labels[node.grouphash + ':' + node.label];
+			const base = count === 1 ? canonical_ids[node.grouphash + ':' + node.label] :
+				'dup_' + md5(sprintf('%J', [node.label, connection_key(node)]));
+			let id = base, suffix = 2;
+			if (existing_ids[id] && existing_ids[id].grouphash !== node.grouphash) {
+				log('Failed to update subscriptions: node ID belongs to another source; keeping the existing configuration.');
+				return false;
+			}
+			while (claimed[id] || existing_ids[id])
+				id = base + '_' + suffix++;
+			node.__section_id = id;
+			claimed[id] = true;
+		}
 		node_cache[node.grouphash][node.__section_id] = node;
+	}
 
 	/* Abort before commit on any write failure, including shared helpers. */
 	const writer = {
@@ -1671,6 +1732,37 @@ function main() {
 			return true;
 		}
 	};
+	if (length(aliases)) {
+		// Update only known node references, including inactive settings,
+		// through the same checked cursor that will remove the old IDs.
+		function remap(section, option, current) {
+			if (type(current) === 'array') {
+				let changed = false;
+				const next = [], seen = {};
+				for (let old in current) {
+					const id = aliases[old] || old;
+					changed ||= id !== old;
+					if (!seen[id]) {
+						seen[id] = true;
+						push(next, id);
+					}
+				}
+				if (changed)
+					writer.set(uciconfig, section, option, next);
+			} else if (aliases[current]) {
+				writer.set(uciconfig, section, option, aliases[current]);
+			}
+		}
+		const main = writer.get(uciconfig, ucimain, 'main_node');
+		if (type(main) === 'string' && !(main in ['nil', 'urltest']))
+			remap(ucimain, 'main_node', main);
+		remap(ucimain, 'main_urltest_nodes', writer.get(uciconfig, ucimain, 'main_urltest_nodes'));
+		writer.foreach(uciconfig, 'domain_route', (cfg) => {
+			if (type(cfg.node) === 'string' && !(cfg.node in ['nil', 'urltest', 'tailscale']))
+				remap(cfg['.name'], 'node', cfg.node);
+			remap(cfg['.name'], 'urltest_nodes', cfg.urltest_nodes);
+		});
+	}
 	const incoming_sections = {};
 	for (let node in node_result)
 		incoming_sections[node.__section_id] = true;
@@ -1684,8 +1776,16 @@ function main() {
 	for (let node in node_result) {
 		/* Display labels may be suffixed globally; identity stays group-local. */
 		node.subscription_source_label = node.label;
-		node.label = reserveUniqueLabel(label_state.used, node.label, node.__section_id);
+		const cfg = existing_ids[node.__section_id];
+		// Reserve existing display labels first so a feed reorder is a no-op.
+		if (cfg?.subscription_source_label === node.label && cfg.label && !label_state.used[cfg.label]) {
+			node.label = reserveUniqueLabel(label_state.used, cfg.label, node.__section_id);
+			node.__label_reserved = true;
+		}
 	}
+	for (let node in node_result)
+		if (!node.__label_reserved)
+			node.label = reserveUniqueLabel(label_state.used, node.label, node.__section_id);
 
 	let added = 0, removed = 0, updated = label_state.changed;
 	uci.foreach(uciconfig, ucinode, (cfg) => {

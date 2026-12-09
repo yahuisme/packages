@@ -38,3 +38,9 @@ endef
                     fields = dict(re.findall(r'^\s*(\w+):=([^\n]+)$', metadata, re.M))
                     self.assertEqual(fields['MAINTAINER'], 'yahuisme <40222380+yahuisme@users.noreply.github.com>')
                     self.assertEqual(fields['VERSION'], rows[name])
+                    if name == 'luci-app-homeproxy':
+                        translation = 'luci-i18n-homeproxy-zh-cn'
+                        _, separator, metadata = output.partition('BEGIN ' + translation + '\n')
+                        self.assertTrue(separator, 'LuCI must generate the Chinese translation package')
+                        translated = metadata.split('END ' + translation + '\n', 1)[0]
+                        self.assertIn('VERSION:=' + rows[name], translated.split())

@@ -730,11 +730,13 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 		let test_button = test_widget ? test_widget.querySelector('button') : null;
 		if (test_button) {
 			test_button.textContent = getNodeLatencyActionTitle(row_state);
-			test_button.disabled = (this.map.readonly || row_state.state === NODE_LATENCY_ROW_STATES.TESTING) ? true : null;
+			test_button.disabled = this.map.readonly || features.with_clash_api === false || row_state.state === NODE_LATENCY_ROW_STATES.TESTING;
 		}
 	}
 
 	s.handleNodeLatencyTests = async function(section_ids, onProgress) {
+		if (this.map.readonly || features.with_clash_api === false || !this.map.root?.isConnected)
+			return;
 		section_ids = Array.from(new Set(section_ids || [])).filter((sid) => !!sid);
 		for (let sid of section_ids) {
 			this.setNodeLatencyRowState(sid, NODE_LATENCY_ROW_STATES.TESTING, null);
@@ -743,6 +745,7 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 
 		onProgress?.(0, section_ids.length);
 		for (let offset = 0; offset < section_ids.length; offset += 16) {
+			if (!this.map.root.isConnected) break;
 			const batch = section_ids.slice(offset, offset + 16);
 			await callNodeLatencyTest(batch).then((response) => {
 				let results = Object.create(null);
@@ -770,6 +773,7 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 						}
 					});
 			}).then(() => {
+				if (!this.map.root.isConnected) return;
 				for (let sid of batch)
 					this.refreshNodeLatencyRow(sid);
 			});
@@ -785,15 +789,12 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	o.modalonly = false;
 	o.inputstyle = 'apply';
 	o.inputtitle = function(section_id) {
-		if (uci.get(data[0], 'config', 'main_node') == section_id) {
-			this.readonly = true;
-			return _('Applied');
-		} else {
-			this.readonly = false;
-			return _('Apply');
-		}
+		const applied = uci.get(data[0], 'config', 'main_node') === section_id;
+		this.readonly = !!this.map.readonly || applied;
+		return applied ? _('Applied') : _('Apply');
 	}
 	o.onclick = function(ev, section_id) {
+		if (this.map.readonly) return;
 		uci.set(data[0], 'config', 'main_node', section_id);
 
 		return this.map.save(null, true).then(() => {
@@ -831,7 +832,8 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 			'class': 'cbi-button cbi-button-action',
 			'type': 'button',
 			'click': ui.createHandlerFn(this, (section_id, ev) => this.onclick(ev, section_id), section_id),
-			'disabled': (this.map.readonly || row_state.state === NODE_LATENCY_ROW_STATES.TESTING) ? true : null
+			'disabled': (this.map.readonly || features.with_clash_api === false || row_state.state === NODE_LATENCY_ROW_STATES.TESTING) ? true : null,
+		'title': features.with_clash_api === false ? _('Latency tests require Clash API support.') : null
 		}, [ getNodeLatencyActionTitle(row_state) ]));
 
 		return E([ outputEl, hiddenEl.render() ]);
@@ -1651,8 +1653,10 @@ return view.extend({
 
 	render(data) {
 		let m, s, o, ss;
-		let features = data[1];
+		let features = data[1] || {};
 		let node_latency_row_state = createNodeLatencyRowStateModel();
+		let removalUncertain = false;
+		const removalUnknownMessage = _('Unable to verify node removal. Reload the page before retrying.');
 
 		this.node_latency_row_state = node_latency_row_state;
 
@@ -1669,10 +1673,12 @@ return view.extend({
 		m = new form.Map('homeproxy', _('Edit Nodes'));
 		const saveMap = m.save;
 		m.save = function(cb, silent) {
+			if (removalUncertain) return Promise.reject(new Error(removalUnknownMessage));
 			return saveMap.call(this, () => Promise.resolve(
 				typeof cb === 'function' ? cb() : null
 			).then(() => hp.reconcileUrltestNodes(data[0])), silent);
 		};
+		hp.protectSettings(m, data[1]);
 
 		s = m.section(form.NamedSection, 'subscription', 'homeproxy');
 
@@ -2024,23 +2030,33 @@ return view.extend({
 				if (res.code !== 0)
 					throw new Error(res.stderr || _('exit code %d').format(res.code));
 				task = JSON.parse(res.stdout || '{}');
-				while (task.state === 'running') {
+				if (task.state === 'busy') {
+					setSubscriptionResult(_('A subscription update is already running in the background. Check the subscription log before retrying.'));
+					return;
+				}
+				const job = task.job;
+				failure = _('Subscription task status is unavailable. The task may still be running; check the subscription log before retrying.');
+				if (task.state !== 'started' || typeof job !== 'string' || !/^[a-f0-9]{32}$/.test(job))
+					throw new Error('invalid subscription job');
+				do {
 					setSubscriptionResult(_('Updating subscriptions in the background. You can leave this page; check the subscription log for progress.'));
 					if (!await waitSubscriptionTask(this.map))
 						return; // Worker owns the lock and continues after navigation.
-					failure = _('Subscription task status is unavailable. The task may still be running; check the subscription log before retrying.');
-					res = await fs.exec('/etc/homeproxy/scripts/update_subscriptions.sh', ['--status']);
+					res = await fs.exec('/etc/homeproxy/scripts/update_subscriptions.sh', ['--status', job]);
 					if (res.code !== 0)
-						throw new Error(_('Subscription task status is unavailable. The task may still be running; check the subscription log before retrying.'));
+						throw new Error('task status unavailable');
 					task = JSON.parse(res.stdout || '{}');
-				}
+					if (task.job !== job)
+						throw new Error('subscription job mismatch');
+				} while (task.state === 'running');
 				if (!this.map.root?.isConnected)
 					return;
-				if (task.state === 'done')
-					failure = _('Unable to update subscriptions. Check the subscription log.');
-				const partial = task.state === 'done' && task.code === 3;
-				if (task.state !== 'done' || (task.code !== 0 && !partial))
-					throw new Error(_('exit code %d').format(task.code ?? 1));
+				if (task.state !== 'done' || !Number.isInteger(task.code) || task.code < 0 || task.code > 255)
+					throw new Error('invalid subscription result');
+				failure = _('Unable to update subscriptions. Check the subscription log.');
+				const partial = task.code === 3;
+				if (task.code !== 0 && !partial)
+					throw new Error(_('exit code %d').format(task.code));
 				failure = partial
 					? _('Some subscriptions failed, and the node list could not be refreshed. Check the subscription log.')
 					: _('Subscriptions updated, but unable to refresh the node list.');
@@ -2078,38 +2094,48 @@ return view.extend({
 			this.readonly = !!this.map.readonly || subscriptionActionPending || count === 0;
 			return count ? _('Remove %s nodes').format(count) : _('Remove all nodes from subscriptions');
 		};
-		o.onclick = function() {
-			if (subscriptionActionPending || this.map.readonly)
+		o.onclick = function(ev, section_id) {
+			if (subscriptionActionPending || removalUncertain || this.map.readonly)
 				return;
 			const ids = subscriptionNodeIds();
 			if (!ids.length)
 				return;
 			const mainAffected = ids.includes(uci.get(data[0], 'config', 'main_node'));
+			const error = E('p', { 'class': 'hp-subscription-remove-error', 'role': 'alert' });
 			ui.showModal(_('Remove all nodes from subscriptions'), [
 				E('p', [ _('Remove %s subscription nodes? This cannot be undone.').format(ids.length) ]),
 				E('p', [ mainAffected ? _('The main node will be cleared and the client will be disabled.') :
 					_('The main node will not be changed.') ]),
 				E('p', [ _('Diversion groups using removed nodes must be assigned another node.') ]),
+				error,
 				E('div', { 'class': 'right' }, [
 					E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Cancel') ]),
 					' ',
 					E('button', { 'class': 'cbi-button cbi-button-negative',
 						'click': ui.createHandlerFn(this, async () => {
-							if (subscriptionActionPending)
+							if (subscriptionActionPending || removalUncertain)
 								return;
 							subscriptionActionPending = true;
+							let staged = false;
 							try {
 								await this.map.save(() => {
+									staged = true;
 									ids.forEach(id => uci.remove(data[0], id));
 									if (ids.includes(uci.get(data[0], 'config', 'main_node')))
 										uci.set(data[0], 'config', 'main_node', 'nil');
 								}, true);
-								ui.hideModal();
+								if (error.isConnected) ui.hideModal();
 							} catch (err) {
-								ui.addNotification(null, E('p', [ String(err) ]), 'error');
+								removalUncertain = staged;
+								const message = staged ? removalUnknownMessage : String(err?.message || err);
+								error.textContent = message;
+								if (staged) {
+									this.map.readonly = true;
+									setSubscriptionResult(message, 'error');
+								}
 							} finally {
 								subscriptionActionPending = false;
-								await this.map.reset();
+								subscriptionURLs.onchange(null, section_id);
 							}
 						})
 					}, [ _('Remove') ])
@@ -2129,7 +2155,7 @@ return view.extend({
 
 					const section_ids = Array.from(el.querySelectorAll('.hp-node-list [data-sid]'))
 						.filter(row => row.style.display !== 'none').map(row => row.dataset.sid);
-					if (!section_ids.length || m.readonly)
+					if (!section_ids.length || m.readonly || features.with_clash_api === false)
 						return false;
 
 					bulk_testing = true;
@@ -2143,7 +2169,7 @@ return view.extend({
 					} finally {
 						bulk_testing = false;
 						bulk_button.textContent = _('Test current list');
-						bulk_button.disabled = !!m.readonly;
+						bulk_button.disabled = !!m.readonly || features.with_clash_api === false;
 					}
 					return true;
 				})
@@ -2151,7 +2177,9 @@ return view.extend({
 
 			let updateBulkButtonVisibility = () => {
 				bulk_button.style.display = el.querySelector('[data-tab="node"][data-tab-active="true"]') ? '' : 'none';
-				bulk_button.disabled = bulk_testing || !!m.readonly;
+				bulk_button.disabled = bulk_testing || !!m.readonly || features.with_clash_api === false;
+				if (features.with_clash_api === false)
+					bulk_button.title = _('Latency tests require Clash API support.');
 			};
 
 			let attachBulkButton = () => {

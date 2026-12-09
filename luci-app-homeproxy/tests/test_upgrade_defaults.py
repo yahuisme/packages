@@ -19,7 +19,6 @@ class UpgradeDefaults(unittest.TestCase):
                     code=source.replace('/usr/libexec/homeproxy-runtime-init','runtime_init').replace('/etc/init.d/homeproxy','homeproxy_init').replace('/var/run/homeproxy',str(run)).replace('/etc/homeproxy/dashboard',str(root/'dashboard')).replace('/tmp/luci-',str(root/'luci-'))
                     pre='''ucode(){ return 0; }
 runtime_init(){ return 0; }
-uci(){ cat >/dev/null; return 0; }
 homeproxy_init(){ printf '%s\\n' "$1" >> "$RELOAD_EVENTS"; [ "$1" = reload ] && [ "$RELOAD_FAIL" = 0 ]; }
 '''
                     result=subprocess.run(['busybox','ash','-c',pre+code],env=dict(os.environ,RELOAD_EVENTS=str(root/'events'),RELOAD_FAIL=str(int(failure))),capture_output=True,text=True)

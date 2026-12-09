@@ -88,7 +88,6 @@ function popen(s, mode) { push(calls,s); return {
                 if installed:
                     dashboard.mkdir(); (dashboard/'index.html').write_text('old dashboard'); (dashboard/'dashboard.ver').write_text('old')
                 payload=b'SRS\x01fixture'; bad=['NO_FAILURE']; generation=[1]; paths=[]
-                blob=hashlib.sha1(b'blob '+str(len(payload)).encode()+b'\0'+payload).hexdigest()
                 archive=io.BytesIO()
                 with zipfile.ZipFile(archive,'w') as z: z.writestr('site/index.html','new dashboard')
                 class Handler(http.server.BaseHTTPRequestHandler):
@@ -96,7 +95,9 @@ function popen(s, mode) { push(calls,s); return {
                         paths.append(self.path)
                         if self.path.endswith('/version'):
                             body=json.dumps({'sha':str(generation[0])*40,'commit':{'committer':{'date':'2024-02-03T04:05:06Z'}}}).encode()
-                        elif '/digest?' in self.path: body=json.dumps({'sha':blob}).encode()
+                        elif '/digest?' in self.path:
+                            blob=hashlib.sha1(b'blob '+str(len(payload)).encode()+b'\0'+payload).hexdigest()
+                            body=json.dumps({'sha':blob}).encode()
                         elif self.path.endswith('.srs'): body=b'corrupt' if bad[0] in self.path else payload
                         else: body=b'bad archive' if bad[0]=='dashboard' else archive.getvalue()
                         self.send_response(200); self.end_headers(); self.wfile.write(body)
@@ -116,7 +117,6 @@ function popen(s, mode) { push(calls,s); return {
                     # A real decoder may be supplied together with a real packaged SRS.
                     if os.environ.get('SING_BOX_TEST'):
                         payload=(APP/'root/etc/homeproxy/resources/geoip_cn.srs').read_bytes()
-                        blob=hashlib.sha1(b'blob '+str(len(payload)).encode()+b'\0'+payload).hexdigest()
                     url=f'http://127.0.0.1:{server.server_port}'
                     for kind in ['GEOIP','GEOSITE','DASHBOARD']:
                         env[kind+'_SOURCE']=url+'/'+kind.lower(); env[kind+'_VERSION_URL']=url+'/'+kind.lower()+'/version'
@@ -154,6 +154,9 @@ function popen(s, mode) { push(calls,s); return {
                         self.assertEqual(run(2, ['dashboard-update']), [])
                         self.assertEqual(snapshot(),after)
                     generation[0]=2
+                    # Metadata-only changes deliberately reuse installed bytes.
+                    payload = ((APP/'root/etc/homeproxy/resources/geosite_cn.srs').read_bytes()
+                               if os.environ.get('SING_BOX_TEST') else b'SRS\x01new fixture')
                     bad[0]=next(iter(sorted(selected)))
                     run(1); self.assertEqual(snapshot(),after,'download/digest/archive failure retains all')
                     self.assertEqual(item_results(),dict.fromkeys(expected,1))

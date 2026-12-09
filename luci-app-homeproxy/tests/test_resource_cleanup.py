@@ -187,6 +187,19 @@ exec /bin/rm "$@"
             self.assertEqual((self.root/'cp.log').read_bytes(), copies)
             self.assertEqual(list(self.root.glob('resources.new.*')), [])
 
+    def test_metadata_only_refresh_reuses_local_rules(self):
+        self.update()
+        self.generation = 2
+        self.requests.clear()
+        self.update()
+        self.assertEqual(len(self.requests), 4, self.requests)
+        self.assertTrue(all(p.endswith('/version') or '/digest?' in p for p in self.requests))
+        for resource in ('geoip_cn', 'geosite_cn'):
+            self.assertEqual((self.resources/f'{resource}.srs').read_bytes(), self.payload)
+            self.assertEqual((self.resources/f'{resource}.ver').read_text(),
+                             f'20240203040506 {self.generation:040x}\n')
+        self.update(3)
+
     def test_existing_stat_proof_is_retried_without_stat_applet(self):
         old = self.root/'resources.old.1234'
         old.mkdir()

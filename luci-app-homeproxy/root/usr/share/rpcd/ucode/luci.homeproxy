@@ -1068,25 +1068,20 @@ const methods = {
 
 	singbox_get_features: {
 		call: function() {
-			let features = {};
-
 			const fd = popen('/usr/bin/sing-box version');
-			if (fd) {
-				for (let line = fd.read('line'); length(line); line = fd.read('line')) {
-					if (match(trim(line), /^sing-box version (.*)/))
-						features.version = match(trim(line), /^sing-box version (.*)/)[1];
-
-					let tags = match(trim(line), /^Tags: (.*)/);
-					if (tags)
-						for (let i in split(tags[1], ','))
-							features[i] = true;
-				}
-
-				fd.close();
+			if (!fd) return {};
+			let features = { with_clash_api: false };
+			for (let line = fd.read('line'); length(line); line = fd.read('line')) {
+				line = trim(line);
+				const version = match(line, /^sing-box version ([^[:space:]]+)$/);
+				if (version) features.version = version[1];
+				const tags = match(line, /^Tags: (.*)/);
+				if (tags)
+					for (let tag in split(tags[1], ','))
+						features[trim(tag)] = true;
 			}
-
+			if (fd.close() !== 0 || !features.version) return {};
 			features.hp_has_tcp_brutal = hasKernelModule('brutal.ko');
-
 			return features;
 		}
 	},

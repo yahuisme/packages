@@ -163,7 +163,7 @@ class SubscriptionJobs(unittest.TestCase):
 
     def test_direct_worker_without_inherited_fd_is_rejected(self):
         self.worker('#!/bin/sh\ntouch "$FIXTURE_ROOT/executed"\n')
-        self.assertNotEqual(self.call('--worker').returncode, 0)
+        self.assertNotEqual(self.call('--worker', 'a' * 32).returncode, 0)
         self.assertFalse((self.root / 'executed').exists())
 
     def test_sync_success_and_failure_publish_exact_exit(self):
@@ -174,34 +174,70 @@ class SubscriptionJobs(unittest.TestCase):
                 self.assertEqual(self.task('--status'), {'state': 'done', 'code': code})
 
     def test_async_update_survives_caller_and_exposes_busy_and_exit(self):
-        self.run_dir.chmod(0o777)
+        self.check_async_update()
+
+    def test_retained_runtime_paths_do_not_change_async_result(self):
+        self.check_async_update(retained_paths=True)
+
+    def check_async_update(self, *, retained_paths=False):
+        if retained_paths:
+            self.run_dir.chmod(0o777)
         self.worker('#!/bin/sh\nprintf x >> "$FIXTURE_ROOT/executions"\n'
                     'while [ ! -e "$FIXTURE_ROOT/release" ]; do sleep .02; done\nexit 7\n')
         # Always unblock detached children before deleting their fixture.
         self.addCleanup(lambda: (self.root / 'release').touch())
         self.assertEqual(self.task('--status')['state'], 'idle')
-        self.assertEqual(self.task('--start')['state'], 'running')
-        attack = self.service('rm -f run/update_subscriptions.lock; '
-                              ': > run/update_subscriptions.lock; '
-                              'printf "0\\n" > run/update_subscriptions.result')
-        self.assertEqual(attack.returncode, 0, attack.stderr)
-        self.assertEqual(self.task('--status')['state'], 'running')
-        self.assertEqual(self.task('--start')['state'], 'running')
+        started = self.task('--start')
+        self.assertEqual(started['state'], 'started')
+        job = started['job']
+        self.assertRegex(job, '^[0-9a-f]{32}$')
+        if retained_paths:
+            attack = self.service('rm -f run/update_subscriptions.lock; '
+                                  ': > run/update_subscriptions.lock; '
+                                  'printf "0\\n" > run/update_subscriptions.result')
+            self.assertEqual(attack.returncode, 0, attack.stderr)
+        self.assertEqual(self.task('--status'), {'state': 'running'})
+        self.assertEqual(self.task('--status', job), {'state': 'running', 'job': job})
+        self.assertEqual(self.task('--start'), {'state': 'busy'})
         self.assertEqual(self.call().returncode, 2)
         delay = float(os.environ.get('HP_JOB_HOLD_SECONDS', '0'))
         if delay:
             time.sleep(delay)
-            self.assertEqual(self.task('--status')['state'], 'running')
+            self.assertEqual(self.task('--status', job), {'state': 'running', 'job': job})
         (self.root / 'release').touch()
         deadline = time.monotonic()+3
         while True:
-            status = self.task('--status')
-            if status['state'] != 'running':
+            status = self.task('--status', job)
+            if self.task('--status')['state'] != 'running' and status['state'] != 'running':
                 break
             self.assertLess(time.monotonic(), deadline)
             time.sleep(.02)
-        self.assertEqual(status, {'state': 'done', 'code': 7})
+        self.assertEqual(status, {'state': 'done', 'job': job, 'code': 7})
         self.assertEqual((self.root / 'executions').read_text(), 'x')
+
+    def test_manual_publication_failure_is_unknown_and_not_replaced_by_cron(self):
+        self.worker('#!/bin/sh\nprintf x >> "$FIXTURE_ROOT/executions"\n'
+                    'while [ ! -e "$FIXTURE_ROOT/release" ]; do sleep .02; done\nexit 0\n')
+        self.addCleanup(lambda: (self.root / 'release').touch())
+        job = self.task('--start')['job']
+        self.assertEqual(self.task('--status', job), {'state': 'running', 'job': job})
+        # An ordinary I/O fault after launch prevents final publication.
+        rename = self.tools / 'mv'
+        rename.unlink()
+        rename.write_text('#!/bin/sh\nexit 1\n')
+        rename.chmod(0o755)
+        (self.root / 'release').touch()
+        deadline = time.monotonic() + 3
+        while self.task('--status')['state'] == 'running':
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.02)
+        self.assertEqual((self.root / 'executions').read_text(), 'x')
+        self.assertEqual(self.task('--status', job), {'state': 'unknown', 'job': job})
+        rename.unlink()
+        rename.symlink_to((self.tools / 'mkdir').readlink())
+        self.assertEqual(self.call().returncode, 0)
+        self.assertEqual(self.task('--status'), {'state': 'done', 'code': 0})
+        self.assertEqual(self.task('--status', job), {'state': 'unknown', 'job': job})
 
 
 if __name__ == '__main__':

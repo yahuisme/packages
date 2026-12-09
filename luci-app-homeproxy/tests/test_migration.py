@@ -26,7 +26,8 @@ class Migration(unittest.TestCase):
                 target.write_bytes(content)
             config = root / 'config/homeproxy'
             config.write_text(original)
-            source = (SCRIPTS / 'migrate_config.uc').read_text()
+            source = (SCRIPTS / 'migrate_config.uc').read_text().replace(
+                "'/etc/config'", repr(str(config.parent)))
             source = source.replace("import { cursor } from 'uci';", "import { cursor as native_cursor } from 'uci';")
             # Substitute the cursor location and inject faults only at the I/O
             # boundaries. Migration checks, native libuci and commit remain real.
@@ -36,7 +37,6 @@ class Migration(unittest.TestCase):
             helper = helper[helper.index('export function isEmpty'):helper.index('export function splitDomainList')].replace('export function', 'function')
             preamble = 'const HP_DIR=' + json.dumps(str(root / 'hp')) + ';\n' + helper
             preamble += '''
-const native = native_cursor(ARGV[0], ARGV[1]);
 let commits = 0;
 function writefile(path, content) {
  if (ARGV[2] === 'write-short' || ARGV[2] === 'buffered-short') {
@@ -45,20 +45,23 @@ function writefile(path, content) {
  }
  return native_writefile(path, content);
 }
-function cursor() {
+function cursor(dir) {
+ const native = native_cursor(dir, ARGV[1]);
  return {
   load: (...args) => ARGV[2] === 'load' ? null : native.load(...args),
   get: (...args) => native.get(...args),
   foreach: (...args) => native.foreach(...args),
-  changes: (...args) => native.changes(...args),
-  commit: (...args) => { commits++; return native.commit(...args); },
+  commit: (...args) => {
+   commits++;
+   return ARGV[2] === 'commit' ? null : ARGV[2] === 'commit-no-write' ? true : native.commit(...args);
+  },
   set: (...args) => ARGV[2] === 'set' || (ARGV[2] === 'migrated-set' && args[2] === 'hysteria_stream_receive_window') ? null : native.set(...args),
   delete: (...args) => ARGV[2] === 'delete' ? null : native.delete(...args)
  };
 }
 '''
             # Keep imports before declarations for both supported ucode runtimes.
-            split = source.index('/* Move user lists')
+            split = source.index('function loadPackage')
             source = source[:split] + preamble + source[split:]
             source += "\nprint(sprintf('%J', { commits }));\n"
             script = root / 'migration.uc'
@@ -114,6 +117,15 @@ config node 'legacy'
         result, after = self.migrate(self.legacy(), 'delete')
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertEqual(after, self.legacy())
+
+    def test_commit_failure_or_false_success_is_not_accepted(self):
+        for fault, diagnostic in [('commit', 'failed to commit'),
+                                  ('commit-no-write', 'failed to verify')]:
+            with self.subTest(fault=fault):
+                result, after = self.migrate(self.legacy(), fault)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertEqual(after, self.legacy())
 
     def test_failed_load_never_creates_replacement_config(self):
         result, after = self.migrate(self.legacy(), 'load')

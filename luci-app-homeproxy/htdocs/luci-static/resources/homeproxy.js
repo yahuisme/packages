@@ -337,8 +337,17 @@ return baseclass.extend({
 		return node.tls_utls || 'chrome';
 	},
 
-	getBuiltinFeatures() {
-		return L.resolveDefault(callGetSingBoxFeatures(), {});
+	async getBuiltinFeatures() {
+		const features = await L.resolveDefault(callGetSingBoxFeatures(), null);
+		return typeof features?.version === 'string' && features.version.trim() ? features : null;
+	},
+
+	protectSettings(map, features) {
+		if (features) return;
+		map.readonly = true;
+		const message = _('Unable to read sing-box capabilities. Reload this page before editing settings.');
+		map.save = () => Promise.reject(new Error(message));
+		map.description = message;
 	},
 
 	generateRand(type, length) {

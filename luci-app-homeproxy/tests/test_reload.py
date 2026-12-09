@@ -16,6 +16,7 @@ PROCD = (BASE / 'package/system/procd/files/procd.sh').read_text()
 
 DNS_UBUS = r'''
 if [ "$1 $3 $4 $5" = '-t call service list' ]; then
+    if [ -f "$ROOT/dns.ubus" ]; then cat "$ROOT/dns.ubus"; exit $?; fi
     pid=$(cat "$ROOT/dns.pid" 2>/dev/null) || { printf '{}\n'; exit 0; }
     printf '{"dnsmasq":{"instances":{"lan":{"running":true,"pid":%s}}}}\n' "$pid"
     exit 0
@@ -23,7 +24,7 @@ fi
 '''
 DNS_RESTART = r'''
 sleep() { :; }
-pidof() { cat "$ROOT/dns.pid" 2>/dev/null; }
+pidof() { [ -f "$ROOT/dns.pid" ] && cat "$ROOT/dns.pid"; }
 dnsmasq() {
  printf 'dns\n' >> "$ROOT/events"
  if [ "$FAULT" = dns ] && [ ! -e "$ROOT/failed" ]; then touch "$ROOT/failed"; return 1; fi
@@ -46,7 +47,11 @@ dnsmasq() {
 def private_dns(code, root):
     return (code.replace('/etc/init.d/dnsmasq', 'dnsmasq')
                 .replace('/proc/$pid', f'{root}/proc/$pid')
-                .replace('/var/etc/dnsmasq.conf.', f'{root}/dnsmasq.conf.'))
+                .replace('config="/var/etc/dnsmasq.conf.', f'config="{root}/dnsmasq.conf.')
+                .replace('"/proc/" + pid', f'"{root}/proc/" + pid')
+                .replace('"/proc/uptime"', f'"{root}/proc/uptime"')
+                .replace('fs.stat(executable)', f'fs.stat("{root}/dnsmasq")')
+                .replace('fs.stat("/sbin/ujail")', f'fs.stat("{root}/ujail")'))
 
 
 def fn(source, name, indent=''):
@@ -110,19 +115,18 @@ mkdir() {
 }
 sync_subscription_cron() { printf 'cron-sync\n' >> "$ROOT/events"; }
 procd_kill() { printf 'kill\n' >> "$ROOT/events"; }
-runtime_init() { [ "$FAULT" != runtime-init ]; }
+runtime_init() { [ "$FAULT" != runtime-init ] && printf '1.14.4 1\n'; }
 ucode() { case "$*" in *prepareFiles*) [ "$3" = "$RUN_DIR" ] && printf 'prepare\n' >> "$ROOT/events" || :;; *cleanup_urltest*) [ "$FAULT" != cleanup ];; *firewall_pre*) printf 'NEW FIREWALL' > "$RUN_DIR/fw4_input.nft";; *generate_client*) [ "$FAULT" != generate ] || return 1; printf 'NEW CLIENT' > "$RUN_DIR/sing-box-c.json.new";; *generate_server*) printf 'NEW SERVER' > "$RUN_DIR/sing-box-s.json.new";; esac; }
 check_stub() { :; }
-sing_box_stub() { printf fixture; }
 chown() { :; }
-fw4() { :; }
+fw4() { cp "$RUN_DIR/fw4_input.nft" "$ROOT/fw.live"; }
+nft() { [ "$*" = '-n list chain inet fw4 input' ] && cat "$ROOT/fw.live"; }
 flock() { :; }
 logger() { :; }
 lock() { :; }
 '''
             init = INIT.replace('/usr/libexec/homeproxy-runtime-init', 'runtime_init')
             init = private_dns(init, root)
-            init = init.replace('sing-box version -n', 'sing_box_stub version -n')
             # Install fixture boundaries after production function declarations;
             # otherwise sync_subscription_cron is overwritten and touches host cron.
             init += '\n' + stubs + DNS_RESTART
@@ -201,13 +205,12 @@ lock() { :; }
             inodes = {path: path.stat().st_ino for path in old} if preexisting else {}
             (root / 'bin').mkdir()
             ubus = root / 'bin/ubus'
-            ubus.write_text('#!/bin/sh\n' + DNS_UBUS + 'printf "ubus:%s\\n" "$4" >> "$ROOT/events"\ncase "$FAULT" in ubus|restore-remove|restore-copy) exit 1;; esac\n')
+            ubus.write_text('#!/bin/sh\n' + DNS_UBUS + 'printf "ubus:%s\\n" "$4" >> "$ROOT/events"\ncase "$FAULT" in ubus|retired-submit|retired-sibling-submit|restore-remove|restore-copy) exit 1;; esac\n')
             ubus.chmod(0o755)
             # Load every production function without executing its path discovery.
             code = INIT[INIT.index('dnsmasq_select() {'):] + '\n'
             code = code.replace('/usr/libexec/homeproxy-runtime-init', 'runtime_init')
             code = private_dns(code, root)
-            code = code.replace('sing-box version -n', 'sing_box_stub version -n')
             code += ''.join(fn(RC, n, '\t') for n in ['rc_procd', 'stop', 'reload'])
             code += ''.join(fn(PROCD, n) for n in ['_procd_call', '_procd_ubus_call', '_procd_close_service'])
             code += r'''
@@ -239,21 +242,40 @@ json_set_namespace() { [ -z "$2" ] || eval "$2=old"; return 0; }
 json_close_object() { :; }
 json_dump() { printf '%s' "$INSTANCES"; }
 json_cleanup() { :; }
-runtime_init() { [ "$FAULT" != runtime-init ]; }
+runtime_init() { [ "$FAULT" != runtime-init ] && printf '1.14.4 1\n'; }
 ucode() {
  case "$*" in
  *prepareFiles*) [ "$3" = "$RUN_DIR" ] && printf 'prepare\n' >> "$ROOT/events" || :;;
  *cleanup_urltest*) [ "$FAULT" != cleanup ]; return $?;;
  *firewall_pre*) printf 'NEW FIREWALL' > "$RUN_DIR/fw4_input.nft"; [ "$FAULT" != firewall-pre ]; return $?;;
  *generate_client*) [ "$FAULT" != generate ] || return 1; printf 'NEW CLIENT' > "$RUN_DIR/sing-box-c.json.new";;
- *generate_server*) [ "$FAULT" != generate-server ] || return 1; printf 'NEW SERVER' > "$RUN_DIR/sing-box-s.json.new";; esac
+ *generate_server*) [ "$FAULT" != generate-server ] || return 1; printf 'NEW SERVER' > "$RUN_DIR/sing-box-s.json.new";;
+ *) command ucode "$@";; esac
 }
 check_stub() { [ "$FAULT" != check ]; }
-sing_box_stub() { printf 'fixture'; }
 chown() { :; }
-fw4() { printf 'fw4\n' >> "$ROOT/events"; if [ "$FAULT" = fw4 ] && [ ! -e "$ROOT/failed" ]; then touch "$ROOT/failed"; return 1; fi; }
+fw4() {
+ printf 'fw4\n' >> "$ROOT/events"
+ case "$FAULT" in
+  fw4|fw-nft|fw-nft-stale|fw-restore-copy) if [ ! -e "$ROOT/fw.first" ]; then
+   touch "$ROOT/fw.first"
+   printf 'nft-failed:apply\n' >> "$ROOT/events"
+   case "$FAULT" in fw4|fw-restore-copy) return 1 ;; *) return 0 ;; esac
+  fi;;
+ esac
+ if [ "$FAULT" = fw-nft-stale ]; then
+  printf 'nft-failed:rollback\n' >> "$ROOT/events"
+  return 0
+ fi
+ cp "$RUN_DIR/fw4_input.nft" "$ROOT/fw.live"
+}
+nft() { [ "$*" = '-n list chain inet fw4 input' ] && cat "$ROOT/fw.live"; }
 mkdir() { if [ "$FAULT" = dns-prepare ] && [ "$2" = "$DNSMASQ_DIR" ]; then return 1; fi; command mkdir "$@"; }
-cp() { if [ "$FAULT" = restore-copy ] && [ "$3" = "$DNSMASQ_DIR" ]; then return 1; fi; command cp "$@"; }
+cp() {
+ if [ "$FAULT" = restore-copy ] && [ "$3" = "$DNSMASQ_DIR" ]; then return 1; fi
+ if [ "$FAULT" = fw-restore-copy ] && [ "$3" = "$RUN_DIR/fw4_input.nft" ]; then return 1; fi
+ command cp "$@"
+}
 rm() { if [ "$FAULT" = restore-remove ] && [ "$1" = -rf ] && [ "$2" = "$DNSMASQ_DIR" ]; then return 1; fi; command rm "$@"; }
 mv() { if [ "$FAULT" = install ] && [ "$1" = -f ] && [ "$2" = "$RUN_DIR/sing-box-s.json.new" ]; then return 1; fi; command mv "$@"; }
 '''
@@ -262,6 +284,59 @@ mv() { if [ "$FAULT" = install ] && [ "$1" = -f ] && [ "$2" = "$RUN_DIR/sing-box
             code += f'HP_DIR={root}/hp\nDASHBOARD_DIR={root}/dashboard\n'
             code += 'config_foreach() { :; }\ndnsmasq_discover() { DNSMASQ_DIR="$DNS_TARGET"; DNSMASQ_INCLUDE="${DNS_TARGET%/*}/dnsmasq-homeproxy.conf"; DNSMASQ_SECTION=lan; DNSMASQ_SPEC="${DNS_TARGET%/*}"; }\n'
             code += f'DNS_TARGET={new_dns if switch_dns else dns}\n'
+            if fault.startswith('retired'):
+                marker.write_text(str(dns.parent / 'dnsmasq-homeproxy.conf') + '\n')
+                code += fn(INIT, 'dnsmasq_discover')
+                if fault == 'retired-empty-service':
+                    (root / 'dns.ubus').write_text('{"dnsmasq":{}}')
+                if fault in ('retired-dhcp-sibling', 'retired-sibling-shared', 'retired-sibling-unknown',
+                             'retired-sibling-changed', 'retired-sibling-submit'):
+                    code += 'config_foreach() { [ "$2" = dnsmasq ] && "$1" guest; }\n'
+                    code += 'config_get() { case "$2.$3" in guest.port) eval "$1=0";; *) eval "$1=\\\"$4\\\"";; esac; }\n'
+                    (root / 'dns.ubus').write_text('{"dnsmasq":{"instances":{"guest":{"running":true,"pid":98}}}}')
+                    (root / 'dns.pid').write_text('99 98\n')
+                    launch = root / 'proc/98'
+                    launch.mkdir(parents=True)
+                    (root / 'ujail').touch()
+                    (launch / 'exe').symlink_to(root / 'ujail')
+                    (launch / 'stat').write_text('98 (dnsmasq) S ' + '0 ' * 18 + '1499 0\n')
+                    proc = root / 'proc/99'
+                    proc.mkdir(parents=True)
+                    jail = proc / 'root'
+                    (jail / 'var/etc').mkdir(parents=True)
+                    (jail / 'tmp/guest').mkdir(parents=True)
+                    (jail / 'etc').mkdir()
+                    (jail / 'etc/dnsmasq.guest.conf').write_text('# local configuration\n')
+                    (jail / 'tmp/guest/unrelated.conf').write_text('domain=guest.example\n')
+                    if fault == 'retired-sibling-shared':
+                        (jail / 'tmp/guest/unrelated.conf').write_text(
+                            f'conf-file={dns.parent}/dnsmasq-homeproxy.conf\n')
+                    config = jail / 'var/etc/dnsmasq.conf.guest'
+                    if fault != 'retired-sibling-unknown':
+                        config.write_text('conf-file=/etc/dnsmasq.guest.conf\nport=0\nconf-dir=/tmp/guest\n')
+                    (root / 'dnsmasq').touch()
+                    (proc / 'exe').symlink_to(root / 'dnsmasq')
+                    ticks = 1500
+                    (root / 'proc/uptime').write_text('15.00 0.00\n')
+                    # Use a private clock sample; times strictly before startup
+                    # are required at one-second stat resolution.
+                    clock = 'time() - 2' if fault == 'retired-sibling-changed' else 'time() + 2'
+                    code = code.replace('const now = clock();', f'const now = [{clock}, 0];')
+                    (proc / 'stat').write_text('99 (dnsmasq) S ' + '0 ' * 18 + f'{ticks} 0\n')
+                    (proc / 'status').write_text('Name:\tdnsmasq\nPPid:\t98\nUid:\t53\t53\t53\t53\n')
+                    (proc / 'cmdline').write_bytes(b'\0'.join((b'/usr/sbin/dnsmasq', b'-C',
+                        b'/var/etc/dnsmasq.conf.guest', b'-k', b'-x', b'/var/run/dnsmasq/dnsmasq.guest.pid', b'')))
+                elif fault != 'retired-deleted':
+                    code += "config_foreach() { [ \"$2\" = dnsmasq ] && \"$1\" lan; }\n"
+                    code += "config_get_bool() { case \"$2.$3\" in lan.disabled) eval \"$1=1\";; *) eval \"$1=0\";; esac; }\n"
+                if fault in ('retired-live', 'retired-launcher', 'retired-orphan'):
+                    (root / 'dns.pid').write_text('99\n')
+                if fault == 'retired-launcher':
+                    code += "pidof() { return 1; }\n"
+                if fault == 'retired-orphan':
+                    ubus.write_text(ubus.read_text().replace('pid=$(cat', "printf '{}\\n'; exit 0; pid=$(cat"))
+                if fault == 'retired-ubus':
+                    ubus.write_text(ubus.read_text().replace("pid=$(cat", "exit 1; pid=$(cat"))
             if legacy_dns:
                 code += f'\nconfig_foreach() {{ "$1" retired; }}\n'
                 code += f'\nconfig_get() {{ case "$2.$3" in retired.confdir) eval "$1={dns.parent}";; config.main_node) eval "$1=node";; *) eval "$1=\\\"$4\\\"";; esac; }}\n'
@@ -288,7 +363,7 @@ exit $?
                        PATH=str(root / 'bin') + ':' + os.environ['PATH'])
             result = subprocess.run(['busybox', 'ash', str(script)], env=env, capture_output=True, text=True)
             events = (root / 'events').read_text().splitlines() if (root / 'events').exists() else []
-            self.assertEqual(result.stderr, '')
+            self.assertEqual(result.stderr, '', result.stderr)
             if preexisting and not cycle and not expect_disabled_cleanup and (mode != 'disabled' or fault):
                 for path, text in logs.items():
                     self.assertTrue(path.exists(), (fault, path, events))
@@ -309,6 +384,10 @@ exit $?
                 self.assertEqual(result.returncode, 0, (fault, events))
                 self.assertFalse(any(run.glob('sing-box-*.json')))
                 self.assertFalse(dns.exists())
+                self.assertFalse(marker.exists())
+                if fault.startswith('retired'):
+                    self.assertNotIn('dns', events)
+                    self.assertFalse((run / 'reload.state').exists())
                 self.assertFalse((dns.parent / 'dnsmasq-homeproxy.conf').exists())
                 self.assertEqual([e for e in events if e.endswith('-trigger')], ['config-trigger'])
                 self.assertEqual([e for e in events if e.startswith('ubus:')], ['ubus:'])
@@ -337,6 +416,30 @@ exit $?
                                   (backup / 'dnsmasq.paths').read_text())
                     self.assertIn(f'dnsmasq.conf\t{new_dns.parent}/dnsmasq-homeproxy.conf\n',
                                   (backup / 'dnsmasq.paths').read_text())
+            if fault.startswith('retired'):
+                self.assertEqual(marker.read_text(), str(dns.parent / 'dnsmasq-homeproxy.conf') + '\n')
+                self.assertFalse((run / '.reload.pending').exists())
+                self.assertFalse((run / 'reload.state').exists())
+                self.assertNotIn('dns', events)
+                self.assertEqual('ubus:' in events, fault in ('retired-submit', 'retired-sibling-submit'))
+            if fault in ('fw-nft', 'fw-nft-stale'):
+                self.assertIn('nft-failed:apply', events)
+                self.assertEqual(events.count('fw4'), 2, events)
+                if fault == 'fw-nft-stale':
+                    self.assertIn('nft-failed:rollback', events)
+                    self.assertEqual((run / 'reload.state').read_text(), 'installing')
+                    self.assertEqual((run / '.reload.pending/fw4_input.nft').read_text(), 'OLD FIREWALL')
+                else:
+                    self.assertFalse((run / '.reload.pending').exists())
+                    self.assertIn('OLD FIREWALL', (root / 'fw.live').read_text())
+            if fault == 'fw-restore-copy':
+                self.assertEqual(events.count('fw4'), 1, events)
+                self.assertEqual(result.returncode, 1, events)
+                self.assertEqual((run / 'reload.state').read_text(), 'installing')
+                self.assertEqual((run / '.reload.pending/fw4_input.nft').read_text(), 'OLD FIREWALL')
+                self.assertFalse((run / 'fw4_input.nft').exists())
+                self.assertFalse(any(e.startswith('ubus:') for e in events), events)
+                return
             if fault.startswith('restore-'):
                 self.assertNotEqual(result.returncode, 0)
                 backups = list(run.glob('.reload.*'))
@@ -357,7 +460,7 @@ exit $?
                     self.assertEqual(path.read_text(), text, (fault, path, events))
                     if fault in ('runtime-init', 'cleanup', 'generate', 'generate-server', 'check'):
                         self.assertEqual(path.stat().st_ino, inodes[path], (fault, path))
-                if fault != 'ubus':
+                if fault not in ('ubus', 'retired-submit', 'retired-sibling-submit'):
                     self.assertFalse(any(e.startswith('ubus:') for e in events), events)
             elif fault:
                 self.assertNotEqual(result.returncode, 0, (fault, events))
@@ -393,6 +496,11 @@ exit $?
         for fault in ['install', 'firewall-pre', 'fw4', 'dns-prepare', 'dns', 'ubus']:
             with self.subTest(fault=fault):
                 self.run_case(fault, 'both')
+
+    def test_fw4_success_cannot_mask_failed_nft_apply_or_rollback(self):
+        for fault in ('fw-nft', 'fw-nft-stale', 'fw-restore-copy'):
+            with self.subTest(fault=fault):
+                self.run_case(fault)
 
     def test_success_and_disabled(self):
         for mode in ['client', 'server', 'both', 'disabled']:
@@ -445,6 +553,16 @@ exit $?
 
     def test_upgrade_removes_proven_legacy_include_before_recording_new_path(self):
         self.run_case(switch_dns=True, legacy_dns=True)
+
+    def test_retired_dnsmasq_instance_cleanup_requires_runtime_absence(self):
+        for retirement in ('retired-deleted', 'retired-disabled', 'retired-empty-service', 'retired-dhcp-sibling'):
+            with self.subTest(retirement=retirement):
+                self.run_case(retirement, mode='disabled', expect_disabled_cleanup=True)
+        for fault in ('retired-live', 'retired-launcher', 'retired-orphan',
+                      'retired-ubus', 'retired-submit', 'retired-sibling-shared',
+                      'retired-sibling-unknown', 'retired-sibling-changed', 'retired-sibling-submit'):
+            with self.subTest(fault=fault):
+                self.run_case(fault, mode='disabled')
 
     def test_disabled_dns_failure(self):
         self.run_case('dns', 'disabled')
