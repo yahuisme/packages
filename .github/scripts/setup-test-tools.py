@@ -55,6 +55,7 @@ def executable(path, text):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dest', required=True, type=Path)
+    parser.add_argument('--core-only', action='store_true', help='omit LuCI translations and init replay sources')
     args = parser.parse_args()
     dest = args.dest.resolve()
     dest.mkdir(parents=True, exist_ok=True)
@@ -116,14 +117,7 @@ def main():
     shutil.copy2(dest / 'debian/bin/busybox', bindir / 'busybox')
     (bindir / 'jsonpath').unlink(missing_ok=True)
     (bindir / 'jsonpath').symlink_to('jsonfilter')
-    # Pure-Python wheel: no compiler and no mutable global pip installation.
-    wheel = dest / 'po2lmo-1.0.0-py3-none-any.whl'
-    download(*WHEEL, wheel)
-    pythonlib = dest / 'python'
-    with zipfile.ZipFile(wheel) as z:
-        z.extractall(pythonlib)
-    executable(bindir / 'po2lmo', 'PYTHONPATH=' + quote(pythonlib) +
-               ' exec python3 -m po2lmo.cli "$@"')
+
     env = dict(os.environ, PATH=str(bindir) + ':' + os.environ['PATH'])
     subprocess.run([str(bindir / 'ucode'), '-e',
                     "import * as fs from 'fs'; import * as uci from 'uci'; "
@@ -137,6 +131,25 @@ def main():
         (Path(td) / 'probe').write_text("config ready 'fixture'\n option value '1'\n")
         subprocess.run([str(bindir / 'uci'), '-c', td, '-C', td, '-t', td,
                         'get', 'probe.fixture.value'], check=True, env=env)
+    exports = {'OPENWRT_TOOLS': str(dest), 'UCODE_LIB_DIR': str(runtime / 'usr/lib/ucode'),
+               'REAL_UCI': str(bindir / 'uci'), 'UCI_BIN': str(bindir / 'uci')}
+    if not args.core_only:
+        exports.update(prepare_local_tools(dest, bindir, quote))
+    (dest / 'env.sh').write_text('\n'.join('export ' + key + '=' + shlex.quote(value)
+                                         for key, value in exports.items()) +
+                               '\nexport PATH=' + quote(bindir) + ':"$PATH"\n')
+    print(f'Verified OpenWrt {VERSION} {platform.machine()} runtime at {dest}')
+
+
+def prepare_local_tools(dest, bindir, quote):
+    # Pure-Python wheel: no compiler and no mutable global pip installation.
+    wheel = dest / 'po2lmo-1.0.0-py3-none-any.whl'
+    download(*WHEEL, wheel)
+    pythonlib = dest / 'python'
+    with zipfile.ZipFile(wheel) as z:
+        z.extractall(pythonlib)
+    executable(bindir / 'po2lmo', 'PYTHONPATH=' + quote(pythonlib) +
+               ' exec python3 -m po2lmo.cli "$@"')
     # Read-only official shell sources for isolated rc.common/procd replays.
     source = dest / 'source'
     source_sha = '92b3ad7722ea7c2fe16173b3543eec0f50d2df07'
@@ -149,13 +162,7 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         download(f'https://raw.githubusercontent.com/openwrt/openwrt/{source_sha}/{name}',
                  digest, target)
-    exports = {'OPENWRT_SOURCE': str(source), 'OPENWRT_TOOLS': str(dest), 'UCODE_LIB_DIR': str(runtime / 'usr/lib/ucode'),
-               'PO2LMO': str(bindir / 'po2lmo'), 'REAL_UCI': str(bindir / 'uci'),
-               'UCI_BIN': str(bindir / 'uci')}
-    (dest / 'env.sh').write_text('\n'.join('export ' + key + '=' + shlex.quote(value)
-                                         for key, value in exports.items()) +
-                               '\nexport PATH=' + quote(bindir) + ':"$PATH"\n')
-    print(f'Verified OpenWrt {VERSION} {platform.machine()} runtime at {dest}')
+    return {'OPENWRT_SOURCE': str(source), 'PO2LMO': str(bindir / 'po2lmo')}
 
 
 if __name__ == '__main__':

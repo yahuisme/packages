@@ -20,8 +20,9 @@ SING_BOX="${SING_BOX:-/usr/bin/sing-box}"
 HOMEPROXY_INIT="${HOMEPROXY_INIT:-/etc/init.d/homeproxy}"
 UPDATE_PROXY="${HOMEPROXY_UPDATE_PROXY:-}"
 DOWNLOAD_MAX_BYTES="${HOMEPROXY_DOWNLOAD_MAX_BYTES:-16777216}"
+DASHBOARD_MAX_BYTES=33554432
 UPDATED_BRANCHES="" FAILED_BRANCHES=""
-CORE_UPDATED=0 DASHBOARD_UPDATED=0 APPLY_FAILED=0 ROLLBACK_FAILED=0
+CORE_UPDATED=0 RULE_BYTES_CHANGED=0 DASHBOARD_UPDATED=0 APPLY_FAILED=0 ROLLBACK_FAILED=0 CLEANUP_FAILED=0
 GEOIP_RESULT="" GEOSITE_RESULT="" DASHBOARD_RESULT=""
 set_result() {
 	case "$1" in
@@ -58,9 +59,9 @@ finish() {
 		[ "$DASHBOARD_RESULT" != 0 ] || DASHBOARD_RESULT=1
 	fi
 	# Readers see either the previous complete result or this complete result.
-	if ! printf 'status=%s\ncore_updated=%s\ndashboard_updated=%s\nupdated=%s\nfailed=%s\napply_failed=%s\nrollback_failed=%s\ngeoip_cn=%s\ngeosite_cn=%s\ndashboard=%s\n' \
+	if ! printf 'status=%s\ncore_updated=%s\ndashboard_updated=%s\nupdated=%s\nfailed=%s\napply_failed=%s\nrollback_failed=%s\ngeoip_cn=%s\ngeosite_cn=%s\ndashboard=%s\ncleanup_failed=%s\n' \
 		"$status" "$CORE_UPDATED" "$DASHBOARD_UPDATED" "$UPDATED_BRANCHES" "$FAILED_BRANCHES" \
-		"$APPLY_FAILED" "$ROLLBACK_FAILED" "$GEOIP_RESULT" "$GEOSITE_RESULT" "$DASHBOARD_RESULT" > "$RESULT_PATH.$$" ||
+		"$APPLY_FAILED" "$ROLLBACK_FAILED" "$GEOIP_RESULT" "$GEOSITE_RESULT" "$DASHBOARD_RESULT" "$CLEANUP_FAILED" > "$RESULT_PATH.$$" ||
 	   ! mv -f "$RESULT_PATH.$$" "$RESULT_PATH"; then
 		log '[RESOURCES] Failed to publish update result.'
 		exit 1
@@ -110,6 +111,28 @@ verify_blob() {
 	ucode -l fs -l digest -e 'let s = fs.readfile(ARGV[0]); exit(s == null || digest.sha1("blob " + length(s) + "\u0000" + s) != ARGV[1]);' "$1" "$2"
 }
 
+dashboard_archive_budget() {
+	local totals
+	totals="$(LC_ALL=C unzip -Z -t "$1")" || return 1
+	ucode -l fs -e '
+		const info = match(ARGV[0], /^([0-9]+) files?, ([0-9]+) bytes uncompressed,/);
+		let remaining = +ARGV[1];
+		if (!info || !(+info[1] >= 1 && +info[1] <= 2048) ||
+		    !(+info[2] >= 1 && +info[2] <= remaining)) exit(1);
+		// Check actual decoded bytes without materializing files. Both
+		// passes use the same private archive and the same native decoder.
+		const path = chr(39) + replace(ARGV[2], /\x27/g, chr(39) + "\\" + chr(39) + chr(39)) + chr(39);
+		const stream = fs.popen("unzip -p " + path + " </dev/null", "r");
+		if (!stream) exit(1);
+		let bytes;
+		while (length(bytes = stream.read(32768))) {
+			remaining -= length(bytes);
+			if (remaining < 0) exit(1);
+		}
+		exit(stream.close() !== 0 || +ARGV[1] - remaining !== +info[2]);
+	' "$totals" "$DASHBOARD_MAX_BYTES" "$1"
+}
+
 # Keep task controls separate from runtime cleanup and retained legacy paths.
 JOB_DIR="${RUN_DIR}.resources"
 [ -d "$JOB_DIR" ] || mkdir -m 0700 "$JOB_DIR" || [ -d "$JOB_DIR" ] || exit 1
@@ -133,6 +156,22 @@ RESOURCE_BACKUP="${RESOURCES_DIR}.old.$$"
 DASHBOARD_STAGE="${DASHBOARD_DIR}.new.$$"
 DASHBOARD_BACKUP="${DASHBOARD_DIR}.old.$$"
 RESOURCE_SWAPPED=0 DASHBOARD_SWAPPED=0
+stage_resources() {
+	local path name
+	mkdir -m 0755 "$RESOURCE_STAGE" || return 1
+	for path in "$RESOURCES_DIR"/* "$RESOURCES_DIR"/.[!.]* "$RESOURCES_DIR"/..?*; do
+		[ -e "$path" ] || [ -L "$path" ] || continue
+		name="${path##*/}"
+		case "$name" in
+		geoip_cn.srs|geosite_cn.srs)
+			if [ -f "$path" ] && [ ! -L "$path" ] && ln "$path" "$RESOURCE_STAGE/$name"; then
+				continue
+			fi
+			;;
+		esac
+		cp -a "$path" "$RESOURCE_STAGE/$name" || return 1
+	done
+}
 DASHBOARD_EXISTED=0
 [ ! -e "$DASHBOARD_DIR" ] || DASHBOARD_EXISTED=1
 # Backups are deliberately retained if restoration fails.
@@ -169,7 +208,7 @@ cleanup() {
 	return "$status"
 }
 trap cleanup EXIT
-trap 'rollback; exit 1' INT TERM HUP
+trap '[ "${RELOAD_STARTED:-0}" -eq 1 ] || rollback; exit 1' INT TERM HUP
 
 # Use native fs.stat(): the BusyBox stat applet is optional on OpenWrt.
 # Reconstruct Linux dev_t to preserve already-issued cleanup proofs.
@@ -286,18 +325,22 @@ for kind in geoip geosite; do
 	elif download "$source/$commit/$kind-cn.srs" "$TMP_DIR/$resource.srs" &&
 	     verify_blob "$TMP_DIR/$resource.srs" "$blob" && validate_rule_set "$TMP_DIR/$resource.srs"; then
 		downloaded="$TMP_DIR/$resource.srs"
+		RULE_BYTES_CHANGED=1
 	else
 		mark_failed "$resource"; continue
 	fi
 	# Only allocate flash staging after a changed rule has passed validation.
-	if [ "$CORE_UPDATED" -eq 0 ] && ! cp -a "$RESOURCES_DIR" "$RESOURCE_STAGE"; then
+	# Keep the directory transaction. Link unchanged managed blobs, so a
+	# metadata-only publication keeps their inodes and uses no extra flash.
+	if [ "$CORE_UPDATED" -eq 0 ] && ! stage_resources; then
 		mark_failed "$resource"
 		finish 1
 	fi
 	# Only a fully staged directory is installed, keeping SRS and version paired.
-	if { [ -n "$downloaded" ] && ! cp "$downloaded" "$RESOURCE_STAGE/$resource.srs"; } ||
+	if { [ -n "$downloaded" ] && ! (rm -f "$RESOURCE_STAGE/$resource.srs" &&
+	     cp "$downloaded" "$RESOURCE_STAGE/$resource.srs" && chmod 0644 "$RESOURCE_STAGE/$resource.srs"); } ||
 	   ! printf '%s\n' "$version" > "$RESOURCE_STAGE/$resource.ver" ||
-	   ! chmod 0644 "$RESOURCE_STAGE/$resource.srs" "$RESOURCE_STAGE/$resource.ver" ||
+	   ! chmod 0644 "$RESOURCE_STAGE/$resource.ver" ||
 	   ! verify_blob "$RESOURCE_STAGE/$resource.srs" "$blob" ||
 	   [ "$(cat "$RESOURCE_STAGE/$resource.ver" 2>/dev/null)" != "$version" ]; then
 		mark_failed "$resource"
@@ -322,6 +365,7 @@ elif [ "$MODE" = dashboard-update ] || { [ "$SCOPE" = manual ] && [ -s "$DASHBOA
 		commit="${version##* }"
 		# Immutable archive, then validate its file names/types before extraction.
 		if ! download "$DASHBOARD_SOURCE/$commit" "$TMP_DIR/dashboard.zip" ||
+		   ! dashboard_archive_budget "$TMP_DIR/dashboard.zip" ||
 		   ! unzip -Z1 "$TMP_DIR/dashboard.zip" > "$TMP_DIR/entries" ||
 		   ! ucode -l fs -e '
 			let entries = split(trim(fs.readfile(ARGV[0]) || ""), "\n");
@@ -382,18 +426,38 @@ if [ "$install_failed" -eq 1 ]; then
 	CORE_UPDATED=0 DASHBOARD_UPDATED=0 UPDATED_BRANCHES=""
 	finish 1
 fi
-if [ "$CORE_UPDATED" -eq 1 ] || [ "$DASHBOARD_UPDATED" -eq 1 ]; then
-	if "$HOMEPROXY_INIT" running >/dev/null 2>&1 && ! "$HOMEPROXY_INIT" reload >/dev/null 2>&1; then
+if { [ "$RULE_BYTES_CHANGED" -eq 1 ] || [ "$DASHBOARD_UPDATED" -eq 1 ]; } &&
+   "$HOMEPROXY_INIT" running >/dev/null 2>&1; then
+	RELOAD_STARTED=1
+	"$HOMEPROXY_INIT" reload >/dev/null 2>&1
+	case "$?" in
+	0) ;;
+	2) CLEANUP_FAILED=1 ;;
+	1)
 		APPLY_FAILED=1
 		rollback
-		# Reapply the old resources, but never claim the failed update succeeded.
-		"$HOMEPROXY_INIT" reload >/dev/null 2>&1 || ROLLBACK_FAILED=1
+		# Reapply only if the old files were restored. An incomplete file
+		# rollback must not publish a mixed generation to the running service.
+		if [ "$ROLLBACK_FAILED" -eq 0 ]; then
+			"$HOMEPROXY_INIT" reload >/dev/null 2>&1 || ROLLBACK_FAILED=1
+		fi
 		mark_failed reload
 		CORE_UPDATED=0 DASHBOARD_UPDATED=0 UPDATED_BRANCHES=""
 		finish 1
-	fi
+		;;
+	*)
+		# Outcome is unknown. Preserve both generations; do not replay.
+		RESOURCE_SWAPPED=0 DASHBOARD_SWAPPED=0 ROLLBACK_FAILED=1
+		mark_failed reload
+		finish 1
+		;;
+	esac
 fi
 RESOURCE_SWAPPED=0 DASHBOARD_SWAPPED=0
+if [ "$CLEANUP_FAILED" -eq 1 ]; then
+	mark_failed cleanup
+	finish 1
+fi
 cleanup_failed=0
 for path in "$RESOURCE_BACKUP" "$DASHBOARD_BACKUP"; do
 	[ -e "$path" ] || [ -L "$path" ] || continue
@@ -409,6 +473,7 @@ for path in "$RESOURCE_BACKUP" "$DASHBOARD_BACKUP"; do
 	fi
 done
 if [ "$cleanup_failed" -eq 1 ]; then
+	CLEANUP_FAILED=1
 	mark_failed cleanup
 	finish 1
 fi

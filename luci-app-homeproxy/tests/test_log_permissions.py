@@ -293,6 +293,26 @@ homeproxy_prepare_runtime && mkdir -p "$RUN_DIR/.reload.pending" && _homeproxy_s
             self.assertTrue(self.clean_rpc(name)['result'])
         self.assertEqual(self.victim.read_bytes(), b'v' * 73728)
 
+    def test_certificate_directory_preparation_preserves_existing_owners(self):
+        directory = self.root / 'hp/certs'
+        directory.mkdir(parents=True)
+        public = directory / 'server_publickey.pem'
+        private = directory / 'server_privatekey.pem'
+        public.write_text('public certificate')
+        public.chmod(0o644)
+        private.write_text('private key')
+        private.chmod(0o600)
+        os.chown(private, 5566, 5566)
+        before = [(p.stat().st_ino, p.stat().st_uid, p.stat().st_mode) for p in (public, private)]
+        self.prepare()
+        self.assertEqual((directory.stat().st_uid, directory.stat().st_mode & 0o777), (5566, 0o750))
+        self.assertEqual([(p.stat().st_ino, p.stat().st_uid, p.stat().st_mode) for p in (public, private)], before)
+        result = self.service("from pathlib import Path; "
+                              "print(Path('hp/certs/server_publickey.pem').read_text()); "
+                              "print(Path('hp/certs/server_privatekey.pem').read_text()); "
+                              "Path('hp/certs/acme-write').touch()")
+        self.assertEqual((result.returncode, result.stdout), (0, 'public certificate\nprivate key\n'), result.stderr)
+
     def test_cache_upgrade_keeps_regular_database_bytes(self):
         cache = self.root / 'hp/cache'
         cache.mkdir(parents=True)

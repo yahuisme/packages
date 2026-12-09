@@ -44,7 +44,6 @@ const allow_insecure = uci.get(uciconfig, ucisubscription, 'allow_insecure') || 
       via_proxy = uci.get(uciconfig, ucisubscription, 'update_via_proxy') || '0';
 const mixed_port = int(uci.get(uciconfig, uciinfra, 'mixed_port')) || 5330;
 const update_proxy = (via_proxy === '1') ? `http://127.0.0.1:${mixed_port}` : null;
-const service_running = system('/etc/init.d/homeproxy running >/dev/null 2>&1') === 0;
 
 /* UCI config end */
 
@@ -124,20 +123,25 @@ const subscription_transaction = {
 	before: subscription_before,
 	pending: !isEmpty(uci.changes(uciconfig))
 };
-function reload_service() {
-	if (!service_running)
-		return true;
-
-	log('Reloading service...');
-	if (system('/etc/init.d/homeproxy reload >/dev/null 2>&1') !== 0) {
-		log('Failed to reload HomeProxy; the updated configuration has not been applied.');
-		return false;
-	}
-
-	return true;
+function service_command(action, lock_fd) {
+	// OpenWrt procd_lock() reuses an already locked descriptor 1000. Pass
+	// the same open file description, not a new open of the lock pathname.
+	return system(['/bin/sh', '-c',
+		'{ /etc/init.d/homeproxy "$1"; result=$?; } 1000<&"$2" >/dev/null 2>&1 || exit 3; exit "$result"',
+		'homeproxy-service', action, lock_fd]);
 }
 
-function commit_subscription_changes() {
+function reload_service(lock_fd) {
+	const running = service_command('running', lock_fd);
+	if (running === 1)
+		return 0;
+	if (running !== 0)
+		return 3;
+	log('Reloading service...');
+	return service_command('reload', lock_fd);
+}
+
+function publish_subscription_changes(lock_fd) {
 	/* The shell worker holds its single-flight lock across commit, reload and
 	 * recovery. Keep the backup beside UCI (flash, not service-owned tmpfs),
 	 * and never overwrite an unresolved recovery from an earlier attempt. */
@@ -164,11 +168,21 @@ function commit_subscription_changes() {
 	const committed = subscription_fs.readfile(path);
 	if (committed === null)
 		die('failed to read committed subscription configuration; recovery retained');
-	let applied = false;
+	let reload = 1;
 	if (committed_ok)
-		try { applied = reload_service(); }
-		catch (e) { log_error('Failed to reload subscription changes', e); }
-	if (!applied) {
+		try { reload = reload_service(lock_fd); }
+		catch (e) { log_error('Failed to reload subscription changes', e); reload = 3; }
+	if (reload === 2) {
+		log('Subscription applied but runtime cleanup failed; recovery retained.');
+		return 4;
+	}
+	if (!(reload in [0, 1])) {
+		log('Subscription reload outcome is uncertain; recovery retained.');
+		return 5;
+	}
+	if (reload === 1) {
+		if (committed_ok)
+			log('Failed to reload HomeProxy; the updated configuration has not been applied.');
 		/* init already restored runtime. Do not reload again: it may destroy
 		 * runtime recovery or race another resource transaction. Refuse to
 		 * overwrite a foreign UCI commit made while reload was in progress. */
@@ -196,6 +210,34 @@ function commit_subscription_changes() {
 	if (!subscription_fs.unlink(backup))
 		die('subscription applied but recovery cleanup failed; recovery retained');
 	return true;
+}
+
+function commit_subscription_changes() {
+	// Use native procd serialization only during publication, never during
+	// downloads. /var/lock is sticky; use exclusive creation and verify the
+	// opened inode rather than truncating a preexisting entry.
+	const path = '/var/lock/procd_homeproxy.lock';
+	const created = subscription_fs.open(path, 'ax', 0o600);
+	const entry = subscription_fs.lstat(path);
+	if (entry?.type !== 'file' || entry.uid !== 0 || (entry.mode & 0o022))
+		die('invalid HomeProxy service lock; subscription configuration not changed');
+	const lock = created || subscription_fs.open(path, 'r');
+	const fd = lock?.fileno();
+	const handle = fd === null ? null : subscription_fs.stat(`/proc/self/fd/${fd}`);
+	if (handle?.type !== 'file' || entry.inode !== handle.inode ||
+	    entry.dev.major !== handle.dev.major || entry.dev.minor !== handle.dev.minor ||
+	    lock.lock('x') !== true)
+		die('failed to acquire HomeProxy service lock; subscription configuration not changed');
+	// Keep the same lock through rollback and recovery cleanup, then release
+	// it even if a child inherited the descriptor.
+	let result, error;
+	try { result = publish_subscription_changes(fd); }
+	catch (e) { error = e; }
+	lock.lock('u');
+	lock.close();
+	if (error)
+		die(error.message);
+	return result;
 }
 
 function has_value(value) {
@@ -839,6 +881,22 @@ function parse_mihomo_proxy(proxy) {
 	return config;
 }
 
+// Scope native validation results to this update, with a bounded cache.
+const checked_values = {};
+let checked_count = 0;
+function validate_subscription_value(datatype, value) {
+	const key = sprintf('%J', [datatype, value]);
+	if (key in checked_values)
+		return checked_values[key];
+	const valid = validation(datatype, value);
+	if (checked_count < 4096) {
+		checked_values[key] = valid;
+		checked_count++;
+	}
+	return valid;
+}
+
+const parse_subscription_url = url => parseURL(url, validate_subscription_value);
 function parse_uri(uri) {
 	let config, url, params;
 
@@ -867,7 +925,7 @@ function parse_uri(uri) {
 		switch (uri[0]) {
 	case 'anytls':
 		/* https://github.com/anytls/anytls-go/blob/v0.0.8/docs/uri_scheme.md */
-		url = parseURL('http://' + uri[1]) || {};
+		url = parse_subscription_url('http://' + uri[1]) || {};
 		params = url.searchParams || {};
 		let anytls_fp = params.fp || params.fingerprint;
 		if (anytls_fp === 'none' || anytls_fp === 'disable' || anytls_fp === 'disabled')
@@ -890,7 +948,7 @@ function parse_uri(uri) {
 		break;
 		case 'http':
 		case 'https':
-			url = parseURL(uri[0] + '://' + uri[1]) || {};
+			url = parse_subscription_url(uri[0] + '://' + uri[1]) || {};
 
 			config = {
 				label: url.hash ? urldecode(url.hash) : null,
@@ -905,7 +963,7 @@ function parse_uri(uri) {
 			break;
 		case 'hysteria':
 			/* https://github.com/HyNetwork/hysteria/wiki/URI-Scheme */
-			url = parseURL('http://' + uri[1]) || {};
+			url = parse_subscription_url('http://' + uri[1]) || {};
 			params = url.searchParams || {};
 
 			if (!sing_features.with_quic || (params.protocol && params.protocol !== 'udp')) {
@@ -938,7 +996,7 @@ function parse_uri(uri) {
 		case 'hysteria2':
 		case 'hy2':
 			/* https://v2.hysteria.network/docs/developers/URI-Scheme/ */
-			url = parseURL(uri[0] + '://' + uri[1]) || {};
+			url = parse_subscription_url(uri[0] + '://' + uri[1]) || {};
 			params = url.searchParams || {};
 
 			if (!sing_features.with_quic) {
@@ -968,7 +1026,7 @@ function parse_uri(uri) {
 		case 'socks4a':
 		case 'socks5':
 		case 'socks5h':
-			url = parseURL('http://' + uri[1]) || {};
+			url = parse_subscription_url('http://' + uri[1]) || {};
 
 			config = {
 				label: url.hash ? urldecode(url.hash) : null,
@@ -983,7 +1041,7 @@ function parse_uri(uri) {
 			break;
 		case 'ss':
 			/* SIP002 format https://shadowsocks.org/doc/sip002.html */
-			url = parseURL('http://' + uri[1]) || {};
+			url = parse_subscription_url('http://' + uri[1]) || {};
 
 			let ss_userinfo = {};
 			if (url.username && url.password)
@@ -1017,7 +1075,7 @@ function parse_uri(uri) {
 			break;
 		case 'trojan':
 			/* https://p4gefau1t.github.io/trojan-go/developer/url/ */
-			url = parseURL('http://' + uri[1]) || {};
+			url = parse_subscription_url('http://' + uri[1]) || {};
 			params = url.searchParams || {};
 
 			config = {
@@ -1060,7 +1118,7 @@ function parse_uri(uri) {
 			break;
 		case 'tuic':
 			/* https://github.com/daeuniverse/dae/discussions/182 */
-			url = parseURL('http://' + uri[1]) || {};
+			url = parse_subscription_url('http://' + uri[1]) || {};
 			params = url.searchParams || {};
 
 			if (!sing_features.with_quic) {
@@ -1087,7 +1145,7 @@ function parse_uri(uri) {
 			break;
 		case 'vless':
 			/* https://github.com/XTLS/Xray-core/discussions/716 */
-			url = parseURL('http://' + uri[1]) || {};
+			url = parse_subscription_url('http://' + uri[1]) || {};
 			params = url.searchParams || {};
 
 			/* Unsupported protocol */
@@ -1256,11 +1314,11 @@ function parse_uri(uri) {
 		if (config.address)
 			config.address = replace(config.address, /\[|\]/g, '');
 
-		if (!validation('host', config.address) || !validation('port', config.port)) {
+		if (!validate_subscription_value('host', config.address) || !validate_subscription_value('port', config.port)) {
 			log(sprintf('Skipping invalid %s node: %s.', config.type, config.label || 'NULL'));
 			return null;
 		} else if (!config.label)
-			config.label = (validation('ip6addr', config.address) ?
+			config.label = (validate_subscription_value('ip6addr', config.address) ?
 				`[${config.address}]` : config.address) + ':' + config.port;
 	}
 
@@ -1501,7 +1559,8 @@ function main() {
 			const first_by_label = {}, connections_by_label = {};
 			for (let node in nodes) {
 				try {
-					if (isEmpty(node))
+					// Only blank lines are ignorable, not malformed records or UCI sentinels.
+					if (type(node) === 'string' && !length(trim(node)))
 						continue;
 					const config = parse_uri(node);
 					if (isEmpty(config)) {
@@ -1773,19 +1832,20 @@ function main() {
 		const incoming_subscription_node = cfg.grouphash && incoming_sections[cfg['.name']];
 		return preserving_node && !incoming_subscription_node;
 	});
+	const next_label_suffix = {};
 	for (let node in node_result) {
 		/* Display labels may be suffixed globally; identity stays group-local. */
 		node.subscription_source_label = node.label;
 		const cfg = existing_ids[node.__section_id];
 		// Reserve existing display labels first so a feed reorder is a no-op.
 		if (cfg?.subscription_source_label === node.label && cfg.label && !label_state.used[cfg.label]) {
-			node.label = reserveUniqueLabel(label_state.used, cfg.label, node.__section_id);
+			node.label = reserveUniqueLabel(label_state.used, cfg.label, node.__section_id, next_label_suffix);
 			node.__label_reserved = true;
 		}
 	}
 	for (let node in node_result)
 		if (!node.__label_reserved)
-			node.label = reserveUniqueLabel(label_state.used, node.label, node.__section_id);
+			node.label = reserveUniqueLabel(label_state.used, node.label, node.__section_id, next_label_suffix);
 
 	let added = 0, removed = 0, updated = label_state.changed;
 	uci.foreach(uciconfig, ucinode, (cfg) => {
@@ -1856,8 +1916,10 @@ function main() {
 
 	const config_changed = !isEmpty(uci.changes(uciconfig));
 	/* Reload reads committed UCI; a failed reload also restores persistence. */
-	if (config_changed && !commit_subscription_changes())
-		return false;
+	if (config_changed) {
+		const result = commit_subscription_changes();
+		if (result !== true) return result;
+	}
 
 	log(sprintf('%s added, %s updated, %s removed.', added, updated, removed));
 	if (failed_subscriptions) {
@@ -1875,8 +1937,8 @@ function main() {
 if (!isEmpty(subscription_urls))
 	try {
 		const result = call(main);
-		if (result === 3)
-			exit(3);
+		if (result in [3, 4, 5])
+			exit(result);
 		if (result === false)
 			exit(1);
 	} catch(e) {

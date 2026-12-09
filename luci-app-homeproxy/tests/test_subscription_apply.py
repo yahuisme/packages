@@ -22,7 +22,11 @@ class SubscriptionApply(unittest.TestCase):
                          env=None):
         """Reuse the real-parser/main fixture, replacing only its apply stub."""
         production = (BASE / 'update_subscriptions.uc').read_text()
-        helper = production[production.index('function reload_service'):production.index('function commit_subscription_changes')]
+        helper = production[production.index('function service_command'):production.index('function publish_subscription_changes')]
+        # This fixture stubs commit and the parent lock. Execute the helper
+        # in BusyBox ash with a harmless inherited descriptor in their place.
+        helper = helper.replace("['/bin/sh',", "['busybox', 'ash',")
+        helper = helper.replace("service_command('running', lock_fd)", '(service_running ? 0 : 1)')
         real_run = subprocess.run
         captured = []
 
@@ -31,7 +35,7 @@ class SubscriptionApply(unittest.TestCase):
                 return real_run(args, **kwargs)
             source = Path(args[-1]).read_text()
             source = source.replace('function log(...args) {}', "function log(...args) { warn(join(' ', args) + '\\n'); }")
-            source = source.replace('function reload_service(){return true;}\n', '')
+            source = source.replace('function reload_service(){return 0;}\n', '')
             source = source.replace('function commit_subscription_changes()',
                                     helper + 'function commit_subscription_changes()', 1)
             source = 'const service_running=' + json.dumps(running) + ';\n' + source

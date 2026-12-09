@@ -2,7 +2,11 @@
 
 ucode "/etc/homeproxy/scripts/migrate_config.uc" || exit 1
 
-if ! /usr/libexec/homeproxy-runtime-init; then
+reload_running=0
+if [ -f /var/run/homeproxy/sing-box-c.json ] || [ -f /var/run/homeproxy/sing-box-s.json ]; then
+	# The serialized reload initializes the runtime itself when enabled.
+	reload_running=1
+elif ! /usr/libexec/homeproxy-runtime-init; then
 	printf '%s\n' 'HomeProxy: failed to initialize runtime ports.' >&2
 	exit 1
 fi
@@ -15,10 +19,15 @@ fi
 rm -rf /tmp/luci-*
 rm -f /etc/homeproxy/dashboard/.etag
 [ ! -d /etc/homeproxy/dashboard ] || chmod -R a+rX /etc/homeproxy/dashboard
-if [ -f /var/run/homeproxy/sing-box-c.json ] || [ -f /var/run/homeproxy/sing-box-s.json ]; then
-	if ! /etc/init.d/homeproxy reload >/dev/null 2>&1; then
-		printf '%s\n' 'HomeProxy: failed to reload the running service after upgrade.' >&2
-		exit 1
-	fi
+if [ "$reload_running" -eq 1 ]; then
+	/etc/init.d/homeproxy reload >/dev/null 2>&1
+	status=$?
+	case "$status" in
+	0) ;;
+	1) printf '%s\n' 'HomeProxy: failed to reload the running service after upgrade.' >&2 ;;
+	2) printf '%s\n' 'HomeProxy: runtime applied after upgrade, but recovery cleanup failed.' >&2 ;;
+	*) printf '%s\n' 'HomeProxy: runtime state after upgrade is uncertain; recovery retained.' >&2 ;;
+	esac
+	exit "$status"
 fi
 exit 0

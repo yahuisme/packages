@@ -12,10 +12,10 @@ import { connect } from 'ubus';
 import { cursor } from 'uci';
 
 import {
-	addECHDNS, createNodeLabelRegistry, dnsServerAddress, filterExistingNodes, findDomainGroupConflict, httpDNSPath,
+	addECHDNS, createNodeOutboundTags, dnsServerAddress, filterExistingNodes, findDomainGroupConflict, httpDNSPath,
 	isEmpty, normalizeDomainList, normalizeList, parseURL,
 	readDomainList, resolveLanPolicy, splitDomainList,
-	reserveUniqueLabel, strToBool, strToInt, strToTime,
+	strToBool, strToInt, strToTime,
 	removeBlankAttrs, renderEndpoint, renderOutbound, validation, HP_DIR, RUN_DIR
 } from 'homeproxy';
 
@@ -32,8 +32,6 @@ const uciinfra = 'infra',
       ucicontrol = 'control',
       ucitalscale = 'tailscale';
 
-const ucinode = 'node';
-
 const routing_mode = uci.get(uciconfig, ucimain, 'routing_mode') || 'bypass_mainland_china';
 
 if (!(routing_mode in ['bypass_mainland_china', 'global']))
@@ -41,11 +39,7 @@ if (!(routing_mode in ['bypass_mainland_china', 'global']))
 
 const lan_policy = resolveLanPolicy(uci, uciconfig);
 
-const outbound_tags = createNodeLabelRegistry(uci, uciconfig);
-const node_outbound_tags = {};
-uci.foreach(uciconfig, ucinode, (cfg) => {
-	node_outbound_tags[cfg['.name']] = reserveUniqueLabel(outbound_tags, cfg.label, `cfg-${cfg['.name']}-out`);
-});
+const node_outbound_tags = createNodeOutboundTags(uci, uciconfig);
 function get_node_outbound_tag(section_id) {
 	return node_outbound_tags[section_id] || `cfg-${section_id}-out`;
 }

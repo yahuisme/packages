@@ -114,8 +114,6 @@ uname() { printf '6.12.0\\n'; }
         source = INIT.read_text()
         client = source.split('# sing-box (client)', 1)[1].split('procd_close_instance', 1)[0]
         self.assertNotIn('procd_add_jail', client)
-        self.assertIn('local dashboard_enabled dashboard_ready=0', source)
-        self.assertIn('dashboard_ready=1', source)
         self.assertIn('[ "$dashboard_ready" -ne 1 ] ||', client)
         self.assertIn('procd_append_param file "$DASHBOARD_DIR/dashboard.ver"', client)
         server = source.split('# sing-box (server)', 1)[1].split('procd_close_instance', 1)[0]

@@ -75,9 +75,18 @@ let values={};u.foreach('homeproxy',null,s=>values[s['.name']]=s);printf('%J',{v
   console.log('PASS explicit clear, post-save load failure remains session-only and Revert recovers');
   // Validation reads pending drafts before loaded UCI/file caches, even when
   // the Save callback reloads every (including unopened) list asynchronously.
+  const validateHost = h.mods.validation.types.hostname;
+  const validations = new Map();
+  h.mods.validation.types.hostname = function(...args) {
+   if (this.value.endsWith('conflict.example'))
+    validations.set(this.value, (validations.get(this.value) ?? 0) + 1);
+   return validateHost.apply(this, args);
+  };
   h.map.lookupOption('_direct_list','diversion')[0].getUIElement('diversion').setValue('conflict.example');
   h.map.lookupOption('_proxy_list','diversion')[0].getUIElement('diversion').setValue('sub.conflict.example');
-  await assert.rejects(h.map.save(null,true),/conflict/);
+  await assert.rejects(h.map.save(null,true), /Domain sub\.conflict\.example in Proxy List conflicts with conflict\.example in Direct List/);
+  assert.deepEqual([...validations], [['conflict.example', 1], ['sub.conflict.example', 1]],
+   'each changed domain is parsed only once across native validation, staging and conflict checking');
   assert.equal(store('get').values.diversion.direct_list,'\n','conflict never reaches native data.save');
   assert.equal(writes,0);
   console.log('PASS Save callback cache reload cannot hide conflicting current drafts');

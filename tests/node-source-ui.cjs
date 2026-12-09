@@ -68,7 +68,16 @@ async function until(predicate) {
   const urlWidget=urls.getUIElement('subscription');
   urlWidget.setValue(['https://example.invalid/unsaved#literal']);
   const originalRow=row('n1');
+  const list=h.root().querySelector('.hp-node-list');
+  const query=list.querySelectorAll;
+  let rowQueries=0;
+  list.querySelectorAll=function(selector) {
+   if (selector.includes('[data-sid]')) rowQueries++;
+   return query.call(this, selector);
+  };
   choose(hash);
+  list.querySelectorAll=query;
+  assert.equal(rowQueries,1,'source filtering and empty-state calculation share one row query');
   assert.equal(urls.getUIElement('subscription'),urlWidget,'source switch preserves unsaved native widget identity');
   assert.deepEqual(Array.from(urls.formvalue('subscription')),['https://example.invalid/unsaved#literal'],'source switch retains unsaved form edits');
   assert.equal(row('n1'),originalRow,'filter hides rows without rebuilding');

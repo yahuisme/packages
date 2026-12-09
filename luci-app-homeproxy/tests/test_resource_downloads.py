@@ -21,6 +21,22 @@ UPDATER = APP / 'root/etc/homeproxy/scripts/update_resources.sh'
 
 
 class ResourceDownloads(unittest.TestCase):
+    def test_dashboard_limits_unpacked_size_and_entry_count(self):
+        source = UPDATER.read_text().split('dashboard_archive_budget() {', 1)[1].split('\n}\n', 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / 'dashboard.zip'
+            script = 'dashboard_archive_budget() {' + source + '\n}\ndashboard_archive_budget "$1"\n'
+            for entries, size, limit, accepted in ((1, 32, 32, True), (1, 33, 32, False),
+                                                    (2049, 1, 4096, False)):
+                with self.subTest(entries=entries, size=size, limit=limit):
+                    with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as z:
+                        for i in range(entries):
+                            z.writestr(f'site/{i}.html', b'x' * size)
+                    result = subprocess.run(['busybox', 'ash', '-c', script, 'budget', str(archive)],
+                        env=dict(os.environ, DASHBOARD_MAX_BYTES=str(limit)), capture_output=True,
+                        text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0 if accepted else 1, result.stderr)
+
     def test_download_preserves_transport_failure_and_size_limit(self):
         source = UPDATER.read_text()
         download = source[source.index('download() {'):source.index('\nfetch_sha() {')]

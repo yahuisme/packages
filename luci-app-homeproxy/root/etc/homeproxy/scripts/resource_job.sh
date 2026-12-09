@@ -5,20 +5,29 @@ RUN_DIR="${RUN_DIR:-/var/run/homeproxy}"
 SCRIPTS_DIR="${SCRIPTS_DIR:-/etc/homeproxy/scripts}"
 JOB_DIR="${RUN_DIR}.resources"
 umask 077
-mkdir -p "$RUN_DIR" || exit 1
 # Keep root task controls in their existing private sibling across runtime
 # cleanup and upgrades from the old service-owned RUN_DIR.
-[ -d "$JOB_DIR" ] || mkdir -m 0700 "$JOB_DIR" || [ -d "$JOB_DIR" ] || exit 1
-ucode -l fs -e 'let s=fs.lstat(ARGV[0]), p=fs.stat(ARGV[1]); exit(s?.type != "directory" || s.uid != p?.uid);' "$JOB_DIR" "${JOB_DIR%/*}" || exit 1
-chmod 0700 "$JOB_DIR" || exit 1
-exec 9>"$JOB_DIR/update.lock" || exit 1
+case "$1" in
+start)
+	mkdir -p "$RUN_DIR" || exit 1
+	[ -d "$JOB_DIR" ] || mkdir -m 0700 "$JOB_DIR" || [ -d "$JOB_DIR" ] || exit 1
+	ucode -l fs -e 'let s=fs.lstat(ARGV[0]), p=fs.stat(ARGV[1]); exit(s?.type != "directory" || s.uid != p?.uid);' "$JOB_DIR" "${JOB_DIR%/*}" || exit 1
+	chmod 0700 "$JOB_DIR" || exit 1 ;;
+status)
+	if [ ! -e "$JOB_DIR" ] && [ ! -L "$JOB_DIR" ]; then
+		printf 'state=done\nstatus=1\n'; exit 0
+	fi
+	ucode -l fs -e 'let s=fs.lstat(ARGV[0]), p=fs.stat(ARGV[1]); exit(s?.type != "directory" || s.uid != p?.uid || (s.mode & 07777) != 0700);' "$JOB_DIR" "${JOB_DIR%/*}" || exit 1 ;;
+*) exit 1 ;;
+esac
+exec 9>>"$JOB_DIR/update.lock" || exit 1
 # Serialize the short metadata operations, never wait behind downloads.
-exec 8>"$JOB_DIR/control.lock" || exit 1
+exec 8>>"$JOB_DIR/control.lock" || exit 1
 flock -x 8 || exit 1
 
 case "$1" in
 status)
-	[ -n "$2" ] && [ "$(cat "$JOB_DIR/id" 2>/dev/null)" = "$2" ] || {
+	[ -n "$2" ] && [ -f "$JOB_DIR/id" ] && IFS= read -r id < "$JOB_DIR/id" && [ "$id" = "$2" ] || {
 		printf 'state=done\nstatus=1\n'; exit 0
 	}
 	# A result is immutable once published, even if a later cron task holds the lock.
@@ -42,8 +51,7 @@ start)
 		printf 'state=busy\nstatus=2\n'; exit 0
 	fi
 	# Keep bounded task state in tmpfs, outside transaction result pruning.
-	[ ! -L "$JOB_DIR" ] || exit 1
-	mkdir -p "$JOB_DIR" || exit 1
+
 	rm -f "$JOB_DIR/result" "$JOB_DIR/result.new" "$JOB_DIR/transaction" || exit 1
 	for path in "$JOB_DIR"/transaction.*; do
 		[ -e "$path" ] || [ -L "$path" ] || continue

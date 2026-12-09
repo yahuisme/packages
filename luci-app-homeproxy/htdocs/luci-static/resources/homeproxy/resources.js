@@ -111,6 +111,8 @@ function getResources(o, types) {
 		let text, status = 'error';
 		if (res.rollback_failed)
 			text = _('Recovery failed. Check the log and retained backup before retrying.');
+		else if (res.cleanup_failed === true)
+			text = _('Resource changes were kept, but cleanup failed. Check the log before retrying.');
 		else if (res.apply_failed)
 			text = _('HomeProxy failed to reload. The previous resources were restored.');
 		else if (res.status === 0) {
@@ -145,11 +147,12 @@ function getResources(o, types) {
 				for (const item of Array.isArray(res.resources) ? res.resources : []) {
 					if (!item || !resources.some((r) => r.type === item.type)) continue;
 					missing.delete(item.type);
-					showResult(item.type, { ...item, apply_failed: res.apply_failed, rollback_failed: res.rollback_failed });
+					showResult(item.type, { ...item, apply_failed: res.apply_failed, rollback_failed: res.rollback_failed,
+						cleanup_failed: item.status !== 3 && res.cleanup_failed });
 				}
 				// A terminal job can stop before visiting every rule. No evidence for a
 				// required rule means failure (or busy), not a lingering progress message.
-				missing.forEach((type) => showResult(type, { ...res, status: res.status === 2 ? 2 : 1 }));
+				missing.forEach((type) => showResult(type, { ...res, cleanup_failed: false, status: res.status === 2 ? 2 : 1 }));
 			} else {
 				targets.forEach((type) => showResult(type, res, action));
 			}

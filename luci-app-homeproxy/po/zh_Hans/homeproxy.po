@@ -1202,6 +1202,27 @@ msgstr "订阅地址"
 msgid "Subscriptions"
 msgstr "订阅"
 
+msgid "Subscription changes were applied, but cleanup failed. Check the subscription log and retained recovery files before retrying."
+msgstr "订阅变更已应用，但清理失败；请检查订阅日志和保留的恢复文件后再重试"
+
+msgid "The subscription update outcome is unknown. Check the subscription log and retained recovery files before retrying."
+msgstr "订阅更新结果未知；请检查订阅日志和保留的恢复文件后再重试"
+
+msgid "Some subscriptions failed. Check the subscription log."
+msgstr "部分订阅更新失败，请查看订阅日志"
+
+msgid "Save or discard your edits, then reload the page to refresh the node list."
+msgstr "请保存或放弃编辑，然后重新加载页面以刷新节点列表"
+
+msgid "Unable to refresh the node list."
+msgstr "无法刷新节点列表"
+
+msgid "Resource changes were kept, but cleanup failed. Check the log before retrying."
+msgstr "资源变更已保留，但清理失败；请查看日志后再重试"
+
+msgid "Current node status unavailable"
+msgstr "当前节点状态不可用"
+
 msgid "Subscriptions updated successfully."
 msgstr "订阅更新成功"
 

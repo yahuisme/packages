@@ -142,7 +142,7 @@ def core_compatibility(binary, version, root, temp, *, resources_dir):
     tools = temp/'tools'
     env = dict(os.environ, TMPDIR=str(temp), PYTHONDONTWRITEBYTECODE='1')
     subprocess.run([sys.executable, str(root/'.github/scripts/setup-test-tools.py'),
-                    '--dest', str(tools)], env=env, check=True)
+                    '--dest', str(tools), '--core-only'], env=env, check=True)
     subprocess.run(['sh', '-ec', '. "$1"; exec "$2" "$3" --binary "$4" --version "$5" --resources "$6"',
                     'core-compatibility', str(tools/'env.sh'), sys.executable,
                     str(root/'.github/scripts/check-core-compatibility.py'), str(binary), version, str(resources_dir)],

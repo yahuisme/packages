@@ -75,7 +75,7 @@ dnsmasq_shared_dir() {
 dnsmasq_discover() {
 	local dnsmasq_section='' spec filters='' candidates suffix port dnsmasq_parent dnsmasq_name shared=0 name
 	DNSMASQ_DIR='' DNSMASQ_INCLUDE='' DNSMASQ_SECTION='' DNSMASQ_SPEC=''
-	config_load dhcp || return 0
+	config_load dhcp || { log "Error: failed to load DHCP configuration."; return 1; }
 	config_foreach dnsmasq_select dnsmasq
 	[ -n "$dnsmasq_section" ] || return 0
 	case "$dnsmasq_section" in *[!a-zA-Z0-9_]*) return 0 ;; esac
@@ -275,6 +275,9 @@ dnsmasq_restart() {
 	local include="$1" before after attempt
 	[ -n "$DNSMASQ_SECTION" ] || return 1
 	before="$(dnsmasq_launcher)" || return 1
+	# Keep the native full restart: ImmortalWrt can clear the shared dnsmasq
+	# nftables table on stop, even with an instance argument. Restarting only
+	# this section would not rebuild the other instances' state on that fork.
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1 || return 1
 	# rc.common/procd can mask a failed submission. Bound the readiness wait;
 	# a surviving old instance is not evidence that these files were loaded.
@@ -724,37 +727,138 @@ sync_subscription_cron() {
 	configure_subscription_cron "$enabled" "$auto_update_time"
 }
 
+server_tls_readable() {
+	ucode -e '
+		import { chmod, chown, dirname, lstat, readfile, readlink, realpath } from "fs";
+		const config = ARGV[0], certs = ARGV[1];
+		const mounts = [certs, "/etc/acme", "/etc/ssl"];
+		const under = (path, dir) => index(path, dir + "/") === 0;
+		const mounted = (path) => type(path) === "string" && length(filter(mounts, dir => under(path, dir)));
+
+		// Check each hop, not just the host realpath result. The jail has
+		// the bind mounts and their parent directories, not the host tree.
+		function jailTarget(path) {
+			if (!mounted(path))
+				return null;
+			let parts = split(substr(path, 1), "/"), current = "", links = 0;
+			while (length(parts)) {
+				const part = shift(parts);
+				if (!part || part === ".")
+					continue;
+				if (part === "..") {
+					current = current ? dirname(current) : "";
+					if (current === "/") current = "";
+					continue;
+				}
+				const next = current + "/" + part;
+				const inside = mounted(next);
+				if (!inside && !length(filter(mounts, dir => dir === next || under(dir, next))))
+					return null;
+				const kind = lstat(next)?.type;
+				if (kind === "link" && inside) {
+					const target = readlink(next);
+					if (!target || ++links > 40)
+						return null;
+					if (substr(target, 0, 1) === "/") current = "";
+					parts = [...split(target, "/"), ...parts];
+					continue;
+				}
+				if (kind !== (length(parts) ? "directory" : "file"))
+					return null;
+				current = next;
+			}
+			return mounted(current) && realpath(path) === current ? current : null;
+		}
+
+		// BusyBox changes to the same account/groups as ujail before the test.
+		// An empty pidfile disables process matching for this one-shot check.
+		const accessAsServer = (path, test) => system(["/sbin/start-stop-daemon", "-S", "-q", "-p", "/dev/null",
+			"-c", "sing-box:sing-box", "-x", "/bin/sh", "--", "-c",
+			test, "homeproxy-tls-read", path], 5000) === 0;
+		const readable = (path) => accessAsServer(path, "[ -f \"$1\" ] && [ -r \"$1\" ]");
+
+		function trustedDirs(path) {
+			let dir = "";
+			for (let part in split(substr(path, 1), "/")) {
+				if (!part || part === "." || part === "..")
+					return false;
+				dir += "/" + part;
+				const s = lstat(dir);
+				if (s?.type !== "directory" || s.uid !== 0 || (s.mode & 0022))
+					return false;
+			}
+			return true;
+		}
+
+		function adoptRestoredFile(path, resolved) {
+			const parent = dirname(path);
+			if (!under(path, certs) || resolved !== path || !trustedDirs(dirname(certs)) ||
+			    lstat(certs)?.type !== "directory" || chown(certs, 0, "sing-box") !== true)
+				return false;
+			// ACME owns certs normally. Remove its ability to swap entries before
+			// inspecting the file; do not follow links or traverse writable subdirs.
+			let adopted = false;
+			if (chmod(certs, 0750) === true && trustedDirs(parent) &&
+			    accessAsServer(parent, "[ -x \"$1\" ]")) {
+				const s = lstat(path);
+				if (s?.type === "file" && s.uid === 0 && s.gid === 0 && s.nlink === 1 && (s.mode & 07777) === 0600)
+					adopted = chown(path, "sing-box", "sing-box") === true;
+			}
+			if (chown(certs, "sing-box", "sing-box") !== true)
+				die("Error: failed to restore ACME directory ownership.");
+			return adopted;
+		}
+
+		const references = {};
+		for (let inbound in json(readfile(config)).inbounds) {
+			if (!inbound.tls?.enabled)
+				continue;
+			for (let field in ["certificate_path", "key_path"]) {
+				const path = inbound.tls[field];
+				if (path && !references[path])
+					references[path] = field;
+			}
+		}
+		for (let path, field in references) {
+			const resolved = jailTarget(path);
+			if (!resolved || (!readable(path) &&
+			    !(adoptRestoredFile(path, resolved) && readable(path))))
+				die(sprintf("Error: unreadable server TLS %s %J for sing-box.\n", field, path));
+		}
+	' "$1" "$2"
+}
+
 _homeproxy_start_service() {
-	local outbound_node server_enabled
-	config_load "$CONF"
+	local outbound_node server_enabled core_settings with_clash_api routing_mode dns_port
+	local client_ready=0 server_ready=0 dashboard_enabled dashboard_ready=0
+	config_load "$CONF" || { log "Error: failed to load HomeProxy configuration."; return 1; }
 	config_get outbound_node "config" "main_node" "nil"
 	config_get_bool server_enabled "server" "enabled" "0"
-	# Stopping must not depend on startup-only port/core checks or node repair.
-	local core_settings sing_box_version with_clash_api
 	if [ "$outbound_node" != "nil" ] || [ "$server_enabled" -eq 1 ]; then
 		if ! core_settings="$(/usr/libexec/homeproxy-runtime-init --runtime-prepared)"; then
 			log "Error: failed to initialize runtime ports."
 			return 1
 		fi
-		read -r sing_box_version with_clash_api <<EOF
+		read -r HP_CORE_VERSION with_clash_api <<EOF
 $core_settings
 EOF
 		case "$with_clash_api" in 0|1) ;; *) return 1 ;; esac
-		[ -n "$sing_box_version" ] || return 1
+		[ -n "$HP_CORE_VERSION" ] || return 1
 		if ! ucode -S "$HP_DIR/scripts/cleanup_urltest.uc" >>"$LOG_PATH" 2>&1; then
 			log "Error: failed to clean unavailable URLTest nodes."
 			return 1
 		fi
-		config_load "$CONF"
+		config_load "$CONF" || { log "Error: failed to reload HomeProxy configuration after node repair."; return 1; }
+		config_get outbound_node "config" "main_node" "nil"
+		config_get_bool server_enabled "server" "enabled" "0"
 	fi
 
-	local routing_mode
-	config_get routing_mode "config" "routing_mode" "bypass_mainland_china"
+	if [ "$outbound_node" = "nil" ] && [ "$server_enabled" = "0" ]; then
+		_homeproxy_remove_runtime
+		return $?
+	fi
 
-	config_get outbound_node "config" "main_node" "nil"
-	config_get_bool server_enabled "server" "enabled" "0"
-	local client_ready=0 server_ready=0
-	local dashboard_enabled dashboard_ready=0
+	config_get routing_mode "config" "routing_mode" "bypass_mainland_china"
 	config_get_bool dashboard_enabled "config" "dashboard_enabled" "0"
 	if [ "$dashboard_enabled" = "1" ]; then
 		rm -f "$DASHBOARD_DIR/.etag"
@@ -765,68 +869,57 @@ EOF
 		fi
 	fi
 
-	if [ "$outbound_node" = "nil" ] && [ "$server_enabled" = "0" ]; then
-		if [ "${HP_RELOAD:-0}" -eq 1 ]; then
-			HP_NETWORK_CHANGED=1
-			stop_service
-			return $?
-		fi
-		sync_subscription_cron 0 || log "Error: failed to clear the subscription update schedule."
-		return 1
-	fi
+	rm -f "$RUN_DIR/sing-box-c.json.new" "$RUN_DIR/sing-box-s.json.new" || return 1
 
-	rm -f "$RUN_DIR/sing-box-c.json.new" "$RUN_DIR/sing-box-s.json.new"
-
-	# Generate and validate every enabled instance before changing system state.
+	# Every enabled instance must validate before any running state is changed.
 	if [ "$outbound_node" != "nil" ]; then
-		if ! HOMEPROXY_WITH_CLASH_API="$with_clash_api" ucode -S "$HP_DIR/scripts/generate_client.uc" 2>>"$LOG_PATH" || \
+		if ! HOMEPROXY_WITH_CLASH_API="$with_clash_api" ucode -S "$HP_DIR/scripts/generate_client.uc" 2>>"$LOG_PATH" ||
 		   [ ! -s "$RUN_DIR/sing-box-c.json.new" ]; then
 			log "Error: failed to generate client configuration."
-			rm -f "$RUN_DIR/sing-box-c.json.new"
-		elif ! "$PROG" check --config "$RUN_DIR/sing-box-c.json.new" 2>>"$LOG_PATH"; then
-			log "Error: wrong client configuration detected."
-			rm -f "$RUN_DIR/sing-box-c.json.new"
-		else
-			client_ready=1
+			return 1
 		fi
+		if ! "$PROG" check --config "$RUN_DIR/sing-box-c.json.new" 2>>"$LOG_PATH"; then
+			log "Error: wrong client configuration detected."
+			return 1
+		fi
+		client_ready=1
 	fi
 
 	if [ "$server_enabled" = "1" ]; then
-		if ! ucode -S "$HP_DIR/scripts/generate_server.uc" 2>>"$LOG_PATH" || \
+		if ! ucode -S "$HP_DIR/scripts/generate_server.uc" 2>>"$LOG_PATH" ||
 		   [ ! -s "$RUN_DIR/sing-box-s.json.new" ]; then
 			log "Error: failed to generate server configuration."
-			rm -f "$RUN_DIR/sing-box-s.json.new"
-		elif ! "$PROG" check --config "$RUN_DIR/sing-box-s.json.new" 2>>"$LOG_PATH"; then
-			log "Error: wrong server configuration detected."
-			rm -f "$RUN_DIR/sing-box-s.json.new"
-		else
-			server_ready=1
+			return 1
 		fi
-	fi
-
-	# A reload is all-or-nothing; never replace a running instance with an
-	# empty procd definition just because its new configuration is invalid.
-	if [ "${HP_RELOAD:-0}" -eq 1 ] && {
-		{ [ "$outbound_node" != "nil" ] && [ "$client_ready" -ne 1 ]; } ||
-		{ [ "$server_enabled" -eq 1 ] && [ "$server_ready" -ne 1 ]; }
-	}; then
-		return 1
+		if ! "$PROG" check --config "$RUN_DIR/sing-box-s.json.new" 2>>"$LOG_PATH"; then
+			log "Error: wrong server configuration detected."
+			return 1
+		fi
+		# ACME needs a writable directory. Uploaded keys already get their
+		# service owner at publication; don't walk the service-owned tree.
+		local certs="$HP_DIR/certs"
+		if ! { [ ! -L "$certs" ] && mkdir -p "$certs" &&
+		       chown sing-box:sing-box "$certs" && chmod 750 "$certs"; }; then
+			log "Error: failed to prepare the server certificate directory."
+			return 1
+		fi
+		# The core check above ran as root; verify file access before publishing.
+		if [ -x "/sbin/ujail" ] && ! server_tls_readable "$RUN_DIR/sing-box-s.json.new" "$certs" >>"$LOG_PATH" 2>&1; then
+			return 1
+		fi
+		server_ready=1
 	fi
 
 	HP_CONFIG_CHANGED=1
 	if [ "$client_ready" -eq 1 ]; then
 		mv -f "$RUN_DIR/sing-box-c.json.new" "$RUN_DIR/sing-box-c.json" || return 1
 	else
-		rm -f "$RUN_DIR/sing-box-c.json.new" "$RUN_DIR/sing-box-c.json"
+		rm -f "$RUN_DIR/sing-box-c.json" || return 1
 	fi
 	if [ "$server_ready" -eq 1 ]; then
 		mv -f "$RUN_DIR/sing-box-s.json.new" "$RUN_DIR/sing-box-s.json" || return 1
 	else
-		rm -f "$RUN_DIR/sing-box-s.json.new" "$RUN_DIR/sing-box-s.json"
-	fi
-	if [ "$client_ready" -ne 1 ] && [ "$server_ready" -ne 1 ]; then
-		sync_subscription_cron 0 || log "Error: failed to clear the subscription update schedule."
-		return 1
+		rm -f "$RUN_DIR/sing-box-s.json" || return 1
 	fi
 
 	case "$client_ready:$routing_mode" in
@@ -843,33 +936,21 @@ EOF
 	esac
 
 	# Prepare firewall before sing-box inserts native TUN auto-redirect rules.
-	local firewall_ready=1
 	HP_NETWORK_CHANGED=1
 	if ! HOMEPROXY_SERVER_READY="$server_ready" \
 		ucode "$HP_DIR/scripts/firewall_pre.uc" 2>>"$LOG_PATH"; then
 		log "Error: failed to prepare firewall includes."
-		[ "${HP_RELOAD:-0}" -ne 1 ] || return 1
-		clear_firewall
-		firewall_ready=0
-		client_ready=0
-		rm -f "$RUN_DIR/sing-box-c.json"
+		return 1
 	fi
-	if [ "$firewall_ready" -eq 1 ] && ! firewall_apply; then
-		log "Error: failed to apply client firewall rules."
-		[ "${HP_RELOAD:-0}" -ne 1 ] || return 1
-		clear_firewall
-		firewall_ready=0
-		client_ready=0
-		rm -f "$RUN_DIR/sing-box-c.json"
+	if ! firewall_apply; then
+		log "Error: failed to apply HomeProxy firewall rules."
+		return 1
 	fi
-	local dns_port
 	config_get dns_port "infra" "dns_port" "5333"
 	if ! apply_dnsmasq "$client_ready" "$dns_port"; then
 		log "Error: failed to apply client DNSMasq rules (no usable default conf-dir or startup unconfirmed)."
 		return 1
 	fi
-
-	HP_CLIENT_READY="$client_ready"
 
 	if [ "$client_ready" -eq 1 ]; then
 		# sing-box (client)
@@ -901,19 +982,6 @@ EOF
 
 		procd_close_instance
 	fi
-
-	if [ "$client_ready" -eq 0 ] && [ "$server_ready" -eq 1 ] && [ "$firewall_ready" -eq 0 ]; then
-		# A client-only setup failure may have cleared shared firewall includes.
-		if HOMEPROXY_SERVER_READY=1 ucode "$HP_DIR/scripts/firewall_pre.uc" 2>>"$LOG_PATH" && \
-		   firewall_apply; then
-			firewall_ready=1
-		else
-			log "Error: failed to restore server firewall rules; continuing with the server instance."
-			clear_firewall
-		fi
-	fi
-
-	[ "$client_ready" -eq 1 ] || [ "$server_ready" -eq 1 ] || return 1
 
 	if [ "$server_ready" -eq 1 ]; then
 		# Explicit server access, without transferring the runtime parent or
@@ -961,80 +1029,78 @@ EOF
 	procd_close_instance
 
 	[ "$client_ready" -ne 1 ] || touch "$RUN_DIR/sing-box-c.log" || return 1
-	if [ "$server_ready" -eq 1 ]; then
-		mkdir -p "$HP_DIR/certs"
-		chown -R sing-box:sing-box "$HP_DIR/certs"
-		chmod 750 "$HP_DIR/certs"
-	fi
+	HP_CLIENT_READY="$client_ready"
+	HP_SERVER_READY="$server_ready"
+}
 
-	if [ "$client_ready" -eq 1 ]; then
-		log "sing-box $sing_box_version client started."
-	elif [ "$outbound_node" != "nil" ]; then
-		log "sing-box $sing_box_version client failed to start."
-	fi
-	if [ "$server_ready" -eq 1 ]; then
-		log "sing-box $sing_box_version server started."
-	elif [ "$server_enabled" = "1" ]; then
-		log "sing-box $sing_box_version server failed to start."
-	fi
+_homeproxy_remove_runtime() {
+	[ ! -s "$RUN_DIR/sing-box-c.json" ] || HP_CLIENT_STOPPED=1
+	[ ! -s "$RUN_DIR/sing-box-s.json" ] || HP_SERVER_STOPPED=1
+
+	HP_NETWORK_CHANGED=1
+	clear_firewall || return 1
+	apply_dnsmasq 0 || return 1
+
+	HP_CONFIG_CHANGED=1
+	rm -f "$RUN_DIR/sing-box-c.json" "$RUN_DIR/sing-box-c.json.new" \
+		"$RUN_DIR/sing-box-s.json" "$RUN_DIR/sing-box-s.json.new"
 }
 
 stop_service() {
-	local client_was_running=0 server_was_running=0 status=0
-
-	# stop/restart holds the same native procd lock; preserve unresolved recovery.
-	# The all-disabled setup calls stop_service inside an active transaction.
-	if [ "${HP_TRANSACTION:-0}" -ne 1 ]; then
-		homeproxy_prepare_runtime || return 1
-		homeproxy_reload_cleanup || return 1
-		local DNSMASQ_DIR DNSMASQ_INCLUDE DNSMASQ_SECTION DNSMASQ_SPEC HP_DNS_PREVIOUS HP_DNS_CHANGED=0 HP_DNS_RETIRED=0
-		dnsmasq_discover
-		dnsmasq_previous || return 1
+	# Per-instance deletion could leave a peer running without shared state.
+	if [ -n "$1" ]; then
+		printf '%s\n' 'HomeProxy stop applies to the entire service.' >&2
+		HP_STOP_STATUS=1
+	else
+		homeproxy_transaction stop
+		HP_STOP_STATUS=$?
 	fi
-	[ ! -s "$RUN_DIR/sing-box-c.json" ] || client_was_running=1
-	[ ! -s "$RUN_DIR/sing-box-s.json" ] || server_was_running=1
+	# rc.common calls procd_kill regardless of stop_service's result; the
+	# transaction has already made (or refused) the one delete submission.
+	procd_kill() { :; }
+	return "$HP_STOP_STATUS"
+}
 
-	if [ "${HP_TRANSACTION:-0}" -ne 1 ]; then
-		config_load "$CONF"
-		sync_subscription_cron 0 || log "Error: failed to clear the subscription update schedule."
-	fi
-	clear_firewall || status=1
+service_stopped() {
+	return "${HP_STOP_STATUS:-0}"
+}
 
-	# Remove DNS hijack
-	apply_dnsmasq 0 || status=1
-
-	rm -f "$RUN_DIR/sing-box-c.json" "$RUN_DIR/sing-box-c.json.new" \
-		"$RUN_DIR/sing-box-s.json" "$RUN_DIR/sing-box-s.json.new"
-
-	# A transactional disable must retain log inodes until procd accepts it.
-	if [ "${HP_TRANSACTION:-0}" -eq 1 ]; then
-		HP_CLIENT_STOPPED="$client_was_running"
-		HP_SERVER_STOPPED="$server_was_running"
-		return "$status"
-	fi
-	if [ "$client_was_running" -eq 1 ]; then
-		rm -f "$RUN_DIR/sing-box-c.log"
-		log "sing-box client stopped."
-	fi
-	if [ "$server_was_running" -eq 1 ]; then
-		rm -f "$RUN_DIR/sing-box-s.log"
-		log "sing-box server stopped."
-	fi
-	return "$status"
+restart() {
+	# Native restart unconditionally starts, even after an uncertain stop.
+	trap '' TERM
+	stop "$@"
+	local status=$?
+	trap - TERM
+	[ "$status" -eq 0 ] || return "$status"
+	start "$@"
 }
 
 # Upstream wrappers finish with JSON cleanup/namespace restoration, masking
 # ubus failures. Capture the actual transport status without replacing procd's
 # JSON construction; the subshell keeps this adapter local to this submission.
-homeproxy_close_service() (
+homeproxy_procd_submit() (
 	HP_PROCD_STATUS=1
 	ubus() {
 		command ubus "$@"
 		HP_PROCD_STATUS=$?
 		return "$HP_PROCD_STATUS"
 	}
-	procd_close_service
-	return "$HP_PROCD_STATUS"
+	"$@"
+	case "$HP_PROCD_STATUS" in
+	0) return 0 ;;
+	# Native INVALID_ARGUMENT rejects the set/delete before changing it.
+	2) return 1 ;;
+	4)
+		# An already absent service makes explicit stop idempotent. A
+		# missing ubus service object is not proof of HomeProxy's absence.
+		[ "$1" = procd_kill ] || return 3
+		local state
+		state="$(command ubus call service list '{"name":"homeproxy"}')" || return 3
+		ucode -e 'const s = json(ARGV[0]); exit(type(s) !== "object" || length(keys(s)) !== 0);' -- "$state" && return 0
+		;;
+	esac
+	# A timeout or transport loss doesn't prove that procd didn't publish.
+	return 3
 )
 
 # Never copy into a surviving directory or consume the only recovery copy.
@@ -1056,7 +1122,7 @@ homeproxy_reload_cleanup() {
 		[ -e "$file" ] || [ -L "$file" ] || continue
 		[ "$file" = "$backup" ] || {
 			log "Error: unmarked runtime recovery backup retained at $file."
-			return 1
+			return 3
 		}
 	done
 	if [ ! -e "$state" ] && [ ! -L "$state" ]; then
@@ -1076,7 +1142,7 @@ homeproxy_reload_cleanup() {
 		fi
 	fi
 	log "Error: unresolved runtime recovery backup retained at $backup."
-	return 1
+	return 3
 }
 
 homeproxy_reload_phase() {
@@ -1086,11 +1152,17 @@ homeproxy_reload_phase() {
 }
 
 homeproxy_transaction() {
-	local service_open="${1:-0}" HP_TRANSACTION=1 HP_CLIENT_READY=0 HP_CLIENT_STOPPED=0 HP_SERVER_STOPPED=0
-	local backup="$RUN_DIR/.reload.pending" file status=0 firewall_restored=1 HP_CONFIG_CHANGED=0 HP_NETWORK_CHANGED=0
+	local action="$1" HP_CLIENT_READY=0 HP_SERVER_READY=0 HP_CLIENT_STOPPED=0 HP_SERVER_STOPPED=0 HP_CORE_VERSION
+	local backup="$RUN_DIR/.reload.pending" file status=0 submission=1 HP_CONFIG_CHANGED=0 HP_NETWORK_CHANGED=0
 	local HP_DNS_CHANGED=0 HP_DNS_RETIRED=0 HP_DNS_PREVIOUS DNSMASQ_DIR DNSMASQ_INCLUDE DNSMASQ_SECTION DNSMASQ_SPEC
-	homeproxy_prepare_runtime || return 1
-	[ "$service_open" -eq 1 ] || log "Reloading service..."
+	homeproxy_prepare_runtime || return 3
+	[ "$action" != reload ] || log "Reloading service..."
+	if [ -d "$backup" ] && [ ! -L "$backup" ]; then
+		chown root:root "$backup" && chmod 700 "$backup" || return 3
+	fi
+	homeproxy_reload_cleanup || return $?
+	dnsmasq_discover || return 1
+	dnsmasq_previous || return 1
 	# Configuration contains credentials; also tighten files from older installs.
 	for file in sing-box-c.json sing-box-s.json; do
 		if [ -e "$RUN_DIR/$file" ] || [ -L "$RUN_DIR/$file" ]; then
@@ -1100,12 +1172,6 @@ homeproxy_transaction() {
 			[ "$file" != sing-box-c.json ] || chown root:root "$RUN_DIR/$file" || return 1
 		fi
 	done
-	if [ -d "$backup" ] && [ ! -L "$backup" ]; then
-		chown root:root "$backup" && chmod 700 "$backup" || return 1
-	fi
-	homeproxy_reload_cleanup || return 1
-	dnsmasq_discover
-	dnsmasq_previous || return 1
 	(umask 077; set -C; printf preparing > "$RUN_DIR/reload.state") || return 1
 	mkdir -m 700 "$backup" || return 1
 	for file in sing-box-c.json sing-box-s.json fw4_input.nft; do
@@ -1120,39 +1186,57 @@ homeproxy_transaction() {
 		return 1
 	fi
 
-	homeproxy_reload_phase installing || return 1
-	[ "$service_open" -eq 1 ] || procd_open_service "$CONF" "$initscript"
-	if _homeproxy_start_service && homeproxy_close_service; then
+	homeproxy_reload_phase installing || return 3
+	if [ "$action" = stop ]; then
+		if _homeproxy_remove_runtime; then
+			homeproxy_procd_submit procd_kill "$CONF"
+			submission=$?
+		fi
+	else
+		[ "$action" = start ] || procd_open_service "$CONF" "$initscript"
+		if _homeproxy_start_service; then
+			homeproxy_procd_submit procd_close_service
+			submission=$?
+		fi
+	fi
+	case "$submission" in
+	0)
 		# Only change scheduling once procd has accepted the new service.
-		sync_subscription_cron "$HP_CLIENT_READY" ||
-			log "Error: failed to update the subscription update schedule."
+		if [ "$action" = stop ]; then
+			configure_subscription_cron 0 '' || log "Error: failed to clear the subscription update schedule."
+		else
+			sync_subscription_cron "$HP_CLIENT_READY" || log "Error: failed to update the subscription update schedule."
+		fi
 		if [ "$HP_CLIENT_STOPPED" -eq 1 ]; then
-			rm -f "$RUN_DIR/sing-box-c.log"
+			rm -f "$RUN_DIR/sing-box-c.log" || log "Error: failed to remove the stopped client log."
 			log "sing-box client stopped."
 		fi
 		if [ "$HP_SERVER_STOPPED" -eq 1 ]; then
-			rm -f "$RUN_DIR/sing-box-s.log"
+			rm -f "$RUN_DIR/sing-box-s.log" || log "Error: failed to remove the stopped server log."
 			log "sing-box server stopped."
 		fi
-		homeproxy_reload_phase clean || return 1
-		homeproxy_reload_cleanup || {
-			log "Error: service configured but runtime backup cleanup failed at $backup."
-			return 1
-		}
+		[ "$HP_CLIENT_READY" -eq 0 ] || log "sing-box $HP_CORE_VERSION client configured."
+		[ "$HP_SERVER_READY" -eq 0 ] || log "sing-box $HP_CORE_VERSION server configured."
+		if ! homeproxy_reload_phase clean || ! homeproxy_reload_cleanup; then
+			log "Error: procd accepted the service change but runtime backup cleanup failed at $backup."
+			return 2
+		fi
 		return 0
-	fi
+		;;
+	3)
+		log "Error: procd submission was not confirmed; runtime recovery retained at $backup."
+		return 3
+		;;
+	esac
 
-	if [ "$HP_CONFIG_CHANGED" -eq 1 ] || [ "$HP_NETWORK_CHANGED" -eq 1 ]; then
+	if [ "$HP_CONFIG_CHANGED" -eq 1 ]; then
 		for file in sing-box-c.json sing-box-s.json; do
 			homeproxy_restore "$backup/$file" "$RUN_DIR/$file" || status=1
 		done
-		homeproxy_restore "$backup/fw4_input.nft" "$RUN_DIR/fw4_input.nft" || firewall_restored=0
 	fi
-	rm -f "$RUN_DIR/sing-box-c.json.new" "$RUN_DIR/sing-box-s.json.new"
-	if [ "$firewall_restored" -ne 1 ]; then
-		status=1
-	elif [ "$HP_NETWORK_CHANGED" -eq 1 ]; then
-		firewall_apply || status=1
+	rm -f "$RUN_DIR/sing-box-c.json.new" "$RUN_DIR/sing-box-s.json.new" || status=1
+	if [ "$HP_NETWORK_CHANGED" -eq 1 ]; then
+		homeproxy_restore "$backup/fw4_input.nft" "$RUN_DIR/fw4_input.nft" && firewall_apply || status=1
 	fi
 	if [ "$HP_DNS_CHANGED" -eq 1 ]; then
 		if ! dnsmasq_snapshot "$backup" restore_dnsmasq_path; then
@@ -1171,17 +1255,16 @@ homeproxy_transaction() {
 	fi
 	if [ "$status" -ne 0 ]; then
 		log "Error: service setup failed and runtime restoration was incomplete; backup retained at $backup."
-	else
-		log "Error: service setup failed; previous runtime configuration retained."
-		homeproxy_reload_phase clean && homeproxy_reload_cleanup ||
-			log "Error: failed to remove restored runtime backup at $backup."
+		return 3
 	fi
+	log "Error: service setup failed; previous runtime configuration retained."
+	homeproxy_reload_phase clean && homeproxy_reload_cleanup ||
+		log "Error: failed to remove restored runtime backup at $backup."
 	return 1
 }
 
 start_service() {
-	local HP_RELOAD=1
-	homeproxy_transaction 1
+	homeproxy_transaction start
 	HP_START_STATUS=$?
 	# rc_procd already opened this definition. It must not submit a second,
 	# empty definition after the transaction has closed (or rejected) it.
@@ -1193,23 +1276,30 @@ service_started() {
 	return "${HP_START_STATUS:-0}"
 }
 
+# Native rc.common returns this status to synchronous reload callers:
+# 0 applied/no-op; 1 not published and old runtime intact/restored;
+# 2 accepted, recovery cleanup failed; 3 uncertain, retain all recovery.
 reload_service() {
-	local HP_RELOAD=1
-	homeproxy_transaction
+	homeproxy_transaction reload
 }
 
 service_triggers() {
-	local outbound_node server_enabled
-	config_load "$CONF"
-	config_get outbound_node "config" "main_node" "nil"
-	config_get_bool server_enabled "server" "enabled" "0"
+	local outbound_node client_ready="${HP_CLIENT_READY:-}" server_ready="${HP_SERVER_READY:-}"
+	# Register triggers for the same settings as the submitted definition.
+	if [ -z "$client_ready" ] || [ -z "$server_ready" ]; then
+		config_load "$CONF" || return 1
+		config_get outbound_node "config" "main_node" "nil"
+		config_get_bool server_ready "server" "enabled" "0"
+		client_ready=0
+		[ "$outbound_node" = "nil" ] || client_ready=1
+	fi
 
 	# Keep Apply able to enable the service, but do not wake a disabled service
 	# on interface events. The disabling reload still completes runtime cleanup.
 	procd_add_reload_trigger "$CONF"
-	if [ "$outbound_node" != "nil" ] || [ "$server_enabled" -eq 1 ]; then
+	if [ "$client_ready" -eq 1 ] || [ "$server_ready" -eq 1 ]; then
 		# System time servers affect the client's bootstrap path; reload when edited.
-		if [ "$outbound_node" != "nil" ]; then
+		if [ "$client_ready" -eq 1 ]; then
 			procd_add_config_trigger "config.change" "system" /etc/init.d/$CONF reload
 		fi
 		# The next uplink may not exist yet; observe all interfaces while enabled.

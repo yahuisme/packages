@@ -1889,6 +1889,27 @@ msgid "Subscriptions"
 msgstr ""
 
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:1943
+msgid "Subscription changes were applied, but cleanup failed. Check the subscription log and retained recovery files before retrying."
+msgstr ""
+
+msgid "The subscription update outcome is unknown. Check the subscription log and retained recovery files before retrying."
+msgstr ""
+
+msgid "Some subscriptions failed. Check the subscription log."
+msgstr ""
+
+msgid "Save or discard your edits, then reload the page to refresh the node list."
+msgstr ""
+
+msgid "Unable to refresh the node list."
+msgstr ""
+
+msgid "Resource changes were kept, but cleanup failed. Check the log before retrying."
+msgstr ""
+
+msgid "Current node status unavailable"
+msgstr ""
+
 msgid "Subscriptions updated successfully."
 msgstr ""
 

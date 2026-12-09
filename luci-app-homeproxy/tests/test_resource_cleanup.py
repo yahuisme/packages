@@ -189,9 +189,13 @@ exec /bin/rm "$@"
 
     def test_metadata_only_refresh_reuses_local_rules(self):
         self.update()
+        files = [self.resources/f'{name}_cn.srs' for name in ('geoip', 'geosite')]
+        inodes = [p.stat().st_ino for p in files]
+        self.env['FAIL_RELOAD'] = '1'
         self.generation = 2
         self.requests.clear()
         self.update()
+        self.assertEqual([p.stat().st_ino for p in files], inodes)
         self.assertEqual(len(self.requests), 4, self.requests)
         self.assertTrue(all(p.endswith('/version') or '/digest?' in p for p in self.requests))
         for resource in ('geoip_cn', 'geosite_cn'):
@@ -199,6 +203,24 @@ exec /bin/rm "$@"
             self.assertEqual((self.resources/f'{resource}.ver').read_text(),
                              f'20240203040506 {self.generation:040x}\n')
         self.update(3)
+
+    def test_applied_but_cleanup_failed_keeps_both_generations(self):
+        self.update()
+        previous = self.snapshot()
+        self.generation = 2
+        self.payload = b'SRS\x01next'
+        init = self.root/'bin/init'
+        init.write_text('#!/bin/sh\n[ "$1" = reload ] || exit 0\nprintf "reload\\n" >> "$CALLS"\nexit 2\n')
+        self.env['CALLS'] = str(self.root/'reloads')
+        self.update(1)
+        self.assertEqual((self.root/'reloads').read_text(), 'reload\n')
+        self.assertEqual(self.result()['cleanup_failed'], '1')
+        self.assertEqual(self.result()['apply_failed'], '0')
+        self.assertEqual(self.snapshot()['geoip_cn.srs'], self.payload)
+        backups = list(self.root.glob('resources.old.*'))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual((backups[0]/'geoip_cn.srs').read_bytes(), previous['geoip_cn.srs'])
+        self.assertFalse(Path(str(backups[0]) + '.cleanup-ready').exists())
 
     def test_existing_stat_proof_is_retried_without_stat_applet(self):
         old = self.root/'resources.old.1234'

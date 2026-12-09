@@ -3,6 +3,24 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parents[1] / 'root/etc/homeproxy/scripts'
 PREAMBLE = "\nfunction isEmpty(v) { return v === null || v === '' || (type(v) in ['object', 'array'] && length(v) === 0); }\nfunction validation(t,v) { if (t === 'port') return int(v)>0 && int(v)<65536; if(t==='ip6addr') return false; return !!v; }\nfunction urldecode(v) { return type(v)==='string' ? replace(v, /%([0-9a-fA-F]{2})/g, (_, x)=>chr(int(x,16))) : null; }\nfunction urldecode_params(v) { let o={}; for(let p in split(v,'&')) { let kv=split(p,'=',2); o[urldecode(kv[0])]=urldecode(kv[1]); } return o; }\nconst sing_features={with_quic:true,with_utls:true};\nfunction log(...args) {}\nfunction log_missing_quic(...args) {}\nfunction parseECHConfig(v) { return {}; }\n"
 class SubscriptionParsing(unittest.TestCase):
+    def test_repeated_endpoints_reuse_native_validation_calls(self):
+        helper = (BASE / 'homeproxy.uc').read_text()
+        source = (BASE / 'update_subscriptions.uc').read_text()
+        parser = helper[helper.index('export function decodeBase64Str'):
+                        helper.index('/* String parser end */')].replace('export function', 'function')
+        functions = source[source.index('function has_value'):source.index('function main()')]
+        preamble = PREAMBLE.replace('function validation(t,v) {',
+            "let calls=0;\nfunction validation(t,v) { calls++; if (t === 'ip4addr') return false;")
+        invocation = '''
+const nodes = [];
+for (let i = 0; i < 1000; i++)
+    push(nodes, parse_uri('trojan://secret@node.example:443#Node' + i));
+print(sprintf('%J', { calls, valid: length(filter(nodes, (node) => node?.port === '443')) }));
+'''
+        result = subprocess.run(['ucode', '-e', preamble + parser + functions + invocation],
+                                text=True, capture_output=True, check=True, timeout=10)
+        self.assertEqual(json.loads(result.stdout), {'calls': 5, 'valid': 1000})
+
     def test_vmess_tls_verification_flags(self):
         node_id = '11111111-1111-4111-8111-111111111111'
         for active, flags, expected in (

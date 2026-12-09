@@ -61,8 +61,9 @@ class RuntimeInitNative(unittest.TestCase):
             prepare += ('mount --bind "$1/etc/config" "$1/etc/config"; '
                         'mount -o remount,bind,ro "$1/etc/config"; '
                         'echo reached-native-commit >&2; ')
-        result = subprocess.run(['unshare', '--mount', '--net', '--fork',
+        result = subprocess.run(['unshare', '--mount', '--propagation', 'private', '--pid', '--net', '--fork',
                                  '/bin/sh', '-ec',
+                                 'test "$(ip -o link show | cut -d: -f2)" = " lo"; ' +
                                  prepare + 'mount -t proc proc "$1/proc"; shift; exec chroot "$@"',
                                  'hp-rootfs', str(self.root), str(self.root), *args],
                                 env=dict(os.environ, PATH='/usr/sbin:/usr/bin:/sbin:/bin', TMPDIR='/tmp'),

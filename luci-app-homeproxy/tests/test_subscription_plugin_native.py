@@ -32,7 +32,7 @@ const user_agent='fixture',update_proxy=null,allow_insecure='0',packet_encoding=
 const uciconfig='homeproxy',ucinode='node',ucimain='config';
 const filter_mode='disabled',filter_keywords=[];
 function wGET(url){return payload;}
-function reload_service(){return true;}
+function reload_service(){return 0;}
 function log_error(...args){warn('update failure\\n');}
 '''
             source += helper[helper.index('export function isEmpty'):helper.index('export function strToBool')].replace('export function','function')

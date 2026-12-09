@@ -18,7 +18,9 @@ class SubscriptionReconcile(unittest.TestCase):
     def run_main(self, payload, blacklist=(), urls=None):
         h = (BASE / 'homeproxy.uc').read_text()
         s = (BASE / 'update_subscriptions.uc').read_text()
-        parser = PREAMBLE + h[h.index('export function decodeBase64Str'):h.index('/* String parser end */')].replace('export function', 'function')
+        begin, end = 'function isEmpty(', 'function validation('
+        parser = PREAMBLE[:PREAMBLE.index(begin)] + h[h.index('export ' + begin):h.index('export function normalizeList')].replace('export ', '') + PREAMBLE[PREAMBLE.index(end):]
+        parser += h[h.index('export function decodeBase64Str'):h.index('/* String parser end */')].replace('export function', 'function')
         parser += s[s.index('function has_value'):s.index('function main()')]
         pre = '''import {md5} from 'digest';
 const node_cache={},node_config_cache={},node_result=[],reconcile_group={};
@@ -35,7 +37,7 @@ function filter_check(label){return label in blacklist;}
 function synchronizeNodeLabels(){return {used:{},changed:0};}
 function reserveUniqueLabel(used,label){return label;}
 function reconcileUrltestNodes(){}
-function reload_service(){return true;}
+function reload_service(){return 0;}
 function log_error(...args){warn(sprintf('%J',args));}
 '''
         pre = 'const payload=' + json.dumps(payload) + ',blacklist=' + json.dumps(blacklist) + ',subscription_urls=' + json.dumps(urls or [URL]) + ';\n' + pre
@@ -93,6 +95,16 @@ function log_error(...args){warn(sprintf('%J',args));}
         r = self.run_main(base64.b64encode(b'trojan://secret@good.example:443#good\n\ntrojan://secret@good.example:443#good').decode())
         self.assertTrue(r['reconcile_group'][GROUP])
         self.assertEqual(len(r['nodes']), 1)
+
+    def test_nonblank_sentinel_does_not_authorize_pruning(self):
+        import base64
+        body = 'trojan://secret@good.example:443#good\n\nnil\n'
+        for payload in (body, base64.b64encode(body.encode()).decode()):
+            with self.subTest(encoded=payload != body):
+                r = self.run_main(payload)
+                self.assertFalse(r['reconcile_group'][GROUP])
+                self.assertEqual(r['deleted'], [])
+                self.assertEqual(r['commits'], 0)
 
     def test_all_invalid_keeps_existing_without_commit(self):
         r = self.run_main('proxies:\n' + BAD)
@@ -156,7 +168,7 @@ const user_agent='fixture',update_proxy=null,allow_insecure='0',packet_encoding=
 const uciconfig='homeproxy',ucinode='node',ucimain='config';
 const filter_mode='disabled',filter_keywords=[];
 function wGET(url){return type(payload)==='object' ? payload[url] : payload;}
-function reload_service(){warn('RELOAD\\n');return true;}
+function reload_service(){warn('RELOAD\\n');return 0;}
 function log_error(...args){warn(sprintf('%J',args)+'\\n');}
 '''
             source += h[h.index('export function isEmpty'):h.index('export function strToBool')].replace('export function', 'function')

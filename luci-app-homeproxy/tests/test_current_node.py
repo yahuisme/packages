@@ -28,7 +28,7 @@ def exercise(cases):
                      helper.index('export function synchronizeNodeLabels')].replace('export function', 'function')
     rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
     start = rpc.index('\tcurrent_node_get:')
-    method = rpc[rpc.index('\t\tcall: function() {', start):rpc.index('\n\t},', start)].strip()[len('call: '):]
+    method = rpc[rpc.index('\t\tcall: function(', start):rpc.index('\n\t},', start)].strip()[len('call: '):]
     start = method.index("const node_tags = createNodeOutboundTags(uci, 'homeproxy');")
     end = method.index('\n\t\t\treturn {', start)
     legacy = method[:start] + "const node_tags = createNodeOutboundTags(uci, 'homeproxy');\nconst section_id = filter(keys(node_tags), (id) => node_tags[id] === tag)[0];\n" + method[end:]
@@ -37,6 +37,9 @@ def exercise(cases):
     helpers = helpers.replace('return tags;', 'stats.tags = tags; return tags;')
     prelude = '''
 let stats, input, nodes;
+const RUN_DIR = '/private-fixture';
+function lstat(path) { return input.busy || (input.change && stats.curl) ? {} : null; }
+function readfile(path) { stats.reads++; return input.runtime == null ? null : sprintf('%J', input.runtime); }
 function cursor() { return {
  load: () => stats.load++,
  get: function(c, s, o) { stats.get++; return o === 'main_node' ? (input.mode || 'urltest') : (input.port ?? '9090'); },
@@ -57,7 +60,7 @@ function compare(value, tag) {
  return value === tag;
 }
 function reset() {
- stats = {load:0, get:0, get_all:0, curl:0, node_visits:0, label_probes:0, reverse_comparisons:0, order:[], tags:null};
+ stats = {load:0, get:0, get_all:0, curl:0, reads:0, node_visits:0, label_probes:0, reverse_comparisons:0, order:[], tags:null};
 }
 '''
     source = prelude + helpers + '\nconst plain = ' + method + ';\n'
@@ -68,10 +71,11 @@ function reset() {
 let results = [];
 for (input in inputs) {
  nodes = {}; for (let n in input.nodes) nodes[n['.name']] = n;
- reset(); let original = plain();
- reset(); let actual; for (let i=0; i<(input.repeats || 1); i++) actual = counted();
+ const request = input.live ? {args:{urltest_only:true}} : null;
+ reset(); let original = plain(request);
+ reset(); let actual; for (let i=0; i<(input.repeats || 1); i++) actual = counted(request);
  const current_counts = stats;
- reset(); let expected; for (let i=0; i<(input.repeats || 1); i++) expected = legacy();
+ reset(); let expected; for (let i=0; i<(input.repeats || 1); i++) expected = legacy(request);
  push(results, {name:input.name, actual, original, expected, current:current_counts, legacy:stats});
 }
 print(sprintf('%J', results));
@@ -93,6 +97,36 @@ print(sprintf('%J', results));
 
 
 class CurrentNode(unittest.TestCase):
+    def test_duplicate_label_probes_are_linear_and_preserve_suffix_order(self):
+        nodes = [node('n' + str(i), 'Repeated') for i in range(1000)]
+        result, = exercise([{'name': 'duplicate-labels', 'nodes': nodes, 'tag': 'Repeated (1000)'}])
+        self.assertEqual(result['current']['label_probes'], 1999)
+        self.assertEqual(result['current']['tags'], {
+            'n' + str(i): 'Repeated' if i == 0 else f'Repeated ({i + 1})' for i in range(1000)
+        })
+        self.assertEqual(result['actual']['active']['id'], 'n999')
+
+    def test_status_uses_runtime_not_unapplied_settings(self):
+        urltest = {'outbounds': [{'tag': 'main-out', 'type': 'urltest', 'outbounds': ['Live']}],
+                   'experimental': {'clash_api': {'external_controller': '127.0.0.1:9090'}}}
+        manual = {'outbounds': [{'tag': 'main-out', 'type': 'socks'}]}
+        cases = [
+            {'name': 'live-urltest', 'mode': 'manual', 'runtime': urltest, 'tag': 'Live'},
+            {'name': 'live-manual', 'mode': 'urltest', 'runtime': manual},
+            {'name': 'busy', 'busy': True, 'runtime': urltest},
+            {'name': 'changed-during-controller-read', 'change': True, 'runtime': urltest, 'tag': 'Live'},
+            {'name': 'missing-runtime'},
+        ]
+        rows = exercise([dict(c, live=True, nodes=[]) for c in cases])
+        self.assertEqual([r['actual']['mode'] for r in rows], ['urltest', 'manual', None, None, None])
+        self.assertEqual(rows[0]['actual']['active']['label'], 'Live')
+        self.assertTrue(rows[0]['actual']['selected'])
+        self.assertEqual([r['current']['curl'] for r in rows], [1, 0, 0, 1, 0])
+        for r in rows:
+            self.assertEqual(r['actual'], r['original'])
+            self.assertEqual(r['current']['load'], 0)
+            self.assertEqual(r['current']['node_visits'], 0)
+
     def test_generated_diversion_tag_reservations_match_current_node_rpc(self):
         nodes = [node('node1', 'domain-route_test-urltest'), node('node2', 'Ordinary')]
         groups = [{'.name': 'route_test', '.type': 'domain_route', 'enabled': '1',

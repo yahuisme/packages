@@ -61,8 +61,8 @@ def fn(source, name, indent=''):
 
 
 class Reload(unittest.TestCase):
-    def run_real_cold_start(self, fault='', preexisting=False):
-        """Run the complete native rc.common -> procd.sh start dispatch."""
+    def run_native_dispatch(self, fault='', preexisting=False, action='start', expected=None):
+        """Run the complete native rc.common -> procd.sh dispatch."""
         with tempfile.TemporaryDirectory(prefix='homeproxy-rc-common-') as d:
             root = Path(d)
             runtime = root / 'root'
@@ -93,7 +93,16 @@ json_dump() { printf '%s' "$INSTANCES"; }
 json_cleanup() { JSON_INSTANCES=0; INSTANCES=''; }
 ''')
             ubus = root / 'bin/ubus'
-            ubus.write_text('#!/bin/sh\n' + DNS_UBUS + 'printf "ubus:%s:%s\\n" "$3" "$4" >> "$ROOT/events"\n[ "$FAULT" != ubus ]\n')
+            ubus.write_text('#!/bin/sh\n' + DNS_UBUS + r'''
+printf "ubus:%s:%s\n" "$3" "$4" >> "$ROOT/events"
+case "$3:$FAULT" in
+ set:ubus|delete:delete-rejected) exit 2;;
+ set:ubus-lost|delete:delete-lost) exit 7;;
+ delete:delete-absent|delete:delete-unknown) exit 4;;
+ list:delete-absent) printf '{}\n';;
+ list:delete-unknown) printf '{"homeproxy":{}}\n';;
+esac
+''')
             ubus.chmod(0o755)
 
             old = {run / 'sing-box-c.json': 'OLD CLIENT',
@@ -104,9 +113,20 @@ json_cleanup() { JSON_INSTANCES=0; INSTANCES=''; }
             if preexisting:
                 for path, text in old.items():
                     path.write_text(text)
+            logs = {run / f'sing-box-{suffix}.log': f'OLD LOG {suffix}' for suffix in ('c', 's')}
+            for path, text in logs.items():
+                path.write_text(text)
+            log_inodes = {path: path.stat().st_ino for path in logs}
 
             stubs = r'''
-config_load() { :; }
+config_load() {
+ [ "$FAULT:$1" != dhcp-load:dhcp ] || return 1
+ [ "$1" != homeproxy ] || printf 'uci-load\n' >> "$ROOT/events"
+ [ "$FAULT:$1" != config-load:homeproxy ] || return 1
+ if [ "$FAULT" = config-reload ] && [ "$1" = homeproxy ]; then
+  [ "$(busybox grep -c '^uci-load$' "$ROOT/events")" -lt 2 ] || return 1
+ fi
+}
 config_get() { case "$2.$3" in config.main_node) eval "$1=node";; config.routing_mode) eval "$1=bypass_mainland_china";; *) eval "$1=\"$4\"";; esac; }
 config_get_bool() { case "$2.$3" in server.enabled|config.dashboard_enabled) eval "$1=1";; *) eval "$1=0";; esac; }
 mkdir() {
@@ -114,12 +134,21 @@ mkdir() {
  command mkdir "$@"
 }
 sync_subscription_cron() { printf 'cron-sync\n' >> "$ROOT/events"; }
-procd_kill() { printf 'kill\n' >> "$ROOT/events"; }
+configure_subscription_cron() { sync_subscription_cron "$@"; }
 runtime_init() { [ "$FAULT" != runtime-init ] && printf '1.14.4 1\n'; }
-ucode() { case "$*" in *prepareFiles*) [ "$3" = "$RUN_DIR" ] && printf 'prepare\n' >> "$ROOT/events" || :;; *cleanup_urltest*) [ "$FAULT" != cleanup ];; *firewall_pre*) printf 'NEW FIREWALL' > "$RUN_DIR/fw4_input.nft";; *generate_client*) [ "$FAULT" != generate ] || return 1; printf 'NEW CLIENT' > "$RUN_DIR/sing-box-c.json.new";; *generate_server*) printf 'NEW SERVER' > "$RUN_DIR/sing-box-s.json.new";; esac; }
+ucode() { case "$*" in *prepareFiles*) [ "$3" = "$RUN_DIR" ] && printf 'prepare\n' >> "$ROOT/events" || :;; *cleanup_urltest*) [ "$FAULT" != cleanup ];; *firewall_pre*) printf 'NEW FIREWALL' > "$RUN_DIR/fw4_input.nft";; *generate_client*) [ "$FAULT" != generate ] || return 1; printf 'NEW CLIENT' > "$RUN_DIR/sing-box-c.json.new";; *generate_server*) printf 'NEW SERVER' > "$RUN_DIR/sing-box-s.json.new";; *) command ucode "$@";; esac; }
 check_stub() { :; }
-chown() { :; }
-fw4() { cp "$RUN_DIR/fw4_input.nft" "$ROOT/fw.live"; }
+chown() {
+ case "$*" in
+  *'/hp/certs') printf 'cert-chown:%s\n' "$1" >> "$ROOT/events";
+   [ "$FAULT" != certs ] || return 1;;
+ esac
+}
+rm() {
+ [ "$FAULT:$2" != "recovery-cleanup:$RUN_DIR/.reload.pending" ] || return 1
+ command rm "$@"
+}
+fw4() { printf 'fw4\n' >> "$ROOT/events"; cp "$RUN_DIR/fw4_input.nft" "$ROOT/fw.live"; }
 nft() { [ "$*" = '-n list chain inet fw4 input' ] && cat "$ROOT/fw.live"; }
 flock() { :; }
 logger() { :; }
@@ -131,7 +160,8 @@ lock() { :; }
             # otherwise sync_subscription_cron is overwritten and touches host cron.
             init += '\n' + stubs + DNS_RESTART
             init = init.replace('RUN_DIR="/var/run/homeproxy"', f'RUN_DIR="{run}"')
-            init += f'\nconfig_foreach() {{ :; }}\ndnsmasq_discover() {{ DNSMASQ_DIR="{dns}"; DNSMASQ_INCLUDE="{dns.parent}/dnsmasq-homeproxy.conf"; DNSMASQ_SECTION=lan; DNSMASQ_SPEC="{dns.parent}"; }}\n'
+            init += '\nconfig_foreach() { [ "$2" != dnsmasq ] || "$1" lan; }\n'
+            init = init.replace('/tmp/dnsmasq.$1.d', str(dns.parent)).replace('/tmp/dnsmasq.$dnsmasq_section.d', str(dns.parent))
             init = init.replace('HP_DIR="/etc/homeproxy"', f'HP_DIR="{root}/hp"')
             init = init.replace('DASHBOARD_DIR="$HP_DIR/dashboard"', f'DASHBOARD_DIR="{root}/dashboard"')
             init = init.replace('PROG="/usr/bin/sing-box"', 'PROG="check_stub"')
@@ -144,8 +174,45 @@ lock() { :; }
             env = dict(os.environ, ROOT=d, FAULT=fault, IPKG_INSTROOT=str(runtime),
                        PATH=str(root / 'bin') + ':' + os.environ['PATH'])
             result = subprocess.run(['busybox', 'ash', str(BASE / 'package/base-files/files/etc/rc.common'),
-                                     str(initscript), 'start'], env=env, capture_output=True, text=True)
+                                     str(initscript), action], env=env, capture_output=True, text=True, timeout=10)
             events = (root / 'events').read_text().splitlines() if (root / 'events').exists() else []
+            if expected is not None:
+                self.assertEqual(result.returncode, expected, (action, fault, events, result.stderr))
+                submitted = [event for event in events if event.startswith(('ubus:set:', 'ubus:delete:'))]
+                if fault in ('dhcp-load', 'config-reload', 'certs') or (action == 'reload' and fault == 'config-load'):
+                    self.assertEqual(submitted, [], events)
+                    self.assertNotIn('fw4', events)
+                elif action == 'stop' or (action == 'restart' and expected != 0):
+                    self.assertEqual(submitted, ['ubus:delete:'], events)
+                else:
+                    if action == 'restart':
+                        self.assertEqual(submitted.pop(0), 'ubus:delete:', events)
+                    self.assertEqual(len(submitted), 1, events)
+                    self.assertTrue(submitted[0].startswith('ubus:set:'), events)
+                    self.assertEqual([e for e in events if e.startswith('cert-chown:')],
+                                     ['cert-chown:sing-box:sing-box'], events)
+                if expected == 1:
+                    for path, text in old.items():
+                        self.assertEqual(path.read_text(), text, (fault, path, events))
+                    self.assertFalse((run / '.reload.pending').exists())
+                elif expected in (2, 3):
+                    self.assertEqual((run / '.reload.pending/sing-box-c.json').read_text(), 'OLD CLIENT')
+                    self.assertEqual((run / 'reload.state').read_text(), 'clean' if expected == 2 else 'installing')
+                if action == 'stop' and expected == 0:
+                    self.assertFalse(any(run.glob('sing-box-*.json')))
+                    self.assertFalse(any(path.exists() for path in logs))
+                    self.assertEqual(events[-1], 'cron-sync', events)
+                    self.assertNotIn('uci-load', events)
+                elif expected != 0:
+                    for path, text in logs.items():
+                        self.assertEqual((path.stat().st_ino, path.read_text()), (log_inodes[path], text))
+                if fault in ('recovery-cleanup', 'ubus-lost'):
+                    self.assertEqual((run / 'sing-box-c.json').read_text(), 'NEW CLIENT')
+                if expected == 3:
+                    self.assertNotIn('cron-sync', events)
+                if fault == 'delete-rejected':
+                    self.assertIn('OLD FIREWALL', (root / 'fw.live').read_text())
+                return
             submissions = [line for line in events if line.startswith('ubus:set:')]
             self.assertEqual(result.stderr, '', result.stdout)
             self.assertNotIn('kill', events)
@@ -205,7 +272,7 @@ lock() { :; }
             inodes = {path: path.stat().st_ino for path in old} if preexisting else {}
             (root / 'bin').mkdir()
             ubus = root / 'bin/ubus'
-            ubus.write_text('#!/bin/sh\n' + DNS_UBUS + 'printf "ubus:%s\\n" "$4" >> "$ROOT/events"\ncase "$FAULT" in ubus|retired-submit|retired-sibling-submit|restore-remove|restore-copy) exit 1;; esac\n')
+            ubus.write_text('#!/bin/sh\n' + DNS_UBUS + 'printf "ubus:%s\\n" "$4" >> "$ROOT/events"\ncase "$FAULT" in ubus|retired-submit|retired-sibling-submit|restore-remove|restore-copy) exit 2;; esac\n')
             ubus.chmod(0o755)
             # Load every production function without executing its path discovery.
             code = INIT[INIT.index('dnsmasq_select() {'):] + '\n'
@@ -405,7 +472,7 @@ exit $?
                 self.assertEqual((new_dns.parent / 'dnsmasq-homeproxy.conf').exists(), not fault)
                 if fault in ('dns', 'dns-false-success', 'dns-wrong-config', 'ubus'):
                     backup = run / '.reload.pending'
-                    self.assertEqual(result.returncode, 1, events)
+                    self.assertEqual(result.returncode, 3, events)
                     if fault == 'dns-false-success':
                         self.assertIn('dns-not-replaced', events)
                     self.assertEqual((run / 'reload.state').read_text(), 'installing')
@@ -434,14 +501,14 @@ exit $?
                     self.assertIn('OLD FIREWALL', (root / 'fw.live').read_text())
             if fault == 'fw-restore-copy':
                 self.assertEqual(events.count('fw4'), 1, events)
-                self.assertEqual(result.returncode, 1, events)
+                self.assertEqual(result.returncode, 3, events)
                 self.assertEqual((run / 'reload.state').read_text(), 'installing')
                 self.assertEqual((run / '.reload.pending/fw4_input.nft').read_text(), 'OLD FIREWALL')
                 self.assertFalse((run / 'fw4_input.nft').exists())
                 self.assertFalse(any(e.startswith('ubus:') for e in events), events)
                 return
             if fault.startswith('restore-'):
-                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.returncode, 3)
                 backups = list(run.glob('.reload.*'))
                 self.assertEqual(len(backups), 1)
                 self.assertEqual((backups[0] / 'dnsmasq.d/redirect-dns.conf').read_text(), 'OLD DNS')
@@ -454,7 +521,9 @@ exit $?
                 self.assertIn('restoration was incomplete', (run / 'log').read_text())
                 self.assertTrue((run / '.reload.pending/dnsmasq.paths').is_file())
             if fault and preexisting:
-                self.assertNotEqual(result.returncode, 0, (fault, events))
+                uncertain = fault in ('fw-nft-stale', 'dns-false-success') or (
+                    switch_dns and fault in ('dns', 'ubus', 'dns-wrong-config'))
+                self.assertEqual(result.returncode, 3 if uncertain else 1, (fault, events))
                 for path, text in old.items():
                     self.assertTrue(path.exists(), (fault, path, events))
                     self.assertEqual(path.read_text(), text, (fault, path, events))
@@ -522,13 +591,29 @@ exit $?
                 self.run_case(fault, 'both')
 
     def test_cold_start_submission_failure_is_reported_and_restored(self):
-        self.run_real_cold_start('ubus', preexisting=True)
+        self.run_native_dispatch('ubus', preexisting=True)
+
+    def test_native_reload_defines_all_exit_codes(self):
+        for fault, status in [('config-load', 1), ('config-reload', 1), ('dhcp-load', 1), ('certs', 1),
+                              ('', 0), ('recovery-cleanup', 2), ('ubus-lost', 3)]:
+            # The cleanup failure refers to recovery deletion, not URLTest repair.
+            with self.subTest(fault=fault, status=status):
+                self.run_native_dispatch(fault, True, 'reload', status)
+
+    def test_native_stop_checks_delete_and_restores_on_rejection(self):
+        for action, fault, status in [('stop', '', 0), ('stop', 'delete-absent', 0), ('stop', 'config-load', 0),
+                                      ('stop', 'dhcp-load', 1), ('stop', 'delete-rejected', 1),
+                                      ('restart', '', 0),
+                                      ('restart', 'delete-rejected', 1), ('stop', 'delete-lost', 3),
+                                      ('stop', 'delete-unknown', 3)]:
+            with self.subTest(action=action, fault=fault):
+                self.run_native_dispatch(fault, True, action, status)
 
     def test_cold_start_from_empty_runtime_succeeds(self):
-        self.run_real_cold_start('', preexisting=False)
+        self.run_native_dispatch('', preexisting=False)
 
     def test_cold_start_preparation_failure_leaves_runtime_empty(self):
-        self.run_real_cold_start('generate', preexisting=False)
+        self.run_native_dispatch('generate', preexisting=False)
 
     def test_disabled_cleanup_does_not_require_startup_initialization(self):
         for fault in ['runtime-init', 'cleanup']:

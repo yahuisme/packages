@@ -1656,6 +1656,8 @@ return view.extend({
 		let features = data[1] || {};
 		let node_latency_row_state = createNodeLatencyRowStateModel();
 		let removalUncertain = false;
+		let draftRevision = 0;
+		const markDraft = () => { draftRevision++; };
 		const removalUnknownMessage = _('Unable to verify node removal. Reload the page before retrying.');
 
 		this.node_latency_row_state = node_latency_row_state;
@@ -1674,6 +1676,7 @@ return view.extend({
 		const saveMap = m.save;
 		m.save = function(cb, silent) {
 			if (removalUncertain) return Promise.reject(new Error(removalUnknownMessage));
+			markDraft();
 			return saveMap.call(this, () => Promise.resolve(
 				typeof cb === 'function' ? cb() : null
 			).then(() => hp.reconcileUrltestNodes(data[0])), silent);
@@ -1689,6 +1692,11 @@ return view.extend({
 		ss = renderNodeSettings(o.subsection, data, features, node_latency_row_state);
 		ss.addremove = true;
 		const nodeSection = ss;
+		const renderEditor = ss.renderMoreOptionsModal;
+		ss.renderMoreOptionsModal = function() {
+			markDraft();
+			return renderEditor.apply(this, arguments);
+		};
 		const renderNodeContents = ss.renderContents;
 		ss.renderContents = function() {
 			const groups = nodeSources();
@@ -1705,9 +1713,13 @@ return view.extend({
 			if (!empty.parentNode)
 				el.querySelector('tbody').appendChild(empty);
 			function updateSource() {
-				for (const row of el.querySelectorAll('[data-sid]'))
-					row.style.display = (uci.get(data[0], row.dataset.sid, 'grouphash') || '') === nodeSource ? '' : 'none';
-				empty.style.display = Array.from(el.querySelectorAll('[data-sid]')).some(row => row.style.display !== 'none') ? 'none' : '';
+				let hasVisibleRows = false;
+				for (const row of el.querySelectorAll('tr[data-sid]')) {
+					const visible = (uci.get(data[0], row.dataset.sid, 'grouphash') || '') === nodeSource;
+					row.style.display = visible ? '' : 'none';
+					hasVisibleRows ||= visible;
+				}
+				empty.style.display = hasVisibleRows ? 'none' : '';
 				const create = el.querySelector('.cbi-section-create');
 				if (create)
 					create.style.display = nodeSource ? 'none' : '';
@@ -1733,6 +1745,7 @@ return view.extend({
 		ss.handleLinkImport = function() {
 			if (this.map.readonly || nodeSource)
 				return;
+			markDraft();
 			const textarea = new ui.Textarea();
 			const input = textarea.render();
 			const message = E('p', { role: 'alert', class: 'alert-message error' });
@@ -1949,9 +1962,10 @@ return view.extend({
 					subscriptionResultKind === 'error' ? 'color:var(--error-color,#c62828)' : '')
 			}, [ subscriptionResult ]);
 		}
-		function setSubscriptionResult(text, kind) {
+		function setSubscriptionResult(text, kind = '') {
+			if (subscriptionResult === text && subscriptionResultKind === kind) return;
 			subscriptionResult = text;
-			subscriptionResultKind = kind || '';
+			subscriptionResultKind = kind;
 			const old = m.root?.querySelector('.hp-subscription-result');
 			if (old?.isConnected)
 				old.replaceWith(renderSubscriptionResult());
@@ -1965,8 +1979,9 @@ return view.extend({
 				uci.get(data[0], section_id, 'subscription_url') ?? [];
 			const count = L.toArray(urls).filter(Boolean).length;
 			this.readonly = !!this.map.readonly || subscriptionActionPending || count === 0;
-			if (!subscriptionActionPending && (!count || subscriptionResult === _('Add a subscription URL first.')))
-				setSubscriptionResult(count ? '' : _('Add a subscription URL first.'));
+			const emptyHint = _('Add a subscription URL first.');
+			if (!subscriptionActionPending && (!subscriptionResult || subscriptionResult === emptyHint))
+				setSubscriptionResult(count ? '' : emptyHint);
 			return subscriptionActionPending ? _('Updating subscriptions…') :
 				(count ? _('Save and update subscriptions') : _('No subscription available'));
 		};
@@ -1976,7 +1991,7 @@ return view.extend({
 				const hidden = this.map.findElement('id', option.cbid(section_id));
 				const button = hidden?.previousElementSibling?.querySelector('button');
 				if (button?.isConnected) {
-					button.textContent = title;
+					if (button.textContent !== title) button.textContent = title;
 					button.disabled = !!(this.map.readonly || option.readonly);
 				}
 			}
@@ -2012,7 +2027,18 @@ return view.extend({
 					return;
 				}
 				failure = _('Unable to save subscription settings.');
-				await this.map.save(null, true);
+				let savedRevision;
+				// Native Map.save parses, writes, reloads, then replaces the widgets.
+				// Keep this map and its Save/Apply/Reset controls inert until that redraw ends.
+				const root = this.map.root;
+				const locked = [root, root.parentElement?.querySelector('.cbi-page-actions')]
+					.filter(el => el && !el.hasAttribute('inert'));
+				locked.forEach(el => el.setAttribute('inert', ''));
+				try {
+					await this.map.save(() => { savedRevision = draftRevision; }, true);
+				} finally {
+					locked.forEach(el => el.removeAttribute('inert'));
+				}
 				failure = _('Unable to apply subscription settings.');
 				// Map.save writes session deltas; the updater reads committed settings.
 				const applied = await callSubscriptionApply(10, true);
@@ -2038,8 +2064,8 @@ return view.extend({
 				failure = _('Subscription task status is unavailable. The task may still be running; check the subscription log before retrying.');
 				if (task.state !== 'started' || typeof job !== 'string' || !/^[a-f0-9]{32}$/.test(job))
 					throw new Error('invalid subscription job');
+				setSubscriptionResult(_('Updating subscriptions in the background. You can leave this page; check the subscription log for progress.'));
 				do {
-					setSubscriptionResult(_('Updating subscriptions in the background. You can leave this page; check the subscription log for progress.'));
 					if (!await waitSubscriptionTask(this.map))
 						return; // Worker owns the lock and continues after navigation.
 					res = await fs.exec('/etc/homeproxy/scripts/update_subscriptions.sh', ['--status', job]);
@@ -2053,23 +2079,44 @@ return view.extend({
 					return;
 				if (task.state !== 'done' || !Number.isInteger(task.code) || task.code < 0 || task.code > 255)
 					throw new Error('invalid subscription result');
+				if (task.code === 2 || task.code === 5) {
+					setSubscriptionResult(task.code === 2
+						? _('A subscription update is already running in the background. Check the subscription log before retrying.')
+						: _('The subscription update outcome is unknown. Check the subscription log and retained recovery files before retrying.'),
+						task.code === 5 ? 'error' : '');
+					return;
+				}
 				failure = _('Unable to update subscriptions. Check the subscription log.');
 				const partial = task.code === 3;
-				if (task.code !== 0 && !partial)
+				const cleanupFailed = task.code === 4;
+				if (task.code !== 0 && !partial && !cleanupFailed)
 					throw new Error(_('exit code %d').format(task.code));
-				failure = partial
+				const result = cleanupFailed
+					? _('Subscription changes were applied, but cleanup failed. Check the subscription log and retained recovery files before retrying.')
+					: partial ? _('Some subscriptions failed. Check the subscription log.') : _('Subscriptions updated successfully.');
+				const kind = partial || cleanupFailed ? 'error' : 'success';
+				const deferRefresh = () => setSubscriptionResult(result + ' ' + _('Save or discard your edits, then reload the page to refresh the node list.'), kind);
+				const hasDraft = () => draftRevision !== savedRevision || uci.state.reorder[data[0]] ||
+					['creates', 'changes', 'deletes'].some(key => Object.keys(uci.state[key][data[0]] ?? {}).length);
+				if (hasDraft()) return deferRefresh();
+				failure = cleanupFailed ? result + ' ' + _('Unable to refresh the node list.') : partial
 					? _('Some subscriptions failed, and the node list could not be refreshed. Check the subscription log.')
 					: _('Subscriptions updated, but unable to refresh the node list.');
-				// reset() only renders cached form data. Invalidate UCI first, then
-				// refresh source choices and load the options before rendering.
-				uci.unload(data[0]);
-				await uci.load(data[0]);
-				nodeSources();
+				// Fetch without unloading the live cache: edits, Add, or Save may
+				// start while this RPC is in flight. Install only a still-safe snapshot.
+				const snapshot = await uci.callLoad(data[0]);
+				if (!this.map.root?.isConnected) return;
+				if (hasDraft()) return deferRefresh();
+				uci.state.values[data[0]] = snapshot;
+				uci.loaded[data[0]] = Promise.resolve(snapshot);
+				document.dispatchEvent(new CustomEvent('uci-loaded'));
 				await this.map.load();
+				if (!this.map.root?.isConnected) return;
+				if (hasDraft()) return deferRefresh();
 				await this.map.reset();
 				setSubscriptionResult(partial
 					? _('Some subscriptions failed. Updated nodes were refreshed; check the subscription log.')
-					: _('Subscriptions updated successfully.'), partial ? 'error' : 'success');
+					: result, kind);
 			} catch (err) {
 				setSubscriptionResult(failure, 'error');
 			} finally {
@@ -2145,6 +2192,13 @@ return view.extend({
 		/* Subscriptions settings end */
 
 		return m.render().then((el) => {
+			for (const event of ['input', 'change', 'widget-change'])
+				el.addEventListener(event, ev => {
+					if (!ev.target.closest('.hp-node-source')) markDraft();
+				}, true);
+			el.addEventListener('click', ev => {
+				if (ev.target.closest('.hp-node-list th[data-sortable-row]')) markDraft();
+			}, true);
 			let bulk_testing = false;
 			let tabmenu_observer = null;
 			let bulk_button = E('button', {

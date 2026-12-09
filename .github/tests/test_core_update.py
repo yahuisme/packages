@@ -302,6 +302,7 @@ class CoreGate(unittest.TestCase):
                         updater.core_compatibility(*args, resources_dir=resources)
                 self.assertEqual(len(calls), fail_at or 2)
                 self.assertIn(str(root / '.github/scripts/setup-test-tools.py'), calls[0])
+                self.assertIn('--core-only', calls[0])
                 if len(calls) == 2:
                     self.assertIn(str(root / '.github/scripts/check-core-compatibility.py'), calls[1])
                     self.assertEqual(calls[1][-3:], [str(root / 'sing-box'), '1.15.0', str(resources)])

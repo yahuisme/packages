@@ -79,10 +79,14 @@ export function cursor() {
             self.ucode_calls = len(calls.read_text().splitlines())
             return result, before, (config.read_bytes(), config.stat().st_mtime_ns)
 
-    def test_reads_settings_once_then_commits_with_existing_readback(self):
+    def test_only_changed_ports_need_the_native_commit_process(self):
         result, before, after = self.run_case(initialized=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(after, before)
+        self.assertEqual(self.ucode_calls, 1)
+        result, before, after = self.run_case()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(after, before)
         self.assertEqual(self.ucode_calls, 2, 'one settings snapshot plus one native commit/readback process')
 
     def test_prepared_reports_exact_capability_in_single_core_call(self):
@@ -92,6 +96,7 @@ export function cursor() {
                 result, before, after = self.run_case(initialized=True, prepared=True, tags=tags)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.core_calls, ['version'])
+                self.assertEqual(self.ucode_calls, 1)
                 self.assertEqual(result.stdout, f'1.14.4 {supported}\n')
                 self.assertEqual(after, before)
 

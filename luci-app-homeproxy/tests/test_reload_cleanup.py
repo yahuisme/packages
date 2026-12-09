@@ -20,7 +20,7 @@ class ReloadCleanup(unittest.TestCase):
         (self.runtime / 'sing-box-c.json').write_text('OLD CLIENT')
         (self.dns / 'redirect-dns.conf').write_text('OLD DNS')
 
-    def invoke(self, fault='', operation='transaction'):
+    def invoke(self, fault='', operation='reload'):
         init = (APP / 'root/etc/init.d/homeproxy').read_text()
         code = init[init.index('dnsmasq_previous()'):init.index('validate_cron_number()')] + init[init.index('# Never copy'):init.index('\nstart_service()')]
         pre = r'''
@@ -36,10 +36,14 @@ _homeproxy_start_service(){
  printf 'setup\n' >> "$ROOT/events"
  [ "$FAULT" != crash-installing ] || exit 99
  [ "$FAULT" != setup ] || return 1
+ if [ "$FAULT" = phase-clean ]; then
+  # The mutation succeeds; only persisting the clean phase fails.
+  homeproxy_reload_phase() { return 1; }
+ fi
  HP_CONFIG_CHANGED=1
  printf 'NEW CLIENT' > "$RUN_DIR/sing-box-c.json"
 }
-homeproxy_close_service(){ [ "$FAULT" != restore ]; }
+homeproxy_procd_submit(){ [ "$FAULT" != restore ]; }
 log(){ printf '%s\n' "$*" >> "$ROOT/log"; }
 rm(){
  if [ "$FAULT" = crash-clean ] && [ "$2" = "$RUN_DIR/.reload.pending" ]; then exit 99; fi
@@ -51,10 +55,9 @@ rm(){
 cp(){ case "$FAULT" in backup|backup-cleanup) return 1;; esac; command cp "$@"; }
 '''
         script = self.root / 'case.sh'
-        stop = init[init.index('stop_service() {'):init.index('\n# Upstream wrappers')]
-        stubs = '\nconfig_load(){ :; }\nsync_subscription_cron(){ :; }\nclear_firewall(){ :; }\nclear_dnsmasq(){ :; }\n'
-        action = 'stop_service' if operation == 'stop' else 'homeproxy_transaction'
-        script.write_text(pre + code + stop + stubs + '\n' + action + '\n')
+        remove = init[init.index('_homeproxy_remove_runtime() {'):init.index('\nstop_service() {')]
+        stubs = '\nconfigure_subscription_cron(){ :; }\nsync_subscription_cron(){ :; }\nclear_firewall(){ :; }\n'
+        script.write_text(pre + code + remove + stubs + '\nhomeproxy_transaction ' + operation + '\n')
         result = subprocess.run(['busybox', 'ash', str(script)], text=True, capture_output=True,
                                 env=dict(os.environ, ROOT=str(self.root), RUN_DIR=str(self.runtime),
                                          DNSMASQ_DIR=str(self.dns), FAULT=fault), timeout=10)
@@ -65,18 +68,25 @@ cp(){ case "$FAULT" in backup|backup-cleanup) return 1;; esac; command cp "$@"; 
         return list(self.runtime.glob('.reload.*'))
 
     def test_success_cleanup_failure_is_reported_and_retry_is_bounded(self):
-        for _ in range(4):
-            self.assertNotEqual(self.invoke('cleanup'), 0)
+        for expected in (2, 1, 1, 1):
+            self.assertEqual(self.invoke('cleanup'), expected)
             self.assertEqual(len(self.stages()), 1)
         self.assertEqual(self.invoke(), 0)
         self.assertEqual(self.stages(), [])
 
+    def test_phase_write_failure_after_acceptance_is_not_a_rejection(self):
+        self.assertEqual(self.invoke('phase-clean'), 2)
+        self.assertEqual((self.runtime / 'sing-box-c.json').read_text(), 'NEW CLIENT')
+        self.assertEqual((self.stages()[0] / 'sing-box-c.json').read_text(), 'OLD CLIENT')
+        self.assertEqual((self.runtime / 'reload.state').read_text(), 'installing')
+        self.assertEqual(self.invoke(), 3)
+
     def test_unresolved_restore_blocks_new_generations(self):
-        self.assertNotEqual(self.invoke('restore'), 0)
+        self.assertEqual(self.invoke('restore'), 3)
         backup = self.stages()[0]
         self.assertEqual((backup / 'sing-box-c.json').read_text(), 'OLD CLIENT')
         for _ in range(4):
-            self.assertNotEqual(self.invoke(), 0)
+            self.assertEqual(self.invoke(), 3)
             self.assertEqual(self.stages(), [backup])
         self.assertEqual((self.root / 'events').read_text().splitlines(), ['setup'])
 
@@ -124,19 +134,19 @@ cp(){ case "$FAULT" in backup|backup-cleanup) return 1;; esac; command cp "$@"; 
                 self.assertFalse((self.runtime / 'reload.state').exists())
 
     def test_failed_preparation_preserves_runtime(self):
-        self.assertNotEqual(self.invoke('backup'), 0)
+        self.assertEqual(self.invoke('backup'), 1)
         self.assertEqual((self.runtime / 'sing-box-c.json').read_text(), 'OLD CLIENT')
         self.assertEqual(self.stages(), [])
         self.assertFalse((self.root / 'events').exists())
         self.assertEqual(self.invoke(), 0)
 
     def test_recovered_setup_failure_removes_backup(self):
-        self.assertNotEqual(self.invoke('setup'), 0)
+        self.assertEqual(self.invoke('setup'), 1)
         self.assertEqual(self.stages(), [])
         self.assertEqual((self.runtime / 'sing-box-c.json').read_text(), 'OLD CLIENT')
 
     def test_stop_retries_only_disposable_backup(self):
-        self.assertNotEqual(self.invoke('cleanup'), 0)
+        self.assertEqual(self.invoke('cleanup'), 2)
         self.assertEqual(self.invoke(operation='stop'), 0)
         self.assertEqual(self.stages(), [])
         self.assertFalse((self.runtime / 'reload.state').exists())
@@ -153,7 +163,7 @@ cp(){ case "$FAULT" in backup|backup-cleanup) return 1;; esac; command cp "$@"; 
         script = self.root / 'lock.sh'
         script.write_text(lock + '''
 procd_open_service(){ procd_lock; }
-homeproxy_close_service(){ :; }
+homeproxy_procd_submit(){ :; }
 homeproxy_prepare_runtime(){ :; }
 dnsmasq_discover(){ DNSMASQ_DIR=''; DNSMASQ_INCLUDE=''; }
 config_foreach() { :; }
@@ -167,7 +177,7 @@ _homeproxy_start_service(){
 }
 procd_lock
 procd_lock
-''' + body + '\nhomeproxy_transaction\n')
+''' + body + '\nhomeproxy_transaction reload\n')
         env = dict(os.environ, ROOT=str(self.root), RUN_DIR=str(self.runtime),
                    DNSMASQ_DIR=str(self.dns), IPKG_INSTROOT=str(private),
                    initscript='/etc/init.d/homeproxy', CONF='homeproxy')
@@ -191,8 +201,8 @@ procd_lock
         self.assertEqual(self.stages(), [backup])
 
     def test_marker_unlink_failure_blocks_allocation_and_retries(self):
-        for _ in range(3):
-            self.assertNotEqual(self.invoke('marker-cleanup'), 0)
+        for expected in (2, 1, 1):
+            self.assertEqual(self.invoke('marker-cleanup'), expected)
             self.assertEqual(self.stages(), [])
             self.assertEqual((self.runtime / 'reload.state').read_text(), 'clean')
         self.assertEqual((self.root / 'events').read_text().splitlines(), ['setup'])
@@ -200,16 +210,16 @@ procd_lock
         self.assertFalse((self.runtime / 'reload.state').exists())
 
     def test_stop_preserves_unresolved_recovery(self):
-        self.assertNotEqual(self.invoke('restore'), 0)
+        self.assertEqual(self.invoke('restore'), 3)
         backup = self.stages()[0]
-        self.assertNotEqual(self.invoke(operation='stop'), 0)
+        self.assertEqual(self.invoke(operation='stop'), 3)
         self.assertEqual((backup / 'sing-box-c.json').read_text(), 'OLD CLIENT')
         self.assertNotEqual(self.invoke(), 0)
         self.assertEqual(self.stages(), [backup])
 
     def test_preparation_cleanup_failure_is_bounded_and_retried(self):
         for _ in range(3):
-            self.assertNotEqual(self.invoke('backup-cleanup'), 0)
+            self.assertEqual(self.invoke('backup-cleanup'), 1)
             self.assertEqual(len(self.stages()), 1)
             self.assertEqual((self.runtime / 'reload.state').read_text(), 'preparing')
         self.assertFalse((self.root / 'events').exists())

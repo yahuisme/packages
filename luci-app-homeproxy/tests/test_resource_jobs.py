@@ -74,8 +74,8 @@ case "$1" in''', 1)
 }
 '''
                 if entry == 'resource_job.sh':
-                    source = source.replace('umask 077', hook + 'umask 077', 1)
-                    args = ['status', 'unknown']
+                    source = source.replace('umask 077', hook + 'flock() { [ "$1" != -n ]; }\numask 077', 1)
+                    args = ['start', 'rules', 'all']
                     expected = 0
                 else:
                     source = source.replace('JOB_DIR="${RUN_DIR}.resources"',
@@ -105,7 +105,7 @@ case "$1" in''', 1)
                 marker = 'umask 077' if entry == 'resource_job.sh' else 'JOB_DIR="${RUN_DIR}.resources"'
                 script = root / 'case.sh'
                 script.write_text(source.replace(marker, hook + marker, 1))
-                result = subprocess.run(['busybox', 'ash', str(script), 'status', 'unknown']
+                result = subprocess.run(['busybox', 'ash', str(script), 'start', 'rules', 'all']
                     if entry == 'resource_job.sh' else ['busybox', 'ash', str(script)],
                     env=dict(os.environ, RUN_DIR=str(root / 'run'), RESOURCES_DIR=str(root / 'resources'),
                              RACE_TARGET=str(target)), capture_output=True, text=True, timeout=3)

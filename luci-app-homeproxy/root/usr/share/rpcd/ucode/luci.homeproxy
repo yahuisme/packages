@@ -53,6 +53,7 @@ function resourceTask(args, start) {
 		state: 'done', status: int(result.status), resources,
 		core_updated: result.core_updated === '1', dashboard_updated: result.dashboard_updated === '1',
 		apply_failed: result.apply_failed === '1', rollback_failed: result.rollback_failed === '1',
+		cleanup_failed: result.cleanup_failed === '1',
 		updated: result.updated || null, failed: result.failed || null
 	};
 }
@@ -565,9 +566,29 @@ const methods = {
 	},
 
 	current_node_get: {
-		call: function() {
-			const uci = cursor();
-			uci.load('homeproxy');
+		args: { urltest_only: false },
+		call: function(req) {
+			const live_only = req?.args?.urltest_only === true;
+			const unknown = { mode: null, error: 'runtime_unavailable' };
+			let uci, runtime, main, runtime_bytes;
+			const config_path = RUN_DIR + '/sing-box-c.json';
+			const state_path = RUN_DIR + '/reload.state';
+			const stable = () => !lstat(state_path) && !lstat(RUN_DIR + '/.reload.pending');
+			if (live_only) {
+				if (!stable()) return unknown;
+				runtime_bytes = readfile(config_path);
+				try { runtime = json(runtime_bytes || '{}'); }
+				catch (e) { return unknown; }
+				if (type(runtime?.outbounds) !== 'array') return unknown;
+			for (let outbound in runtime.outbounds) {
+				if (outbound?.tag === 'main-out') { main = outbound; break; }
+			}
+				if (!stable() || !main?.type) return unknown;
+				if (main.type !== 'urltest') return { mode: 'manual', error: null };
+			} else {
+				uci = cursor();
+				uci.load('homeproxy');
+			}
 
 			const formatNode = (section_id, fallback_name) => {
 				if (!section_id || section_id in ['nil', 'same'])
@@ -587,7 +608,7 @@ const methods = {
 				};
 			};
 
-			const main_node = trim(uci.get('homeproxy', 'config', 'main_node') || 'nil');
+			const main_node = live_only ? 'urltest' : trim(uci.get('homeproxy', 'config', 'main_node') || 'nil');
 			if (main_node !== 'urltest')
 				return {
 					mode: main_node,
@@ -600,8 +621,10 @@ const methods = {
 				active: { id: 'urltest', label: 'URLTest', type: 'urltest' },
 				error: 'clash_api_unavailable'
 			});
-			const clash_api_port = int(uci.get('homeproxy', 'infra', 'clash_api_port'));
-			if (!clash_api_port)
+			const controller = runtime?.experimental?.clash_api?.external_controller;
+			const local_port = type(controller) === 'string' && match(controller, /^127\.0\.0\.1:([0-9]+)$/);
+			const clash_api_port = live_only ? (local_port ? int(local_port[1]) : 0) : int(uci.get('homeproxy', 'infra', 'clash_api_port'));
+			if (!(clash_api_port > 0 && clash_api_port <= 65535))
 				return apiUnavailable();
 			const fd = popen(`/usr/bin/curl -fsS --connect-timeout 1 --max-time 2 http://127.0.0.1:${clash_api_port}/proxies/main-out 2>"/dev/null"`);
 			if (!fd)
@@ -610,7 +633,9 @@ const methods = {
 			let payload = '', line;
 			for (line = fd.read('line'); length(line); line = fd.read('line'))
 				payload += line;
-			if (fd.close() !== 0)
+			const status = fd.close();
+			if (live_only && (!stable() || readfile(config_path) !== runtime_bytes)) return unknown;
+			if (status !== 0)
 				return apiUnavailable();
 
 			let data;
@@ -629,6 +654,10 @@ const methods = {
 					active: { id: 'urltest', label: 'URLTest', type: 'urltest' },
 					error: 'missing_current_proxy'
 				};
+			if (live_only) {
+				const selected = type(main.outbounds) === 'array' && data.now in main.outbounds;
+				return { mode: 'urltest', active: { id: null, label: data.now, type: null }, selected, error: null };
+			}
 
 			const node_tags = createNodeOutboundTags(uci, 'homeproxy');
 			let section_id = null;

@@ -10,11 +10,23 @@ JOB_DIR="${RUN_DIR}.subscriptions"
 LOCK_PATH="$JOB_DIR/update_subscriptions.lock"
 
 umask 077
-mkdir -p "$RUN_DIR" || exit 1
+valid_job() {
+	[ "${#1}" -eq 32 ] || return 1
+	case "$1" in *[!0123456789abcdef]*) return 1 ;; esac
+}
 # Keep root task controls outside runtime cleanup and retained legacy paths.
 # Reject preexisting links, foreign owners and permissive modes.
-if [ ! -d "$JOB_DIR" ]; then
-	mkdir -m 0700 "$JOB_DIR" || [ -d "$JOB_DIR" ] || exit 1
+if [ "$1" != "--status" ]; then
+	mkdir -p "$RUN_DIR" || exit 1
+	[ -d "$JOB_DIR" ] || mkdir -m 0700 "$JOB_DIR" || [ -d "$JOB_DIR" ] || exit 1
+elif [ ! -e "$JOB_DIR" ] && [ ! -L "$JOB_DIR" ]; then
+	case "$#" in
+	1) printf '{"state":"idle"}\n'; exit 0 ;;
+	2)
+		valid_job "$2" || exit 1
+		printf '{"state":"unknown","job":"%s"}\n' "$2"; exit 0 ;;
+	*) exit 1 ;;
+	esac
 fi
 ucode -l fs -e 'let s=fs.lstat(ARGV[0]), p=fs.stat(ARGV[1]); exit(s?.type != "directory" || s.uid != 0 || p?.uid != 0 || (s.mode & 0o7777) != 0o700);' "$JOB_DIR" "${JOB_DIR%/*}" || exit 1
 
@@ -24,11 +36,6 @@ log() {
 
 RESULT_PATH="$JOB_DIR/update_subscriptions.result"
 MANUAL_PATH="$JOB_DIR/manual.result"
-
-valid_job() {
-	[ "${#1}" -eq 32 ] || return 1
-	case "$1" in *[!0123456789abcdef]*) return 1 ;; esac
-}
 
 publish() {
 	# Only the lock holder writes into the private task directory.
@@ -53,7 +60,7 @@ else
 		--status:2) valid_job "$2" || exit 1 ;;
 		*) exit 1 ;;
 	esac
-	exec 9>"$LOCK_PATH" || exit 1
+	exec 9>>"$LOCK_PATH" || exit 1
 	busy=0
 	if ! flock -n 9 >"/dev/null" 2>&1; then
 		busy=1
@@ -82,7 +89,8 @@ case "$1" in
 			printf '{"state":"running"}\n'
 		else
 			# Legacy synchronous status is never used as a manual result.
-			status="$(cat "$RESULT_PATH" 2>/dev/null)"
+			status=''
+		[ ! -f "$RESULT_PATH" ] || IFS= read -r status < "$RESULT_PATH"
 			case "$status" in
 				''|*[!0-9]*) printf '{"state":"idle"}\n' ;;
 				*) printf '{"state":"done","code":%s}\n' "$status" ;;

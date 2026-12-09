@@ -30,8 +30,8 @@ def section_id(url, label):
 
 class NativeSubscriptionEfficiency(unittest.TestCase):
     def run_main(self, payloads, original=EMPTY, *, fault=(), reload_ok=True,
-                 native_settings=False, fs_fault='', partial_commit=False, concurrent=False,
-                 updater_source=None):
+                 native_settings=False, fs_fault='', partial_commit=False, concurrent=False, reload_status=None,
+                 updater_source=None, native_service=False):
         helper = (BASE / 'homeproxy.uc').read_text()
         updater = updater_source if updater_source is not None else (BASE / 'update_subscriptions.uc').read_text()
         with tempfile.TemporaryDirectory(prefix='native-sub-work-') as directory:
@@ -75,9 +75,34 @@ function log_error(...a){warn('ERROR '+sprintf('%J',a)+'\\n');}
                 source += updater[updater.index('const allow_insecure'):updater.index('const mixed_port')]
             else:
                 source += "const user_agent='fixture',allow_insecure='0',packet_encoding='xudp',filter_mode='disabled',filter_keywords=[];\n"
-            source += 'function reload_service(){warn("RELOAD\\n");return ' + json.dumps(reload_ok) + ';}\n'
             source += helper[helper.index('export function isEmpty'):helper.index('export function strToBool')].replace('export function', 'function')
             source += parser_fixture.PREAMBLE[parser_fixture.PREAMBLE.index('function validation'):].replace('function log(...args) {}', "function log(...args){warn(join(' ',args)+'\\n');}")
+            status = int(not reload_ok) if reload_status is None else reload_status
+            if native_service:
+                from test_reload import PROCD, RC, fn
+                # The production helper hands off its descriptor to real
+                # rc.common/procd logic. The runtime transaction itself is a
+                # boundary fixture which issues a separate competing lock call.
+                init = root / 'homeproxy'
+                lock_path = str(config) + '.procd.lock'
+                lock = fn(PROCD, 'procd_lock').replace('$IPKG_INSTROOT/var/lock/procd_${service_name}.lock', lock_path)
+                init.write_text('#!/usr/bin/env -S busybox ash\n' + lock +
+                                fn(RC, 'reload', '\t') + f'''
+initscript="$0"
+reload_service() {{
+    flock -n 1000 || exit 3
+    flock -n "{lock_path}" true
+    printf 'COMPETING RELOAD %d\n' "$?" > "{root / 'competing'}"
+    return {status}
+}}
+case "$1" in running) exit 0;; reload) reload;; *) exit 3;; esac
+''')
+                init.chmod(0o700)
+                start = updater.index('function service_command')
+                end = updater.index('function publish_subscription_changes')
+                source += updater[start:end].replace("['/bin/sh',", "['busybox', 'ash',").replace('/etc/init.d/homeproxy', str(init))
+            else:
+                source += f'function reload_service(){{warn("RELOAD\\n");return {status};}}\n'
             source += helper[helper.index('export function decodeBase64Str'):helper.index('/* String parser end */')].replace('export function', 'function')
             source += updater[updater.index('const invalid_filter_patterns'):updater.index('/* String helper end */')]
             if 'function commit_subscription_changes' in updater:
@@ -89,7 +114,7 @@ function log_error(...a){warn('ERROR '+sprintf('%J',a)+'\\n');}
                 source += transaction
             source += updater[updater.index('function has_value'):updater.index('if (!isEmpty(subscription_urls))')]
             source += '''let code=0;
-try{let result=call(main);if(result===false)code=1;else if(result===3)code=3;}catch(e){log_error(e);code=1;}
+try{let result=call(main);if(result===false)code=1;else if(result in [3,4,5])code=result;}catch(e){log_error(e.message,e.stacktrace);code=1;}
 let sections=[],routes={};
 native.foreach('homeproxy','node',(n)=>push(sections,n));
 native.foreach('homeproxy','domain_route',(n)=>{routes[n['.name']]=n;});
@@ -104,10 +129,38 @@ exit(code);'''
             data.update(before=original, after=config.read_text(), stderr=run.stderr, returncode=run.returncode,
                         source_sha256=hashlib.sha256(source.encode()).hexdigest())
             recovery = Path(str(config) + '.subscription-recovery')
+            competing = root / 'competing'
             data.update(recovery=recovery.read_text() if recovery.exists() else None,
                         before_metadata=before_metadata,
                         after_metadata=(config.stat().st_mode, config.stat().st_uid, config.stat().st_gid))
+            if native_service:
+                data['competing'] = competing.read_text() if competing.exists() else None
             return data
+
+    def test_applied_or_uncertain_reload_retains_new_config_and_recovery(self):
+        initial = self.run_main({URL: json.dumps([NODE])})['after']
+        updated = {URL: json.dumps([dict(NODE, password='new-value')])}
+        for reload, status in ((2, 4), (3, 5), (127, 5)):
+            with self.subTest(reload=reload):
+                state = self.run_main(updated, initial, reload_status=reload)
+                self.assertEqual(state['returncode'], status, state['stderr'])
+                self.assertIn("option password 'new-value'", state['after'])
+                self.assertEqual(state['recovery'], initial)
+                self.assertEqual(state['stderr'].count('RELOAD\n'), 1)
+
+    def test_rejected_reload_only_rolls_back_under_service_lock(self):
+        initial = self.run_main({URL: json.dumps([NODE])})['after']
+        updated = {URL: json.dumps([dict(NODE, password='new-value')])}
+        for reload_status in (0, 1):
+            with self.subTest(reload_status=reload_status):
+                state = self.run_main(updated, initial, reload_status=reload_status, native_service=True)
+                self.assertEqual(state['returncode'], reload_status, state['stderr'])
+                self.assertEqual(state['competing'], 'COMPETING RELOAD 1\n', state['stderr'])
+                if reload_status:
+                    self.assertEqual(state['after'], initial)
+                else:
+                    self.assertIn("option password 'new-value'", state['after'])
+                self.assertIsNone(state['recovery'])
 
     def test_native_scalar_and_list_urls_import_and_noop_without_enabling(self):
         complete = json.dumps([NODE])

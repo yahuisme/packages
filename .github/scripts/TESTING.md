@@ -22,6 +22,8 @@ its matching checksum-pinned digest module, Debian BusyBox 1.35.0-4+deb12u1+b1,
 and the pure-Python po2lmo 1.0.0 wheel. It also stages checksum-pinned official
 `rc.common` and `procd.sh` sources for private service-lifecycle replays and exports
 `OPENWRT_SOURCE` to that minimal read-only fixture.
+The scheduled updater passes `--core-only` to omit these replay sources and
+the translation wheel; all core compatibility checks still run.
 It only extracts under `--dest`, uses the private musl loader explicitly, and
 probes UCI against a private configuration. It does not install packages, run init
 scripts, compile code or start a proxy. Host requirements: Python >=3.12, dpkg-deb,

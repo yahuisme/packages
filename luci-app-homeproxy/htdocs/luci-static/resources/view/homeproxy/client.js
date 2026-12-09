@@ -54,36 +54,55 @@ function parseDomainList(value) {
 	};
 }
 
-function domainSuffixOverlap(left, right) {
-	const endsWithDomain = (value, suffix) =>
-		value === suffix || value.endsWith('.' + suffix);
-	return endsWithDomain(left, right) || endsWithDomain(right, left);
+function domainSuffixes(value) {
+	const suffixes = [value];
+	for (let dot = value.indexOf('.'); dot !== -1; dot = value.indexOf('.', dot + 1))
+		suffixes.push(value.slice(dot + 1));
+	return suffixes;
 }
 
 function findDomainListConflict(groups) {
-	let entries = [];
-	for (let group of groups) {
-		const previous = entries.filter(entry => entry.group.id !== group.id);
-		const current = [
-			...group.suffixes.map(value => ({ group, type: 'suffix', value })),
-			...group.keywords.map(value => ({ group, type: 'keyword', value }))
-		];
-		for (let left of current) {
-			for (let right of previous) {
-				let overlap;
-				if (left.type === 'keyword' || right.type === 'keyword') {
-					const keyword = left.type === 'keyword' ? left.value : right.value;
-					const other = left.type === 'keyword' ? right.value : left.value;
-					overlap = other.includes(keyword) ||
-						(right.type === 'keyword' && keyword.includes(other));
-				} else {
-					overlap = domainSuffixOverlap(left.value, right.value);
+	if (groups.length < 2) return null;
+	const exact = new Map(), descendants = new Map(), previous = [], keywordGroups = [];
+	let order = 0;
+	// The first hit and the first hit from another ID suffice to exclude the
+	// current group while preserving the original first-conflict order.
+	function index(map, key, entry) {
+		const hits = map.get(key);
+		if (!hits) map.set(key, [entry]);
+		else if (hits.length === 1 && hits[0].group.id !== entry.group.id) hits.push(entry);
+	}
+	for (const group of groups) {
+		for (const [type, values] of [['suffix', group.suffixes], ['keyword', group.keywords]]) {
+			for (const value of values) {
+				let right;
+				const consider = (entry) => {
+					if (entry && (!right || entry.order < right.order)) right = entry;
+				};
+				if (type === 'suffix') {
+					consider(descendants.get(value)?.find(entry => entry.group.id !== group.id));
+					for (const suffix of domainSuffixes(value))
+						consider(exact.get(suffix)?.find(entry => entry.group.id !== group.id));
 				}
-				if (overlap)
-					return { left, right };
+				for (const prior of type === 'suffix' ? keywordGroups : previous) {
+					if (prior.group.id === group.id) continue;
+					if (type === 'keyword')
+						consider(prior.suffixes.find(entry => entry.value.includes(value)));
+					consider(prior.keywords.find(entry => type === 'suffix' ? value.includes(entry.value) :
+						entry.value.includes(value) || value.includes(entry.value)));
+				}
+				if (right) return { left: { group, type, value }, right };
 			}
 		}
-		entries = entries.concat(current);
+		const suffixes = group.suffixes.map(value => ({ group, type: 'suffix', value, order: order++ }));
+		const keywords = group.keywords.map(value => ({ group, type: 'keyword', value, order: order++ }));
+		for (const entry of suffixes) {
+			index(exact, entry.value, entry);
+			for (const suffix of domainSuffixes(entry.value)) index(descendants, suffix, entry);
+		}
+		const entries = { group, suffixes, keywords };
+		if (suffixes.length || keywords.length) previous.push(entries);
+		if (keywords.length) keywordGroups.push(entries);
 	}
 	return null;
 }
@@ -91,6 +110,7 @@ function findDomainListConflict(groups) {
 const callCurrentNode = rpc.declare({
 	object: 'luci.homeproxy',
 	method: 'current_node_get',
+	params: ['urltest_only'],
 	reject: true,
 	expect: { '': {} }
 });
@@ -221,14 +241,6 @@ return view.extend({
 			});
 		}
 
-		function stageDomainList(map, id, value) {
-			const parsed = parseDomainList(value);
-			if (parsed.error)
-				throw new TypeError(parsed.error);
-
-			pendingDomainLists.get(map).set(id, parsed.content);
-		}
-
 		async function validateDomainLists(draft, sectionId, options) {
 			const routingMode = uci.get('homeproxy', 'config', 'routing_mode') || 'bypass_mainland_china';
 			let groups = [ { id: 'direct', label: _('Direct List') } ];
@@ -246,7 +258,7 @@ return view.extend({
 			});
 
 			await Promise.all(groups.map(async (group) => {
-				const parsed = parseDomainList(draft.get(group.id) ?? await loadDomainList(group.id));
+				const parsed = draft.get(group.id) ?? parseDomainList(await loadDomainList(group.id));
 				if (parsed.error)
 					throw new TypeError(_('%s contains an invalid domain.').format(group.label));
 				Object.assign(group, parsed);
@@ -301,7 +313,7 @@ return view.extend({
 
 						/* Keep list text in the same native UCI session as its owner.
 						 * Save stages it; rpcd Apply/rollback/Revert owns persistence. */
-						for (const [id, content] of draft) {
+						for (const [id, { content }] of draft) {
 							const builtin = id === 'direct' || id === 'proxy';
 							const section = builtin ? 'diversion' : id;
 							const option = builtin ? id + '_list' : 'domain_list';
@@ -339,13 +351,10 @@ return view.extend({
 				'aria-atomic': 'true'
 			}, _('Collecting data...'));
 			let lastStatus;
-			lifecycle.poll(status, 'client-status', () => {
-				const apiUnavailable = features.with_clash_api === false && uci.get('homeproxy', 'config', 'main_node') === 'urltest';
-				return Promise.all([
-					L.resolveDefault(hp.getServiceStatus('sing-box-c'), null),
-					apiUnavailable ? { mode: 'urltest', error: 'clash_api_unavailable' } : L.resolveDefault(callCurrentNode(), null)
-				]);
-			}, (res) => {
+			lifecycle.poll(status, 'client-status', () => Promise.all([
+				L.resolveDefault(hp.getServiceStatus('sing-box-c'), null),
+				L.resolveDefault(callCurrentNode(true), null)
+			]), (res) => {
 					let isRunning = res[0],
 					    current = res[1],
 					    current_label = null;
@@ -354,10 +363,13 @@ return view.extend({
 						let active = current.active || {};
 						let nodeName = current.error === 'clash_api_unavailable' ? _('Status unavailable') :
 							current.error === 'missing_current_proxy' ? _('Waiting for node selection') :
-							(active?.id && active.id !== 'urltest') ? (proxy_nodes[active.id] || active.label || active.id) :
+							current.selected === true && active.label ? active.label :
+							(active.id && active.id !== 'urltest') ? (proxy_nodes[active.id] || active.label || active.id) :
 							active.label && active.label !== 'URLTest' ? _('Unavailable node: %s').format(active.label) : _('Status unavailable');
 
 						current_label = _('URLTest: %s').format(nodeName);
+					} else if (current?.error === 'runtime_unavailable' && isRunning !== false) {
+						current_label = _('Current node status unavailable');
 					}
 					const nextStatus = renderStatus(isRunning, features.version, current_label);
 					if (nextStatus !== lastStatus) {
@@ -660,21 +672,33 @@ return view.extend({
 		ss = o.subsection;
 
 		function configureDomainList(option, id) {
+			// Cloneable modal options share the methods, never the cached text.
+			const parsedOptions = new WeakMap();
+			function parse(option, value) {
+				let cached = parsedOptions.get(option);
+				if (!cached || cached.value !== value) {
+					cached = { value, parsed: parseDomainList(value) };
+					parsedOptions.set(option, cached);
+				}
+				return cached.parsed;
+			}
 			option.rows = 12;
 			option.monospace = true;
 			option.rmempty = true;
-			option.retain = true;
-			option.load = function(/* ... */) {
-				return loadDomainList(id);
+			if (id != null) option.retain = true;
+			option.load = function(sectionId) {
+				return loadDomainList(id ?? sectionId);
 			};
-			option.write = function(_section_id, value) {
-				stageDomainList(this.map, id, value);
+			option.write = function(sectionId, value) {
+				const parsed = parse(this, value);
+				if (parsed.error) throw new TypeError(parsed.error);
+				pendingDomainLists.get(this.map).set(id ?? sectionId, parsed);
 			};
-			option.remove = function(/* ... */) {
-				stageDomainList(this.map, id, '');
+			option.remove = function(sectionId) {
+				this.write(sectionId, '');
 			};
 			option.validate = function(_section_id, value) {
-				return parseDomainList(value).error || true;
+				return parse(this, value).error || true;
 			};
 		}
 
@@ -783,21 +807,7 @@ return view.extend({
 
 		dro = domainRoutes.option(form.TextValue, '_domain_list', _('Domain List'), domainMatchDescription);
 		dro.modalonly = true;
-		dro.rows = 12;
-		dro.monospace = true;
-		dro.rmempty = true;
-		dro.load = function(section_id) {
-			return loadDomainList(section_id);
-		};
-		dro.write = function(section_id, value) {
-			stageDomainList(this.map, section_id, value);
-		};
-		dro.remove = function(section_id) {
-			stageDomainList(this.map, section_id, '');
-		};
-		dro.validate = function(_section_id, value) {
-			return parseDomainList(value).error || true;
-		};
+		configureDomainList(dro);
 
 
 		/* Diversion settings end */

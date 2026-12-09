@@ -79,6 +79,7 @@ initialize_port() {
 	printf '%s\n' "$port"
 }
 
+previous_ports="$clash_api_port:$dashboard_port:$clash_api_port_initialized:$dashboard_port_initialized"
 clash_api_port="$(initialize_port "$clash_api_port" 9090 "$clash_api_port_initialized" "$dashboard_port")" || exit 1
 dashboard_port="$(initialize_port "$dashboard_port" 9095 "$dashboard_port_initialized" "$clash_api_port")" || exit 1
 
@@ -88,10 +89,12 @@ if [ "$with_clash_api:$urltest_enabled" = '1:1' ] && { [ "$dashboard_enabled" = 
 	valid_port "$dashboard_port" || exit 1
 fi
 
-# The caller's existing procd lock serializes service initialization. Reload
-# persistent state after port selection, then change only these four fields in
-# one in-memory transaction; no set/save can leave a partial shared delta.
-ucode -l uci -e '
+# No changed ports or markers: the settings snapshot is enough. On changes,
+# reload persistent state rather than committing that earlier snapshot.
+# The service path holds the native procd lock. Change only these four fields
+# in one in-memory transaction; no set/save can leave a partial shared delta.
+if [ "$previous_ports" != "$clash_api_port:$dashboard_port:1:1" ]; then
+	ucode -l uci -e '
 	function persistent() {
 		const c = uci.cursor();
 		if (!c || c.load("/etc/config/homeproxy") !== true) exit(1);
@@ -117,6 +120,7 @@ ucode -l uci -e '
 			if (actual.get("homeproxy", field[0], field[1]) !== field[2]) exit(1);
 	}
 ' "$clash_api_port" "$dashboard_port" || exit 1
+fi
 if [ "${1:-}" = '--runtime-prepared' ]; then
 	if [ "$urltest_enabled:$with_clash_api" = '1:0' ]; then
 		log "URLTest routing is enabled without Clash API; current-node status and manual latency tests are unavailable."

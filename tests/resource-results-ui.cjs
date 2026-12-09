@@ -68,7 +68,12 @@ const watchdog = setTimeout(() => { console.error('UI test timed out'); process.
   expect(0,'已更新','success'); expect(1,'已是最新版本','success'); expect(2,'已是最新版本','success');
   if (process.env.RESOURCE_UI_SNAPSHOT) fs.writeFileSync(process.env.RESOURCE_UI_SNAPSHOT,h.w.document.documentElement.outerHTML);
   click(0); await tick(); await settle({status:0,apply_failed:true}); assert.match(result(0).textContent,/恢复|还原/); assert.equal(result(0).dataset.status,'error');
-  click(1); await tick(); await settle({status:0,rollback_failed:true}); assert.match(result(1).textContent,/恢复失败/); assert.equal(result(1).dataset.status,'error');
+  const cleanup = '资源变更已保留，但清理失败；请查看日志后再重试';
+  click(0); await tick(); await settle({status:1,cleanup_failed:true,apply_failed:true}); expect(0,cleanup,'error');
+  click(1); await tick(); await settle({status:1,cleanup_failed:true,rollback_failed:true}); assert.match(result(1).textContent,/恢复失败/); assert.equal(result(1).dataset.status,'error');
+  h.button('Update resources').click(); await tick();
+  await settle({status:1,cleanup_failed:true,resources:[{type:'geoip_cn',status:1},{type:'geosite_cn',status:3}]});
+  expect(0,cleanup,'error'); expect(1,'已是最新版本','success'); expect(2,'');
   click(2); await tick(); await settle({status:3}); expect(2,'已是最新版本','success');
   click(2,1); await tick();
   const confirm = [...h.w.document.querySelectorAll('.modal button')].find(b=>b.textContent===h.w._('Remove'));

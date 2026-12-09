@@ -186,13 +186,14 @@ export function resolveLanPolicy(uci, config) {
 	};
 };
 
-export function reserveUniqueLabel(used, label, fallback) {
+export function reserveUniqueLabel(used, label, fallback, next) {
 	let base = trim(label || '') || fallback;
 	let candidate = base;
-	let suffix = 2;
+	let suffix = next?.[base] ?? 2;
 
 	while (used[candidate])
 		candidate = `${base} (${suffix++})`;
+	if (next) next[base] = suffix;
 	used[candidate] = true;
 
 	return candidate;
@@ -212,23 +213,23 @@ export function createNodeLabelRegistry(uci, config) {
 };
 
 export function createNodeOutboundTags(uci, config) {
-	const used = createNodeLabelRegistry(uci, config), tags = {};
+	const used = createNodeLabelRegistry(uci, config), tags = {}, next = {};
 	uci.foreach(config, 'node', (section) => {
 		const id = section['.name'];
-		tags[id] = reserveUniqueLabel(used, section.label, `cfg-${id}-out`);
+		tags[id] = reserveUniqueLabel(used, section.label, `cfg-${id}-out`, next);
 	});
 	return tags;
 };
 
 export function synchronizeNodeLabels(uci, config, include) {
-	const used = createNodeLabelRegistry();
+	const used = createNodeLabelRegistry(), next = {};
 	let changed = 0;
 
 	uci.foreach(config, 'node', (section) => {
 		if (type(include) === 'function' && !include(section))
 			return;
 
-		const label = reserveUniqueLabel(used, section.label, section['.name']);
+		const label = reserveUniqueLabel(used, section.label, section['.name'], next);
 		if (section.label !== label) {
 			uci.set(config, section['.name'], 'label', label);
 			changed++;
@@ -644,9 +645,10 @@ export function decodeBase64Str(str) {
 	return b64dec(str);
 };
 
-export function parseURL(url) {
+export function parseURL(url, validate) {
 	if (type(url) !== 'string')
 		return null;
+	validate ??= validation;
 
 	const services = {
 		http: '80',
@@ -684,9 +686,9 @@ export function parseURL(url) {
 			return '';
 		});
 
-		if (validation('ip4addr', val) ||
-		    validation('ip6addr', replace(val, /\[|\]/g, '')) ||
-		    validation('hostname', val))
+		if (validate('ip4addr', val) ||
+		    validate('ip6addr', replace(val, /\[|\]/g, '')) ||
+		    validate('hostname', val))
 			objurl.hostname = val;
 
 		return '';

@@ -46,9 +46,9 @@ for name in ('sing-box-c.json','sing-box-s.json'):
   assert stat.S_IMODE(p.stat().st_mode)==0o600,(str(p),oct(p.stat().st_mode))
 PY
 }
-homeproxy_close_service() { :; }
+homeproxy_procd_submit() { :; }
 umask 022
-homeproxy_transaction 1
+homeproxy_transaction start
 '''
             result = subprocess.run(['busybox', 'ash', '-c', source + checks],
                                     env=dict(os.environ, RUN_DIR=str(run), LOG_PATH=str(run / 'homeproxy.log'),

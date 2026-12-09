@@ -72,6 +72,9 @@ class SubscriptionJobs(unittest.TestCase):
     def test_private_uid_cannot_forge_success_or_replace_control_lock(self):
         self.run_dir.chmod(0o777)
         self.assertEqual(self.task('--status'), {'state': 'idle'})
+        self.assertFalse(self.job.exists(), 'status does not create control state')
+        self.assertEqual(self.call().returncode, 7)
+        (self.job / 'update_subscriptions.result').unlink()
         attack = self.service(
             'printf "0\\n" > run/update_subscriptions.result; '
             'rm -f run/update_subscriptions.lock; : > run/update_subscriptions.lock')
@@ -124,11 +127,11 @@ class SubscriptionJobs(unittest.TestCase):
 }
 ''' + source[start:]
         self.script.write_text(source)
-        self.assertEqual(self.task('--status'), {'state': 'idle'})
+        self.assertEqual(self.call().returncode, 7)
         self.assertEqual(self.job.stat().st_mode & 0o7777, 0o700)
 
     def test_atomic_publication_does_not_follow_preexisting_new_symlink(self):
-        self.task('--status')
+        self.job.mkdir(mode=0o700)
         target = self.root / 'victim'
         target.write_text('unchanged\n')
         (self.job / 'update_subscriptions.result.new').symlink_to(target)
@@ -142,7 +145,7 @@ class SubscriptionJobs(unittest.TestCase):
 
     def test_publication_failure_never_reports_success(self):
         self.worker('#!/bin/sh\nexit 0\n')
-        self.task('--status')
+        self.job.mkdir(mode=0o700)
         # A nonempty directory forces checked cleanup/publication to fail.
         stage = self.job / 'update_subscriptions.result.new'
         stage.mkdir()
