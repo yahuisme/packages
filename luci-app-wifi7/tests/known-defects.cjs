@@ -34,15 +34,30 @@ async function main() {
   } else if (test === 'rpc') {
    await h.tab(3); await h.poll();
    assert.ok(h.q('details'),'initial clients');
-   const post=h.mods.request.post; let mode='denied';
+   const post=h.mods.request.post; let mode='partial';
    h.mods.request.post=async(url,req)=>{
-    const [,obj,method]=req.params;
+    const [,obj,method,params]=req.params;
+    const reply=result=>({ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result}))});
+    if (['partial','malformed','complete'].includes(mode) && obj==='iwinfo') {
+     if (method==='devices')return reply([0,{devices:['ap-mld','wlan1']}]);
+     if (method==='assoclist'&&params.device==='wlan1') {
+      if (mode==='partial')return reply([7]);
+      return reply([0,{results:mode==='malformed'?[null,{mac:'aa:bb:cc:dd:ee:02'}]:[{mac:'aa:bb:cc:dd:ee:02'}]}]);
+     }
+    }
     if ((obj==='iwinfo'&&method==='assoclist')||obj==='file') {
      if(mode==='denied')return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[6]}))};
      if(mode==='empty')return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,obj==='file'?{code:0,stdout:''}:{results:[]}]}))};
     }
     return post(url,req);
    };
+   const detail=h.q('details');detail.open=true;
+   await h.poll();assert.match(h.node.textContent,/1 detected \(client count incomplete\)/);
+   assert.equal(h.q('details'),detail);assert(detail.open,'good MLO row and disclosure survive a failed station source');
+   mode='malformed';await h.poll();assert.match(h.node.textContent,/2 detected \(client count incomplete\)/);
+   assert.equal(h.node.querySelectorAll('details').length,2,'valid station records survive beside malformed data');
+   mode='complete';await h.poll();assert.match(h.node.textContent,/2 clients/);assert.doesNotMatch(h.node.textContent,/client count incomplete/);
+   mode='denied';
    await h.poll(); assert.match(h.node.textContent,/Client data unavailable/);
    assert.equal(h.q('details'),null,'stale clients removed');
    mode='empty'; await h.poll(); assert.match(h.node.textContent,/No connected clients/);

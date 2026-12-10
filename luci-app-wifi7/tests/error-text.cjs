@@ -57,5 +57,136 @@ const old=process.env.WIFI7_LMO;
     console.log('PASS Chinese '+mode+': known, unknown, hostile, transport; native notifications and restored controls');
    }finally{h.w.close();}
   }
- }finally{if(old===undefined)delete process.env.WIFI7_LMO;else process.env.WIFI7_LMO=old;fs.rmSync(tmp,{recursive:true,force:true});}
+  if(!process.env.ERROR_MODE || process.env.ERROR_MODE==='mlo-stage') {
+   for(const phase of ['set','readback','parent']) {
+    const h=await boot();
+    try {
+     const iface={'.name':'test','.type':'wifi-iface','.index':3,mode:'ap',mlo:'1',device:['radio1','radio2'],ssid:'Before',encryption:'none'};
+     h.db().staged.test=structuredClone(iface);h.db().committed.test=structuredClone(iface);
+     h.db().staged.radio2.txpower='18';
+     const transport=h.mods.request.post;
+     h.mods.request.post=(url,req)=>{
+      const [,object,method,p]=req.params;
+      if(object==='uci'&&method==='get'&&p.config==='network')
+       return Promise.resolve({ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,{values:{lan:{'.name':'lan','.type':'interface'}}}]}))});
+      return transport(url,req);
+     };
+     h.mods.uci.unload('wireless');await h.mods.uci.load('wireless');await h.tab(2);
+     const map=h.mods.dom.findClassInstance(h.q('.mlo-map')),section=map.children[0];
+     await section.renderMoreOptionsModal('test');
+     const modal=h.mods.dom.findClassInstance(section.getActiveModalMap());
+     modal.lookupOption('ssid','test')[0].getUIElement('test').setValue('Edited');
+     const post=h.mods.request.post;let attempted=0;
+     h.mods.request.post=(url,req)=>{
+      const [,object,method,p]=req.params;
+      if(object==='uci'&&method==='set'&&p.section==='test')attempted++;
+      if(object==='uci'&&((phase==='set'&&method==='set'&&p.section==='test')||
+          (phase==='readback'&&method==='get'&&p.config==='wireless'&&attempted)))
+       return Promise.resolve({ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[7]}))});
+      return post(url,req);
+     };
+     if(phase==='parent')map.reset=()=>Promise.reject(new Error('fixture redraw failed'));
+     const save=()=>h.w.document.querySelector('.wifi7-mlo-modal .button-row .cbi-button-positive');
+     const button=save();assert(button);button.click();
+     for(let i=0;i<200&&button.classList.contains('spinning');i++)await new Promise(r=>setTimeout(r,10));
+     const message=modal.root.querySelector('[data-wifi7-staging-error]');
+     assert.equal(message?.getAttribute('role'),'alert');
+     assert.match(message.textContent,phase==='set'?/^暂存 MLO 更改失败：请求超时/:/^更改已暂存，但未能刷新配置。/);
+     assert.match(message.textContent,/请重新加载此页面/);
+     assert.equal(attempted,1);assert.equal(h.db().staged.test.ssid,phase==='set'?'Before':'Edited');
+     assert.equal(h.db().committed.test.ssid,'Before');assert.equal(h.db().staged.radio2.txpower,'18');
+     if(phase==='set')assert.equal(h.mods.uci.get('wireless','test','ssid'),'Before','rejected edit is not left in local UCI');
+     assert(h.save.disabled);assert(h.q('[data-mlo-action="apply"]').disabled);
+     save().click();await new Promise(r=>setImmediate(r));assert.equal(attempted,1,'no staging replay');
+     await section.handleModalCancel(modal,{});assert(h.save.disabled,'closing editor must not lift the write barrier');
+     h.field('radio0','power').value='24';h.save.dispatchEvent(new h.w.Event('click'));await new Promise(r=>setImmediate(r));
+     assert.equal(h.calls.filter(c=>c.object==='uci'&&c.method==='apply').length,0);
+     console.log('PASS Chinese MLO stage '+phase+': native Save, pending data retained, no replay');
+    }finally{h.w.close();}
+   }
+   const h=await boot();
+   try {
+    const messages=[];h.w.confirm=msg=>{messages.push(msg);return false;};
+    h.field('radio0','power').value='24';await h.clickSave();await h.tab(2);h.q('[data-mlo-action="apply"]').click();
+    assert.deepEqual(messages,Array(2).fill('应用所有已暂存的配置更改？无线连接可能会中断。'));
+    const post=h.mods.request.post;h.mods.request.post=(url,req)=>{
+     const [,object,method,params]=req.params;
+     const result=object!=='iwinfo'?null:method==='devices'?[0,{devices:['ap-mld','wlan1']}]:method==='assoclist'&&params.device==='wlan1'?[7]:null;
+     return result?Promise.resolve({ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result}))}):post(url,req);
+    };
+    await h.tab(3);await h.poll();assert.match(h.node.textContent,/已检测到 1 个客户端（计数不完整）/);
+   }finally{h.w.close();}
+  }
+  if(!process.env.ERROR_MODE || process.env.ERROR_MODE==='mlo-remove') {
+   for(const phase of ['delete','parse','readback','redraw']) {
+    const h=await boot();
+    try {
+     const {uci,ui,dom}=h.mods, db=h.db();
+     const iface={'.name':'test','.type':'wifi-iface','.index':3,mode:'ap',mlo:'1',device:['radio1','radio2'],ssid:'Before',encryption:'none'};
+     db.staged.test=structuredClone(iface);db.committed.test=structuredClone(iface);
+     db.staged.radio2.txpower='18';
+     uci.unload('wireless');await uci.load('wireless');await h.tab(2);
+     const map=dom.findClassInstance(h.q('.mlo-map')),section=map.children[0];
+     const remove=()=>h.q('.cbi-button-remove'), apply=()=>h.q('[data-mlo-action="apply"]');
+     const notices=[],notify=ui.constructor.prototype.addNotification;
+     ui.addNotification=function(title,node,type){notices.push({node,type});return notify.call(this,title,node,type);};
+     uci.set('wireless','test','ssid','Local draft');
+     uci.set('wireless','radio1','txpower','17');
+     const local=()=>structuredClone(['values','creates','changes','deletes'].map(key=>uci.state[key].wireless));
+     const before=local(),post=h.mods.request.post,parse=map.parse;
+     const staged=phase==='readback'||phase==='redraw';
+     let attempted=0,rejected=0,parsed=0;
+     if(phase==='parse')map.parse=()=>{parsed++;return Promise.reject(new Error('fixture parse failed'));};
+     if(phase==='redraw')map.renderContents=()=>Promise.reject(new Error('fixture redraw failed'));
+     h.mods.request.post=(url,req)=>{
+      const [,object,method,p]=req.params;
+      if(object==='uci'&&method==='delete'&&p.section==='test')attempted++;
+      if(object==='uci'&&((phase==='delete'&&method==='delete'&&p.section==='test')||
+          (phase==='readback'&&method==='get'&&p.config==='wireless'&&attempted))) {
+       rejected++;
+       return Promise.resolve({ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[7]}))});
+      }
+      return post(url,req);
+     };
+     const button=remove();assert(button&&!button.disabled,'native Remove starts enabled');
+     const click=async()=>{
+      const button=remove();button.click();
+      for(let i=0;i<200&&button.classList.contains('spinning');i++)await new Promise(r=>setTimeout(r,10));
+      assert(!button.classList.contains('spinning'),'native Remove settled');
+      await new Promise(r=>h.w.requestAnimationFrame(r));
+     };
+     await click();
+     assert.equal(attempted,phase==='parse'?0:1);
+     assert.equal(rejected,phase==='delete'||phase==='readback'?1:0);
+     if(!staged)assert.deepEqual(local(),before,'failed Remove restores only its local effects');
+     else assert.equal(uci.state.changes.wireless,undefined,'do not restore dirty state after native staging');
+     const notice=notices.at(-1);
+     assert.equal(notice?.type,'warning');assert(notice.node.isConnected);
+     assert.match(notice.node.textContent,phase==='delete'?/^暂存 MLO 更改失败：请求超时/:
+      staged?/^更改已暂存，但未能刷新配置。/:/^暂存 MLO 更改失败：操作失败，请重试/);
+     assert.equal(db.staged.test?.ssid,staged?undefined:'Before');
+     assert.equal(db.staged.radio2.txpower,'18','prior server staging survived');
+     assert.equal(db.staged.radio1.txpower,phase==='parse'?undefined:'17','independent RPC staging is not reverted');
+     if(phase==='parse') {
+      assert.equal(parsed,1);assert(!h.save.disabled&&!apply().disabled&&!remove().disabled);
+      map.parse=parse;await click();
+      assert.equal(attempted,1);assert.equal(remove(),null,'successful native retry redraws the grid');
+      assert.equal(db.staged.test,undefined,'successful Remove stages the section deletion');
+     } else {
+      assert.match(notice.node.textContent,/请重新加载此页面/);
+      assert(h.save.disabled&&apply().disabled&&remove().disabled);
+      assert(h.q('[data-mlo-action="reset"]').disabled);
+      const writes=h.writes().length;
+      await section.handleRemove('test');
+      h.field('radio0','power').value='24';h.save.dispatchEvent(new h.w.Event('click'));
+      apply().dispatchEvent(new h.w.Event('click'));
+      await new Promise(r=>setImmediate(r));
+      assert.equal(attempted,1,'no Delete replay');assert.equal(h.writes().length,writes,'no further writes');
+     }
+     assert.equal(db.committed.test.ssid,'Before','Remove never applies');
+     console.log('PASS Chinese MLO Remove '+phase);
+    }finally{h.w.close();}
+   }
+  }
+  }finally{if(old===undefined)delete process.env.WIFI7_LMO;else process.env.WIFI7_LMO=old;fs.rmSync(tmp,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1});

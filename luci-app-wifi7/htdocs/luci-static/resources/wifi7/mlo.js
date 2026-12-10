@@ -221,9 +221,50 @@ return baseclass.extend({
 		// Only native modal Save/Dismiss should resolve that unfinished draft.
 		operation.hasUnfinishedAdd = function() { return map.addedSection != null; };
 		function blocked() { return operation.pending || !L.hasViewPermission() || map.readonly; }
+		function stagingLocked() { return blocked() || operation.stagingReadbackFailed; }
+		function showStagingError(modal, message, warning) {
+			if (modal) modal.root.prepend(E('p', { class: 'alert-message error', role: 'alert', 'data-wifi7-staging-error': '' }, [message]));
+			if (!modal || warning) ui.addNotification(null, E('p', {}, [message]), 'warning');
+		}
+		function stagingNeedsReview(modal, message) {
+			operation.stagingReadbackFailed = true;
+			showStagingError(modal, message, true);
+		}
+		function stagedRefreshFailed(modal) {
+			stagingNeedsReview(modal, _('Changes staged, but configuration refresh failed.') + ' ' + _('Reload this page and review pending changes before applying.'));
+		}
+		function stageChanges(save, modal, isValidationError) {
+			let state = uci.state;
+			let loaded = state?.values.wireless;
+			// LuCI does not expose local delta rollback. Snapshot before native
+			// Remove or form parse so earlier wireless drafts can be preserved.
+			let snapshot = state && Object.fromEntries(['values', 'creates', 'changes', 'deletes'].map(key => {
+				let sections = state[key].wireless;
+				return [key, sections && Object.fromEntries(Object.entries(sections).map(([id, value]) =>
+					[id, value === true ? true : { ...value }]))];
+			}));
+			let reachedSave = false;
+			return Promise.resolve().then(() => save(() => { reachedSave = true; })).catch(error => {
+				if (state && state.values.wireless !== loaded) {
+					// Native UCI invalidates the cache after its writes. Don't replay them.
+					stagedRefreshFailed(modal);
+				} else {
+					let validationFailed = isValidationError?.(error);
+					if (snapshot && !validationFailed) for (let [key, value] of Object.entries(snapshot)) {
+						if (value) state[key].wireless = value;
+						else delete state[key].wireless;
+					}
+					let message = _('Failed to stage MLO changes: %s').format(validationFailed ? error.message : telemetry.errorText(error));
+					// One rejected request does not rule out other server-side staging.
+					if (reachedSave) stagingNeedsReview(modal, message + ' ' + _('Reload this page and review pending changes before applying.'));
+					else showStagingError(modal, message);
+				}
+				throw error;
+			});
+		}
 		const disabledBeforeLock = new WeakMap();
 		function lockActions() {
-			let node = actionRoot, locked = blocked();
+			let node = actionRoot, locked = stagingLocked();
 			if (node) node.querySelectorAll('button').forEach(button => {
 				let action = button.getAttribute('data-mlo-action');
 				if (action) {
@@ -246,7 +287,7 @@ return baseclass.extend({
 		}
 		function runAction(reset) {
 			lockActions();
-			if (blocked() || operation.hasUnfinishedAdd() || !actionRoot.isConnected) return;
+			if (stagingLocked() || operation.hasUnfinishedAdd() || !actionRoot.isConnected) return;
 			if (operation.refreshApplied ? reset : !window.confirm(reset
 				? _('Discard all staged wireless changes and radio drafts?')
 				: _('Apply all staged configuration changes? Wireless connections may be interrupted.'))) return;
@@ -298,6 +339,7 @@ return baseclass.extend({
 		};
 		section.addModalOptions = function(modalSection, sectionId) {
 			let modal = modalSection.map, parse = modal.parse;
+			let validationError;
 			modal.parse = function() {
 				// Preflight only this editor, including fields on inactive tabs but
 				// not dependency-hidden fields. Native parse still owns all writes.
@@ -307,18 +349,33 @@ return baseclass.extend({
 					let value = option.formvalue(sectionId), invalid = !option.isValid(sectionId);
 					if (invalid || (!option.rmempty && !option.optional && (value == null || value == ''))) {
 						let title = option.stripTags(option.title).trim() || option.option;
-						return Promise.reject(new TypeError(invalid
+						validationError = new TypeError(invalid
 							? _('Option "%s" contains an invalid input value.').format(title) + ' ' + option.getValidationError(sectionId)
-							: _('Option "%s" must not be empty.').format(title)));
+							: _('Option "%s" must not be empty.').format(title));
+						return Promise.reject(validationError);
 					}
 				}
 				return parse.call(this);
+			};
+			let nativeSave = modal.save;
+			modal.save = function(cb) {
+				// Native GridSection swallows save rejections. Catch them at the
+				// Map boundary, before native handling can treat the editor as saved.
+				this.root.querySelector('[data-wifi7-staging-error]')?.remove();
+				validationError = null;
+				return stageChanges(markSave => nativeSave.call(this, () => {
+					markSave();
+					return cb?.();
+				}, true), this, error => error === validationError).then(result => {
+					this.wifi7Staged = true;
+					return result;
+				});
 			};
 		};
 		section.handleAdd = function(event) {
 			if (event)
 				event.preventDefault();
-			if (blocked() || operation.hasUnfinishedAdd() || operation.refreshApplied || !actionRoot.isConnected)
+			if (stagingLocked() || operation.hasUnfinishedAdd() || operation.refreshApplied || !actionRoot.isConnected)
 				return Promise.resolve();
 			return form.GridSection.prototype.handleAdd.call(this, event, nextSectionName('mlo')).catch(function(error) {
 				if (section.map.addedSection != null) {
@@ -331,7 +388,7 @@ return baseclass.extend({
 			});
 		};
 		section.renderMoreOptionsModal = function(sectionId, event) {
-			if (blocked() || operation.refreshApplied || (operation.hasUnfinishedAdd() && this.map.addedSection !== sectionId))
+			if (stagingLocked() || operation.refreshApplied || (operation.hasUnfinishedAdd() && this.map.addedSection !== sectionId))
 				return Promise.resolve();
 			if (this.map.addedSection == sectionId) {
 				uci.set('wireless', sectionId, 'mode', 'ap');
@@ -370,17 +427,34 @@ return baseclass.extend({
 				else lockActions();
 			}
 		};
-		for (let method of [ 'handleRemove', 'handleModalSave' ]) {
-			let native = section[method];
-			section[method] = function() {
-				if (blocked() || (method === 'handleRemove' && operation.hasUnfinishedAdd()) || operation.refreshApplied || !operation.acquire()) return Promise.resolve();
-				let args = arguments;
-				return Promise.resolve().then(() => native.apply(this, args)).finally(() => operation.release());
-			};
-		}
+		section.handleRemove = function(sectionId) {
+			if (stagingLocked() || operation.hasUnfinishedAdd() || operation.refreshApplied || !operation.acquire()) return Promise.resolve();
+			return stageChanges(markSave => {
+				// Keep GridSection's remove-before-save order and native Map redraw.
+				map.data.remove(this.uciconfig ?? map.config, sectionId);
+				return map.save(markSave, true);
+			}).catch(() => {
+				// Native click handling re-enables the source button on settlement.
+				if (operation.stagingReadbackFailed) window.requestAnimationFrame(lockActions);
+			}).finally(() => operation.release());
+		};
+		let nativeModalSave = section.handleModalSave;
+		section.handleModalSave = function() {
+			if (stagingLocked() || operation.refreshApplied) return Promise.resolve();
+			let editorNode = this.getActiveModalMap();
+			let editor = editorNode && dom.findClassInstance(editorNode);
+			if (editor?.parent !== map || !operation.acquire()) return Promise.resolve();
+			let args = arguments;
+			return Promise.resolve().then(() => nativeModalSave.apply(this, args)).then(result => {
+				// The native handler also swallows parent load/redraw failures.
+				if (editor.wifi7Staged && this.getActiveModalMap() === editor.root)
+					stagedRefreshFailed(editor);
+				return result;
+			}).finally(() => operation.release());
+		};
 		let nativeSort = section.handleSort;
 		section.handleSort = function(event) {
-			if (blocked() || operation.hasUnfinishedAdd() || operation.refreshApplied || !operation.acquire()) return;
+			if (stagingLocked() || operation.hasUnfinishedAdd() || operation.refreshApplied || !operation.acquire()) return;
 			try { nativeSort.call(this, event); }
 			finally { window.requestAnimationFrame(() => operation.release()); }
 		};

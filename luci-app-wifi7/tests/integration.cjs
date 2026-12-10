@@ -40,7 +40,11 @@ async function boot({readonly=false,missing=false,frequencyFailure=false,zeroPow
    if(method==='get')result=[0,{values:staged}];
    else if(method==='changes')result=[0,{changes:{}}];
    else if(method==='set'){Object.assign(staged[p.section],clone(p.values));result=[0];}
-   else if(method==='delete'){for(const k of p.options||[])delete staged[p.section][k];result=[0];}
+   else if(method==='delete'){
+    if(p.options==null)delete staged[p.section];
+    else for(const k of p.options)delete staged[p.section][k];
+    result=[0];
+   }
    else if(method==='apply'){assert.equal(p.rollback,true);if(!state.applyCode)committed=clone(staged);result=state.applyCode?(state.ubusFailure?[state.applyCode]:[0,state.applyCode]):[0];}
    else if(method==='confirm')result=[0];
    else throw Error('Unhandled UCI method '+method);
@@ -172,6 +176,18 @@ async function main(){if(OUT)fs.mkdirSync(OUT,{recursive:true});const results=[]
   assert.equal(h.q('.wifi7-info-value').textContent,'Unavailable');
  },{firmware:{code:0}});
  await test('no-op-and-unsupported-mode',async h=>{assert.equal(h.field('radio1','width').value,'VENDOR_UNKNOWN');await h.clickSave();assert.equal(h.writes().length,0);});
+ await test('power-only apply warns about all staged changes',async h=>{
+  const prompts=[];let accept=false;
+  h.w.confirm=message=>{prompts.push(message);return accept;};
+  h.db().staged.radio2.txpower='18';
+  await h.clickSave();assert.deepEqual(prompts,[],'unchanged form is not an apply');
+  h.field('radio0','power').value='24';await h.clickSave();
+  const message='Apply all staged configuration changes? Wireless connections may be interrupted.';
+  assert.deepEqual(prompts,[message]);assert.deepEqual(h.writes(),[]);
+  assert.equal(h.db().staged.radio2.txpower,'18');assert.equal(h.db().committed.radio2.txpower,undefined);
+  accept=true;await h.clickSave();assert.deepEqual(prompts,[message,message]);
+  assert.equal(h.db().committed.radio0.txpower,'24');assert.equal(h.db().committed.radio2.txpower,'18');
+ });
  await test('missing-mode-no-op',async h=>{await h.clickSave();assert.equal(h.writes().length,0);},{missing:true});
  await test('failed-freqlist-preserves-config',async h=>{assert.equal(h.field('radio1','channel').value,'104');await h.clickSave();assert.equal(h.writes().length,0);},{frequencyFailure:true});
  await test('country00-baseline-refresh',async h=>{assert.ok(h.field('radio0','country').checkValidity());h.field('radio0','power').value='24';await h.clickSave();assert.equal(h.db().committed.radio0.txpower,'24');assert.equal(h.db().committed.radio0.country,'00');const country=h.field('radio0','country');country.value='US';country.dispatchEvent(new h.w.Event('change'));assert.equal(h.field('radio0','channel').disabled,true);const before=h.calls.filter(c=>c.method==='freqlist').length;await h.clickSave();assert.equal(h.db().committed.radio0.country,'US');assert.ok(h.calls.filter(c=>c.method==='freqlist').length>before);assert.ok([...h.field('radio0','channel').options].some(o=>o.value==='11'));assert.equal(h.field('radio0','channel').disabled,false);const writes=h.writes().length;await h.clickSave();assert.equal(h.writes().length,writes);assert.ok(h.calls.some(c=>c.method==='confirm'));});

@@ -7,14 +7,14 @@ const source = fs.readFileSync(require('path').join(__dirname,
  '../htdocs/luci-static/resources/view/fan/status.js'), 'utf8');
 const document = new JSDOM('<html><head></head><body></body></html>').window.document;
 const frames = [], observers = [], polls = [];
-let pending, rejectPending;
+let pending, rejectPending, now = 0;
 class Observer {
  constructor(callback) { this.callback = callback; observers.push(this); }
  observe() {}
  disconnect() { this.disconnected = true; }
 }
 const context = {
- document, window: {devicePixelRatio: 1, getComputedStyle: () => ({getPropertyValue: () => ''})}, Number, Date,
+ document, window: {devicePixelRatio: 1, getComputedStyle: () => ({getPropertyValue: () => ''})}, Number, Date, performance: { now: () => now },
  _: value => value,
  getComputedStyle: () => ({color:'rgb(230, 230, 230)', getPropertyValue: () => ''}),
  requestAnimationFrame: callback => frames.push(callback),
@@ -40,7 +40,6 @@ const view = vm.runInContext('(function(){'+source+'})()', context);
 (async () => {
  const node = view.render({}); document.body.append(node); frames.shift()();
  assert.strictEqual(node.querySelector(':scope > h2').textContent, 'Airoha Fan Status');
- assert.strictEqual(polls[0].interval, 5);
  assert.strictEqual(node.querySelectorAll('.fan-summary-card').length, 4);
  assert.strictEqual(node.querySelectorAll('.fan-temp-card').length, 7);
  const temperatures=[-128,49.975,50,65,65.05,75,75.1];
@@ -68,7 +67,7 @@ const view = vm.runInContext('(function(){'+source+'})()', context);
   changes.takeRecords();records=[];selectors=0;
   proto.querySelector=function(...args){selectors++;return query.apply(this,args);};
   proto.querySelectorAll=function(...args){selectors++;return queryAll.apply(this,args);};
-  try {const promise=polls[0].fn();if(failed)rejectPending(new Error('transport'));else pending(data);await promise;}
+  try {now+=5000;const promise=polls[0].fn();if(failed)rejectPending(new Error('transport'));else pending(data);await promise;}
   finally {proto.querySelector=query;proto.querySelectorAll=queryAll;}
   records.push(...changes.takeRecords());
  }
@@ -93,6 +92,7 @@ const view = vm.runInContext('(function(){'+source+'})()', context);
  await refresh(good);assert.strictEqual(records.length,1);
  assert.strictEqual(node.querySelector('#temp-board .fan-temp-value').textContent,'50°C');
  changes.disconnect();
+ now += 5000;
  const promise = polls[0].fn();
  node.remove(); observers[0].callback();
  assert.strictEqual(document.querySelectorAll('.fan-dashboard style').length, 0);

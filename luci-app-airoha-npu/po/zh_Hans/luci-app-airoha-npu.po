@@ -67,8 +67,8 @@ msgstr "固件文件路径"
 msgid "Firmware Version"
 msgstr "固件文件版本"
 
-msgid "Flow Offload"
-msgstr "流量卸载"
+msgid "Firewall Offload Setting"
+msgstr "防火墙卸载配置"
 
 msgid "Frequency Limit"
 msgstr "最高频率上限"
@@ -79,8 +79,8 @@ msgstr "调速策略"
 msgid "Hardware PPE Offload"
 msgstr "硬件流控 PPE"
 
-msgid "Bound flows:"
-msgstr "已绑定流表:"
+msgid "Bound PPE entries:"
+msgstr "已绑定 PPE 表项:"
 
 msgid "Kernel CPU Controls"
 msgstr "内核 CPU 控制"

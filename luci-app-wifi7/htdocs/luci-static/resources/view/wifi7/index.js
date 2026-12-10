@@ -8,8 +8,8 @@
 'require wifi7.mlo as mloView';
 
 var wireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', reject: true });
-var devices = rpc.declare({ object: 'iwinfo', method: 'devices', expect: { devices: [] }, reject: true });
-var assoc = rpc.declare({ object: 'iwinfo', method: 'assoclist', params: ['device'], expect: { results: [] }, reject: true });
+var devices = rpc.declare({ object: 'iwinfo', method: 'devices', reject: true });
+var assoc = rpc.declare({ object: 'iwinfo', method: 'assoclist', params: ['device'], reject: true });
 var info = rpc.declare({ object: 'iwinfo', method: 'info', params: ['device'], reject: true });
 var probe = rpc.declare({ object: 'file', method: 'exec', params: ['command', 'params'], reject: true });
 var frequencies = rpc.declare({ object: 'iwinfo', method: 'freqlist', params: ['device'], expect: { results: [] }, reject: true });
@@ -297,10 +297,7 @@ return view.extend({
 				});
 			});
 			if (!changes.length) return;
-			var disruptive = changes.some(function(change) {
-				return ['channel', 'htmode', 'country'].indexOf(change.key) !== -1 || change.key === 'disabled' && change.value === '1';
-			});
-			if (disruptive && !window.confirm(_('These changes may interrupt wireless connections, including MLO links. Apply?'))) return;
+			if (!window.confirm(_('Apply all staged configuration changes? Wireless connections may be interrupted.'))) return;
 			if (!operation.acquire()) return;
 			changes.forEach(function(change) {
 				// Failed applies may leave server-side deltas; overwrite them on retry.
@@ -366,8 +363,8 @@ return view.extend({
 		}
 		function lockControls() {
 			var readonly = !L.hasViewPermission();
-			var editingLocked = operation.pending || operation.refreshApplied || readonly;
-			save.disabled = operation.pending || readonly || !!(operation.hasUnfinishedAdd && operation.hasUnfinishedAdd());
+			var editingLocked = operation.pending || operation.refreshApplied || operation.stagingReadbackFailed || readonly;
+			save.disabled = !!(operation.pending || operation.stagingReadbackFailed || readonly || (operation.hasUnfinishedAdd && operation.hasUnfinishedAdd()));
 			text(save, operation.refreshApplied ? _('Refresh applied configuration') : _('Save & Apply'));
 			controls.forEach(function(c) {
 				['enabled', 'channel', 'width', 'power', 'country', 'radar'].forEach(function(key) { if (c[key]) c[key].disabled = editingLocked || c.missing; });
@@ -386,13 +383,14 @@ return view.extend({
 			var clientsSkipped = !includeClients;
 			busy = Promise.all([
 				settled(telemetry.guard(wireless())),
-				includeClients ? settled(telemetry.guard(devices().then(function(list) {
+				includeClients ? settled(telemetry.guard(devices().then(function(reply) {
 					// Enumeration may finish after the client tab is no longer visible.
 					if (!root.isConnected || activeTab !== 3 || document.visibilityState === 'hidden') {
 						clientsSkipped = true;
 						return [];
 					}
-					return Promise.all(Array.from(new Set(list)).map(function(d) {
+					if (!Array.isArray(reply?.devices)) throw new Error('Device enumeration unavailable');
+					return Promise.all(Array.from(new Set(reply.devices)).map(function(d) {
 						return Promise.all([settled(assoc(d)), settled(info(d))]).then(function(r) { return { name: d, stations: r[0], info: r[1] }; });
 					}));
 				}))) : Promise.resolve({ ok: true, value: [] }),
@@ -435,9 +433,6 @@ return view.extend({
 				ifaces.forEach(function(iface) {
 					var n = nativeByName[iface], dev = parsed.devices[iface] || {}, ni = n && n.info.ok ? n.info.value : {};
 					var frequency = dev.frequency || ni.frequency;
-					var known = Object.prototype.hasOwnProperty.call(parsed.stations, iface) || !!(n && n.stations.ok && !Object.keys(dev.links || {}).length);
-					anyKnown = anyKnown || known; anyFailed = anyFailed || !known;
-
 					function measurement(data) {
 						var r = radioFor(iface, data.frequency);
 						if (r && data.frequency) stats[r].current = data;
@@ -452,7 +447,17 @@ return view.extend({
 					});
 					if (clientsSkipped) return;
 					var merged = {};
-					if (n && n.stations.ok) n.stations.value.forEach(function(s) { merged[s.mac.toLowerCase()] = { mac: s.mac, signal: s.signal, tx: s.tx, rx: s.rx, connected: s.connected_time, links: {} }; });
+					var nativeRows = n && n.stations.ok && n.stations.value?.results;
+					var nativeComplete = Array.isArray(nativeRows);
+					if (nativeComplete) nativeRows.forEach(function(s) {
+						if (!s || typeof s.mac !== 'string' || !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s.mac)) {
+							nativeComplete = false;
+							return;
+						}
+						merged[s.mac.toLowerCase()] = { mac: s.mac, signal: s.signal, tx: s.tx, rx: s.rx, connected: s.connected_time, links: {} };
+					});
+					var known = iface in parsed.stations || (nativeComplete && !Object.keys(dev.links || {}).length);
+					anyKnown = anyKnown || known; anyFailed = anyFailed || !known;
 					(parsed.stations[iface] || []).forEach(function(s) {
 						var old = merged[s.mac] || {};
 						if (s.signal == null) s.signal = old.signal;
@@ -495,7 +500,7 @@ return view.extend({
 				text(dfs, state === 'cac' ? _('DFS CAC in progress') + (remaining.length && remaining.every(function(n) { return n !== null; }) ? ' · ' + _('%d seconds remaining').format(Math.max.apply(null, remaining)) : '') : state === 'active' ? _('Operating') : _('Unknown'));
 				text(notice, '');
 				if (!clientsSkipped) {
-					clientCache = { rows: rows, empty: anyKnown && !anyFailed ? _('No connected clients') : _('Client data unavailable') };
+					clientCache = { rows: rows, incomplete: anyFailed, empty: anyKnown && !anyFailed ? _('No connected clients') : _('Client data unavailable') };
 					if (activeTab === 3) renderClients();
 				}
 			}).catch(function() {
@@ -530,7 +535,8 @@ return view.extend({
 			clientCache.rows.forEach(function(row) { (groups[row.clientKey] || (groups[row.clientKey] = [])).push(row); });
 			var keys = Object.keys(groups);
 			if (!clientSummary.parentNode) clients.appendChild(clientSummary);
-			text(clientSummary, keys.length ? (keys.length === 1 ? _('1 client') : _('%d clients').format(keys.length)) : clientCache.empty);
+			text(clientSummary, keys.length ? (clientCache.incomplete ? _('%d detected (client count incomplete)').format(keys.length)
+				: keys.length === 1 ? _('1 client') : _('%d clients').format(keys.length)) : clientCache.empty);
 			Object.keys(clientNodes).forEach(function(key) {
 				if (!groups[key]) { clientNodes[key].detail.remove(); delete clientNodes[key]; }
 			});

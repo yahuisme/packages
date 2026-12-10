@@ -27,11 +27,26 @@ class SettingsTest(unittest.TestCase):
         (self.d / 'bin/jsonfilter').symlink_to(TOOLS / 'bin/jsonpath')
         (self.d / 'etc/config/npu-monitor').write_text("config jitter\n option target 'example.com'\n option enabled '1'\n")
         self.script('monitor_restart', '#!/bin/sh\nprintf restart >> "' + str(self.d / 'monitor-restarts') + '"\n[ "$MONITOR_FAIL" != 1 ]\n')
+        # Default service boundary follows the fixture configuration. The
+        # rc.common integration below replaces it with independently held state.
+        self.script('ubus', '''#!/bin/sh
+MONITOR_PROC=__FIXTURE_PROC__
+[ "$*" = '-t 1 call service list {"name":"npu-jitter"}' ] || exit 1
+if [ "$(uci -q get npu-monitor.@jitter[0].enabled)" = 0 ]; then
+    printf '{}'
+else
+    target=$(uci -q get npu-monitor.@jitter[0].target) || exit 1
+    mkdir -p "$MONITOR_PROC/$$"
+    printf '%s\\0' /bin/sh /usr/libexec/npu-jitter-daemon "$target" > "$MONITOR_PROC/$$/cmdline"
+    printf '{"npu-jitter":{"instances":{"instance1":{"running":true,"pid":%s,"command":["/usr/libexec/npu-jitter-daemon","%s"]}}}}' "$$" "$target"
+fi
+'''.replace('__FIXTURE_PROC__', repr(str(self.d / 'proc'))))
         source = (ROOT / 'root/usr/libexec/flowsense-settings.sh').read_text().replace('/usr/share/libubox/jshn.sh', str(TOOLS / 'share/libubox/jshn.sh')).replace('/etc/flowsense', str(self.d / 'etc/flowsense'))
         (self.d / 'settings.sh').write_text(source)
         rpc = (self.d / 'rpc').read_text().replace('/usr/share/libubox/jshn.sh', str(TOOLS / 'share/libubox/jshn.sh')).replace('/usr/libexec/flowsense-settings.sh', str(self.d / 'settings.sh')).replace('/etc/init.d/npu-jitter restart', str(self.d / 'bin/monitor_restart'))
-        for prefix in ('/etc/config', '/tmp/flowsense-committed', '/var/run/flowsense-settings.flock', '/var/run/npu-jitter.json', '/sys/class/net/*', '/proc/uptime'):
+        for prefix in ('/etc/config', '/tmp/flowsense-committed', '/var/run/flowsense-settings.flock', '/var/run/npu-jitter.json', '/sys/class/net/*', '/proc/uptime', '/proc/$pid/cmdline'):
             rpc = rpc.replace(prefix, str(self.d) + prefix)
+        self.env['MONITOR_PROC'] = str(self.d / 'proc')
         (self.d / 'proc/uptime').write_text('100.0 0\n')
         (self.d / 'rpc').write_text(rpc)
 
@@ -449,7 +464,7 @@ esac
         self.script('uci', wrapper.replace('#!/bin/sh\n', '#!/bin/sh\ncase "$*" in *"get npu-monitor.@jitter[0].enabled") exit 1;; esac\n', 1))
         self.run_monitor_form(None)
 
-    def test_monitor_rc_common_propagates_start_failure_without_losing_trigger(self):
+    def monitor_init_fixture(self):
         source = Path(os.environ['OPENWRT_SOURCE'])
         rc = source / 'package/base-files/files/etc/rc.common'
         procd = source / 'package/system/procd/files/procd.sh'
@@ -458,7 +473,7 @@ esac
         (self.d / 'lib/functions.sh').write_text(r'''
 list_contains() { eval "local list=\${$1}"; case " $list " in *" $2 "*) return 0;; *) return 1;; esac; }
 uci_get() { printf '%s\n' "$4"; }
-ubus() { case "$1:$2:$3" in call:service:set) printf '%s\n' "$4";; call:service:delete) :;; *) return 1;; esac; }
+ubus() { "$MONITOR_UBUS" "$@"; }
 ''')
         (self.d / 'lib/functions/service.sh').touch()
         (self.d / 'lib/functions/procd.sh').symlink_to(procd)
@@ -467,6 +482,13 @@ ubus() { case "$1:$2:$3" in call:service:set) printf '%s\n' "$4";; call:service:
         init.write_text((ROOT / 'root/etc/init.d/npu-jitter').read_text()
                         .replace('/usr/libexec/flowsense-common.sh', str(ROOT / 'root/usr/libexec/flowsense-common.sh'))
                         .replace('/var/run/npu-jitter.json', str(self.d / 'var/run/npu-jitter.json')))
+        return rc, init
+
+    def test_monitor_rc_common_propagates_start_failure_without_losing_trigger(self):
+        rc, init = self.monitor_init_fixture()
+        self.script('fixture_ubus', '''#!/bin/sh
+case "$1:$2:$3" in call:service:set) printf '%s\n' "$4";; call:service:delete) :;; *) exit 1;; esac
+''')
         trigger = ['config.change', ['if', ['eq', 'package', 'npu-monitor'],
                    ['run_script', '/etc/init.d/npu-jitter', 'reload']], 1000]
         for target, enabled, action, expected in (('example.com', 1, 'start', 0),
@@ -476,7 +498,8 @@ ubus() { case "$1:$2:$3" in call:service:set) printf '%s\n' "$4";; call:service:
                 (self.d / 'etc/config/npu-monitor').write_text(
                     f"config jitter\n option target '{target}'\n option enabled '{enabled}'\n")
                 result = subprocess.run([self.busybox, 'ash', str(rc), str(init), action],
-                                        env=dict(self.env, IPKG_INSTROOT=str(self.d)),
+                                        env=dict(self.env, IPKG_INSTROOT=str(self.d),
+                                                 MONITOR_UBUS=str(self.d / 'bin/fixture_ubus')),
                                         text=True, capture_output=True, timeout=10)
                 service = json.loads(result.stdout)
                 self.assertEqual(service['triggers'], [trigger])
@@ -487,6 +510,112 @@ ubus() { case "$1:$2:$3" in call:service:set) printf '%s\n' "$4";; call:service:
                 else:
                     self.assertFalse(instances)
                 self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_monitor_apply_requires_procd_running_and_recovers_matching_pending(self):
+        rc, init = self.monitor_init_fixture()
+        self.env.update(IPKG_INSTROOT=str(self.d), MONITOR_UBUS=str(self.d / 'bin/ubus'))
+        self.script('monitor_restart', f'#!/bin/sh\nprintf restart >> "{self.d}/monitor-restarts"\n'
+                    f'exec "{self.busybox}" ash "{rc}" "{init}" restart\n')
+        # Advance the bounded wait deterministically, without starting a daemon.
+        delays = self.d / 'readback-delays'
+        self.script('fixture_delay', f'#!/bin/sh\nprintf "%s\\n" "$1" >> "{delays}"\n')
+        rpc = self.d / 'rpc'
+        rpc.write_text(rpc.read_text().replace('|| sleep "$delay"', f'|| "{self.d}/bin/fixture_delay" "$delay"'))
+        state = self.d / 'service-state'
+        self.script('ubus', f'''#!/usr/bin/python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args[:2] == ['-t', '1']:
+    args = args[2:]
+state = Path({str(state)!r})
+def cmdline(pid, argv):
+    entry = Path(os.environ['MONITOR_PROC']) / str(pid) / 'cmdline'
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_bytes(b'\\x00'.join(arg.encode() for arg in argv) + b'\\x00')
+if args[:3] == ['call', 'service', 'list']:
+    assert json.loads(args[3]) == {{'name': 'npu-jitter'}}
+    if os.getenv('PROCD_LIST_FAIL'):
+        sys.exit(1)
+    current = json.loads(state.read_text()) if state.exists() else {{}}
+    instance = current.get('npu-jitter', {{}}).get('instances', {{}}).get('instance1', {{}})
+    if (instance.get('command', ['', ''])[1] == os.getenv('PROCD_DELAY_TARGET')
+        and Path({str(delays)!r}).exists() and instance['pid'] == int(os.environ['PROCD_OLD_PID'])):
+        instance['pid'] += 1
+        cmdline(instance['pid'], ['/bin/sh', *instance['command']])
+        state.write_text(json.dumps(current))
+    print(json.dumps(current))
+elif args[:3] == ['call', 'service', 'set']:
+    service = json.loads(args[3])
+    assert service['name'] == 'npu-jitter'
+    instances = service.get('instances', {{}})
+    for instance in instances.values():
+        fail = instance['command'][1] == os.getenv('PROCD_FAIL_TARGET')
+        mode = os.getenv('PROCD_FAIL_MODE') if fail else None
+        if mode == 'register':
+            sys.exit(1)
+        stale = (mode == 'old-pid'
+                 or instance['command'][1] == os.getenv('PROCD_DELAY_TARGET'))
+        instance['running'] = mode != 'not-running'
+        instance['pid'] = int(os.environ['PROCD_OLD_PID']) if stale else os.getpid()
+        if not stale:
+            cmdline(instance['pid'], ['/sbin/procd'] if mode == 'pre-exec' else ['/bin/sh', *instance['command']])
+    state.write_text(json.dumps({{'npu-jitter': {{'instances': instances}}}}))
+elif args[:3] == ['call', 'service', 'delete']:
+    state.unlink(missing_ok=True)
+else:
+    sys.exit(1)
+''')
+        config = self.d / 'etc/config/npu-monitor'
+        restarts = self.d / 'monitor-restarts'
+        payload = dict(hardware=-1, vlan=-1, pppoe=-1, ap=-1, enabled=1, target='new.example')
+        expected = dict(expected=json.dumps(payload))
+        before = self.call('getSettings')['monitor']
+        self.assertTrue(self.call('setMonitor', dict(target='example.com', enabled=1))['success'])
+        for mode in ('register', 'not-running', 'old-pid', 'pre-exec'):
+            with self.subTest(mode=mode):
+                self.assertTrue(self.call('saveSettings', payload)['success'])
+                old_pid = json.loads(state.read_text())['npu-jitter']['instances']['instance1']['pid']
+                result = self.call('applySettings', expected, PROCD_FAIL_TARGET=payload['target'],
+                                   PROCD_FAIL_MODE=mode, PROCD_OLD_PID=str(old_pid))
+                self.assertEqual(result, dict(success=False, acceleration='unchanged', monitor='failed', monitor_error='apply'))
+                saved = self.call('getSettings')
+                self.assertEqual(saved['monitor'], before)
+                self.assertEqual(saved['pending'], payload)
+                self.assertEqual(json.loads(state.read_text())['npu-jitter']['instances']['instance1']['command'][1], 'example.com')
+                self.assertEqual(delays.read_text().splitlines(), ['0.25', '0.75'] + ['1'] * 5)
+                delays.unlink()
+        old_pid = json.loads(state.read_text())['npu-jitter']['instances']['instance1']['pid']
+        self.assertTrue(self.call('applySettings', expected, PROCD_DELAY_TARGET=payload['target'],
+                                  PROCD_OLD_PID=str(old_pid))['success'])
+        self.assertEqual(delays.read_text().splitlines(), ['0.25'])
+        self.assertIsNone(self.call('getSettings')['pending'])
+        self.assertFalse((self.d / 'var/run/npu-jitter.json').exists(), 'no first-ping requirement')
+
+        # Retained/persisted settings are a no-op only if the intended instance
+        # matches. An unreadable state keeps the intent without blind restart.
+        self.assertTrue(self.call('saveSettings', payload)['success'])
+        config_before = (config.read_bytes(), config.stat().st_mtime_ns)
+        restart_before = restarts.read_bytes()
+        result = self.call('applySettings', expected, PROCD_LIST_FAIL='1')
+        self.assertEqual(result, dict(success=False, acceleration='unchanged', monitor='failed', monitor_error='probe_service'))
+        self.assertEqual(self.call('getSettings')['pending'], payload)
+        self.assertEqual(restarts.read_bytes(), restart_before)
+        state.unlink()
+        self.assertFalse(self.call('applySettings', expected, PROCD_FAIL_TARGET=payload['target'], PROCD_FAIL_MODE='register')['success'])
+        self.assertEqual(self.call('getSettings')['pending'], payload)
+        self.assertTrue(self.call('applySettings', expected)['success'])
+        self.assertEqual(restarts.read_bytes(), restart_before + b'restartrestart')
+        self.assertEqual((config.read_bytes(), config.stat().st_mtime_ns), config_before)
+        self.assertTrue(self.call('saveSettings', payload)['success'])
+        self.assertTrue(self.call('applySettings', expected)['success'])
+        self.assertEqual(restarts.read_bytes(), restart_before + b'restartrestart')
+
+        disabled = dict(payload, enabled=0)
+        self.assertTrue(self.call('saveSettings', disabled)['success'])
+        self.assertTrue(self.call('applySettings', dict(expected=json.dumps(disabled)))['success'])
+        self.assertFalse(json.loads(state.read_text())['npu-jitter']['instances'])
+        self.assertIsNone(self.call('getSettings')['pending'])
 
     def test_monitor_default_and_individual_read_failures(self):
         config = self.d / 'etc/config/npu-monitor'

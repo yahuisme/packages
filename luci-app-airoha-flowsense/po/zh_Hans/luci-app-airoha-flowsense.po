@@ -155,6 +155,15 @@ msgstr "VLAN 加速"
 msgid "View Ethernet traffic and link quality."
 msgstr "查看以太网流量和链路质量。"
 
+msgid "Runtime differs from the saved configuration. Unedited settings are left alone."
+msgstr "运行状态与已保存的配置不一致。未编辑的设置不会更改。"
+
+msgid "Hardware status reflects firewall rules, not measured accelerated traffic."
+msgstr "硬件加速状态反映防火墙规则，不代表已测得加速流量。"
+
+msgid "Probe configuration is already saved, but the service state could not be confirmed. Check the service and retry Apply."
+msgstr "探测配置已保存，但无法确认服务状态。请检查服务后重试应用。"
+
 msgid "Waiting for data"
 msgstr "等待数据"
 

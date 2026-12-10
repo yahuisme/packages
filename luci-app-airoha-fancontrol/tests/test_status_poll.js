@@ -13,6 +13,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
    w.eval(fs.readFileSync(path.join(resources, 'luci.js'), 'utf8').replace('window.LuCI = LuCI;', 'window.LuCI = LuCI;window.mods=classes;'));
    w.E = w.mods.dom.create.bind(w.mods.dom); w._ = s => s;
    const frames = [], requests = [];
+   let now = 0;
+   w.performance.now = () => now;
    const sentinel = () => Promise.resolve();
    if (pollState === 'initialized') w.mods.poll.start();
    if (pollState === 'active' || pollState === 'stopped') {
@@ -22,20 +24,29 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
    w.requestAnimationFrame = fn => frames.push(fn);
    const app = w.Function('dom', 'poll', 'rpc', 'view', source)(w.mods.dom, w.mods.poll,
     { declare: () => () => new Promise((resolve, reject) => requests.push({ resolve, reject })) }, { extend: x => x });
-   const root = app.render({}); w.document.body.append(root); frames.shift()();
+   const initial = app.load();
    assert.equal(requests.length, 1);
+   const first = requests.shift();
+   if (failFirst) first.reject(new Error('initial transport'));
+   else first.resolve({ fan_rpm: 1400 });
+   const root = app.render(await initial); w.document.body.append(root); frames.shift()();
    assert.equal(w.mods.poll.queue.length, pollState === 'active' ? 2 : 1,
     pollState + ': mounted dashboard must retain its periodic refresh');
-   w.mods.poll.tick = 0; w.mods.poll.step(); await flush();
+   assert.equal(root.querySelector('.fan-card-value').textContent, failFirst ? '—' : '1400 RPM');
+   assert.equal(requests.length, failFirst ? 1 : 0, 'healthy initial paint needs no second RPC at mount');
+   w.mods.poll.start();
+   now = 4999; w.mods.poll.step(); await flush();
+   assert.equal(requests.length, failFirst ? 1 : 0, 'no extra RPC before the first deadline');
+   now = 5000; w.mods.poll.step(); await flush();
    assert.equal(requests.length, 1, 'mount and real poll.step share one in-flight request');
    if (failFirst) requests[0].reject(new Error('old transport')); else requests[0].resolve({ fan_rpm: 1000 });
    await flush();
-   w.mods.poll.tick = 5; w.mods.poll.step(); await flush();
+   now = 10000; w.mods.poll.step(); await flush();
    assert.equal(requests.length, 2, 'settlement releases the shared guard');
    requests[1].resolve({ fan_rpm: 2000, fan_pwm: 120, fan_percentage: 47 }); await flush();
    assert.equal(root.querySelector('.fan-card-value').textContent, '2000 RPM');
    assert.equal(root.querySelector('#fan-summary-pwm .fan-card-value').textContent, '120 / 255');
-   w.mods.poll.tick = 10; w.mods.poll.step(); await flush();
+   now = 15000; w.mods.poll.step(); await flush();
    assert.equal(requests.length, 3);
    root.remove(); await flush();
    assert.equal(w.mods.poll.queue.length, pollState === 'active' ? 1 : 0,

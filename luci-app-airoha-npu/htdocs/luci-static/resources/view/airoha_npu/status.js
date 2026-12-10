@@ -45,7 +45,7 @@ function detailRow(label, valueNode) {
 
 return view.extend({
 	load: function() {
-		return Promise.all([getInfo(), getStatus(), getFlow(), getPpe()].map(function(p) {
+		return Promise.all([getInfo(), getStatus(), getFlow()].map(function(p) {
 			return p.catch(function() { return null; });
 		}));
 	},
@@ -55,7 +55,6 @@ return view.extend({
 		var info = data[0] || {};
 		var status = data[1] || {};
 		var flow = data[2] || {};
-		var ppe = data[3] || {};
 		self.cleanup();
 
 		var cards = {
@@ -74,7 +73,7 @@ return view.extend({
 		}
 
 		// Relative chart time and poll deadlines must survive wall-clock corrections.
-		var samples = [], lastRequest = performance.now(), lastFlowRequest = lastRequest, lastPpeRequest = lastRequest, ceiling = 1000;
+		var samples = [], lastRequest = performance.now(), lastFlowRequest = lastRequest, lastPpeRequest = -Infinity, ceiling = 1000;
 		var chartValue = E('span', { id: 'npu-chart-value' }, '—');
 		function svgNode(tag, attrs, text) {
 			var node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -223,7 +222,7 @@ return view.extend({
 		}
 		function updatePpe(p) {
 			var count = p && p.bound_entries;
-			setText(cards.flow.sub, _('Bound flows:') + ' ' + (Number.isInteger(count) && count >= 0 ? count : _('Unknown')));
+			setText(cards.flow.sub, _('Bound PPE entries:') + ' ' + (Number.isInteger(count) && count >= 0 ? count : _('Unknown')));
 		}
 
 		var page = E('div', { 'class': 'cbi-map npu-dashboard' }, [
@@ -234,7 +233,7 @@ return view.extend({
 				summaryCard('freq', _('CPU Frequency'), cards.freq),
 				summaryCard('gov', _('Governor'), cards.gov),
 				summaryCard('npu', _('NPU Status'), cards.npu),
-				summaryCard('flow', _('Flow Offload'), cards.flow)
+				summaryCard('flow', _('Firewall Offload Setting'), cards.flow)
 			]),
 			E('div', { 'class': 'npu-frequency-chart' }, [
 				E('h3', { 'class': 'npu-chart-header cbi-section-title' }, [
@@ -268,7 +267,7 @@ return view.extend({
 
 		updateStatus(status);
 		updateFlow(flow);
-		updatePpe(ppe);
+		updatePpe(null);
 		sample(status);
 
 		var statusPending = false, flowPending = false, ppePending = false;
@@ -316,6 +315,7 @@ return view.extend({
 			if (page.isConnected && !mounted) {
 				mounted = true;
 				drawChart();
+				refresh();
 			}
 			else if (!page.isConnected && mounted) self.cleanup();
 		});

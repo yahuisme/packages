@@ -78,7 +78,10 @@ return view.extend({
 		var quality = E('div', { 'class': 'flowsense-section cbi-section' });
 
 		var previous = null, pending = null, accelerationPending = null;
-		var acceleration = E('div', { 'class': 'cbi-section flowsense-section flowsense-acceleration' }, [E('h3', { 'class': 'cbi-section-title' }, _('Acceleration'))]);
+		var acceleration = E('div', { 'class': 'cbi-section flowsense-section flowsense-acceleration' }, [
+			E('h3', { 'class': 'cbi-section-title' }, _('Acceleration')),
+			E('div', { 'class': 'cbi-section-descr' }, _('Hardware status reflects firewall rules, not measured accelerated traffic.'))
+		]);
 		var accelerationNodes = [];
 		function paintAcceleration(data) {
 			if (!accelerationNodes.length) {
@@ -90,7 +93,8 @@ return view.extend({
 				})));
 			}
 			accelerationKeys.forEach(function(key, i) {
-				var state = data && data[key], value = state && state.supported === true ? state.enabled : null;
+				// nft rule readback does not require the PPE debugfs used to gate writes.
+				var state = data && data[key], value = state && (key === 'hardware' || state.supported === true) ? state.enabled : null;
 				var node = accelerationNodes[i], label = value === true ? _('Enabled') : value === false ? _('Not enabled') : _('Unknown');
 				var cls = 'flowsense-acceleration-state' + (value === true ? ' flowsense-active' : '');
 				if (node.state.className !== cls) node.state.className = cls;

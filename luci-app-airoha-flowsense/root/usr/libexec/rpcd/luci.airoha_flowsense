@@ -139,9 +139,60 @@ set_monitor() (
     set_monitor_locked
 )
 
+# 0: intended state observed, 1: mismatch, 2: unavailable. procd's
+# restart wrapper can mask registration errors; read its instance back.
+# This confirms a running process, not a successful DNS lookup or ping.
+monitor_service_matches() (
+    local state parsed kind instances running program probe_target pid
+    . /usr/share/libubox/jshn.sh
+    state=$(ubus -t 1 call service list '{"name":"npu-jitter"}' 2>/dev/null) || return 2
+    case "$state" in '{'*) ;; *) return 2;; esac
+    parsed=$(jshn -r "$state" 2>/dev/null) || return 2
+    eval "$parsed"
+    json_get_type kind npu-jitter || { [ "$2" = 0 ]; return; }
+    [ "$kind" = object ] && json_select npu-jitter || return 2
+    json_get_type kind instances || { [ "$2" = 0 ]; return; }
+    [ "$kind" = object ] && json_select instances || return 2
+    json_get_keys instances
+    if [ "$2" = 0 ]; then [ -z "$instances" ]; return; fi
+    [ "${instances# }" = instance1 ] || return 1
+    json_is_a instance1 object && json_select instance1 || return 2
+    json_get_type kind running; json_get_var running running
+    [ "$kind" = boolean ] || return 2
+    [ "$running" = 1 ] || return 1
+    json_is_a pid int && json_get_var pid pid && fs_uint "$pid" && [ "$pid" -gt 0 ] || return 2
+    [ "$pid" != "$3" ] || return 1
+    # Before restart, capture the existing PID regardless of the old command.
+    # procd can report a new command while its previous child is still exiting.
+    if [ "$1" = '-' ]; then printf '%s' "$pid"; return; fi
+    json_is_a command array && json_select command || return 2
+    json_get_var program 1; json_get_var probe_target 2
+    [ "$program" = /usr/libexec/npu-jitter-daemon ] && [ "$probe_target" = "$1" ] || return 1
+    # procd tracks the fork before exec; verify the kernel sees the script's
+    # shebang interpreter, installed path and exact target on that PID.
+    printf '%s\0' /bin/sh "$program" "$probe_target" | cmp -s - "/proc/$pid/cmdline"
+)
+
+monitor_service_restart() {
+    local delay status=0 previous_pid=
+    if [ "$2" = 1 ]; then
+        previous_pid=$(monitor_service_matches - 1); status=$?
+    fi
+    /etc/init.d/npu-jitter restart >/dev/null 2>&1 || return 1
+    [ "$status" != 2 ] || return 2
+    # procd sends TERM asynchronously; ash can wait for its current 5s sleep
+    # before handling it. Bound the wait without waiting for a probe sample.
+    for delay in 0 0.25 0.75 1 1 1 1 1; do
+        [ "$delay" = 0 ] || sleep "$delay"
+        monitor_service_matches "$1" "$2" "$previous_pid"; status=$?
+        [ "$status" -eq 1 ] || return "$status"
+    done
+    return 1
+}
+
 # Only call while holding flowsense-settings.flock; do not reacquire it.
 set_monitor_locked() {
-    local input target enabled oldtarget oldenabled oldenabled_present=0 oldsection options section changes failed=0 rollback=0
+    local input target enabled oldtarget oldenabled oldenabled_present=0 oldsection options section changes service_status failed=0 rollback=0
     read -r input
     target=$(printf '%s' "$input" | jsonfilter -e '@.target' 2>/dev/null); enabled=$(printf '%s' "$input" | jsonfilter -e '@.enabled' 2>/dev/null)
     if ! fs_target "$target" || { [ "$enabled" != 0 ] && [ "$enabled" != 1 ]; }; then printf '{"success":false,"error":"invalid"}'; return; fi
@@ -156,12 +207,16 @@ set_monitor_locked() {
         oldenabled=$(uci -q get npu-monitor.@jitter[0].enabled) || { printf '{"success":false,"error":"read"}'; return; }
         oldenabled_present=1;;
     esac
-    # A retained checkpoint may describe an already verified transaction. Read
-    # committed values under the same lock before deciding to restart again.
+    # A healthy retained checkpoint needs no write or restart. A known runtime
+    # mismatch can be retried without changing the committed configuration.
     if [ "$oldtarget" = "$target" ] && [ "${oldenabled:-1}" = "$enabled" ]; then
-        printf '{"success":true}'; return
+        monitor_service_matches "$target" "$enabled"; service_status=$?
+        if [ "$service_status" -eq 0 ] || { [ "$service_status" -eq 1 ] && monitor_service_restart "$target" "$enabled"; }; then
+            printf '{"success":true}'
+        else printf '{"success":false,"error":"probe_service"}'; fi
+        return
     fi
-    uci set "npu-monitor.@jitter[0].target=$target" && uci set "npu-monitor.@jitter[0].enabled=$enabled" && uci commit npu-monitor && /etc/init.d/npu-jitter restart >/dev/null 2>&1 || failed=1
+    uci set "npu-monitor.@jitter[0].target=$target" && uci set "npu-monitor.@jitter[0].enabled=$enabled" && uci commit npu-monitor && monitor_service_restart "$target" "$enabled" || failed=1
     [ "$(uci -q get npu-monitor.@jitter[0].target)" = "$target" ] && [ "$(uci -q get npu-monitor.@jitter[0].enabled)" = "$enabled" ] || failed=1
     if [ "$failed" -eq 1 ]; then
         uci -q revert npu-monitor || rollback=1
@@ -175,7 +230,7 @@ set_monitor_locked() {
         uci commit npu-monitor || rollback=1
         section=$(uci -q show npu-monitor.@jitter[0]) || rollback=1
         [ "$section" = "$oldsection" ] || rollback=1
-        /etc/init.d/npu-jitter restart >/dev/null 2>&1 || rollback=1
+        monitor_service_restart "${oldtarget:-223.5.5.5}" "${oldenabled:-1}" || rollback=1
         if [ "$rollback" -eq 0 ]; then printf '{"success":false,"error":"apply"}'; else printf '{"success":false,"error":"rollback"}'; fi
         return
     fi

@@ -139,11 +139,13 @@ function updateView(viewEl, status, failed) {
 
 return view.extend({
 	load: function() {
-		return callFanStatus().catch(function() { return null; });
+		return callFanStatus().then(function(status) {
+			return { status: status, sampledAt: performance.now() };
+		}).catch(function() { return null; });
 	},
 
 	render: function(data) {
-		var status = data || {};
+		var status = data && data.status || {};
 		var viewEl = E('div', { 'class': 'cbi-map fan-dashboard' }, [
 			E('style', {}, statusCSS),
 			E('h2', {}, _('Airoha Fan Status')),
@@ -169,7 +171,7 @@ return view.extend({
 			])
 		]);
 
-		var pending, polling = false;
+		var pending, polling = false, lastRequest = data && data.status ? data.sampledAt : -Infinity;
 		var refresh = function() {
 			if (!viewEl.isConnected) {
 				if (polling) { poll.remove(refresh); polling = false; }
@@ -178,6 +180,9 @@ return view.extend({
 			// A background tab does not need fresh fan data; keep the router idle.
 			if (document.visibilityState === 'hidden') return Promise.resolve();
 			if (pending) return pending;
+			var now = performance.now();
+			if (now - lastRequest < 5000) return;
+			lastRequest = now;
 			pending = callFanStatus().then(function(current) {
 				if (viewEl.isConnected) updateView(viewEl, current);
 			}).catch(function() {
@@ -197,7 +202,8 @@ return view.extend({
 			});
 			removal.observe(viewEl.parentNode || document.body, { childList: true });
 			polling = true;
-			poll.add(refresh, 5);
+			// Use the shared tick to respect the age of the initial sample.
+			poll.add(refresh, 1);
 			refresh();
 		});
 		return viewEl;

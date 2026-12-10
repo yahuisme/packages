@@ -21,9 +21,32 @@ src+=`(async()=>{
  const remount=async()=>{root.remove();root=await mods.app.render(await mods.app.load());w.document.querySelector('#view').prepend(root);};
  // No-op must not rewrite production configuration or sysctl fixtures.
  const before=snapshot();await mods.app.handleSaveApply();assert.deepEqual(snapshot(),before);
+ // A probe-only Save & Apply must neither reconcile unrelated hardware drift
+ // nor conflict with another session's firewall staging.
+ const hardware=path.join(base,'hardware'), firewallRestarts=path.join(base,'restarts');
+fs.writeFileSync(hardware,'0');await remount();
+ assert(control('hardware').checked,'form still displays committed hardware choice');
+ const probe=root.querySelector('[data-name="target"] input[type=text]');
+ probe.value='probe-only.example';probe.dispatchEvent(new w.Event('input'));
+ const delta=path.join(base,'delta/firewall');
+ require('child_process').execFileSync(path.join(base,'bin/uci'),['set','firewall.@defaults[0].flow_offloading=0']);
+ const firewallDraft=fs.readFileSync(delta,'utf8');
+ await mods.app.handleSave();
+ assert.equal((await mods.app.load())[0].pending.hardware,-1,'probe-only Save must not stage hardware drift');
+ await mods.app.handleSaveApply();assert.equal(notification.textContent,'Settings saved and applied.');
+ assert.equal((await mods.app.load())[0].monitor.target,'probe-only.example');
+ assert.equal(fs.readFileSync(delta,'utf8'),firewallDraft);
+ assert.equal(fs.readFileSync(hardware,'utf8'),'0');assert.deepEqual(snapshot(),before);
+ assert(!fs.existsSync(firewallRestarts));
+ require('child_process').execFileSync(path.join(base,'bin/uci'),['revert','firewall']);
+ // Explicit re-selection of the committed choice is allowed to repair drift.
+ edit('hardware',false);edit('hardware',true);
+ await mods.app.handleSave();assert.equal((await mods.app.load())[0].pending.hardware,1);
+ await remount();await mods.app.handleSaveApply();assert.equal(fs.readFileSync(hardware,'utf8'),'1');
+ const afterRepair=snapshot(), afterRepairRestarts=fs.readFileSync(firewallRestarts,'utf8');
  // Joint disable, Save/reload/Reset, then Apply must keep both intentions.
  edit('vlan',false);edit('ap',false);await mods.app.handleSave();
- assert.deepEqual(snapshot(),before);let pending=(await mods.app.load())[0].pending;
+ assert.deepEqual(snapshot(),afterRepair);let pending=(await mods.app.load())[0].pending;
  assert.equal(pending.vlan,0);assert.equal(pending.ap,0);
  await remount();edit('ap',true);await mods.app.handleReset();assert.equal(control('ap').checked,false);
  await mods.app.handleSaveApply();await assertState(false,false);
@@ -65,7 +88,14 @@ src+=`(async()=>{
  // Read-only native controls/footer plus forced handlers cannot write.
  writable=false;await remount();for(const k of ['hardware','vlan','pppoe','ap'])assert(control(k).disabled);
  writes=count('saveSettings');await mods.app.handleSave();await mods.app.handleSaveApply();await mods.app.handleReset();assert.equal(count('saveSettings'),writes);
- assert.equal(count('apply'),0);assert(!fs.existsSync(path.join(base,'restarts')));
- console.log('PASS real UCI + native LuCI VLAN/AP intent, joint/bidirectional, no-op, pending/reset, conflict/retry, unknown, readonly');w.close();
+ assert.equal(count('apply'),0);assert.equal(fs.readFileSync(firewallRestarts,'utf8'),afterRepairRestarts);
+ // An already saved hardware edit survives a later probe edit and Apply.
+ writable=true;await remount();
+ edit('hardware',false);await mods.app.handleSave();await remount();
+ const laterProbe=root.querySelector('[data-name="target"] input[type=text]');
+ laterProbe.value='with-pending.example';laterProbe.dispatchEvent(new w.Event('input'));
+ await mods.app.handleSaveApply();assert.equal(fs.readFileSync(hardware,'utf8'),'0');
+ assert.equal((await mods.app.load())[0].monitor.target,'with-pending.example');
+ console.log('PASS real UCI + native LuCI VLAN/AP intent, probe-only drift isolation, explicit/saved hardware, retry and readonly');w.close();
 })().catch(e=>{console.error(e);w.close();process.exitCode=1});`;
 const m=new Module(file,module);m.filename=file;m.paths=Module._nodeModulePaths(__dirname);m._compile(src,file);

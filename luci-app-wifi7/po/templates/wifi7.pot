@@ -15,6 +15,9 @@ msgstr ""
 msgid "%d clients"
 msgstr ""
 
+msgid "%d detected (client count incomplete)"
+msgstr ""
+
 msgid "Pending addition"
 msgstr ""
 
@@ -136,6 +139,15 @@ msgid "Export wireless diagnostics"
 msgstr ""
 
 msgid "Failed to apply configuration: %s"
+msgstr ""
+
+msgid "Failed to stage MLO changes: %s"
+msgstr ""
+
+msgid "Changes staged, but configuration refresh failed."
+msgstr ""
+
+msgid "Reload this page and review pending changes before applying."
 msgstr ""
 
 msgid "Configuration applied, but runtime status refresh failed. %s"
@@ -286,9 +298,6 @@ msgid "TX Rate"
 msgstr ""
 
 msgid "Telemetry update failed"
-msgstr ""
-
-msgid "These changes may interrupt wireless connections, including MLO links. Apply?"
 msgstr ""
 
 msgid "This mode or encryption is not supported by this editor."

@@ -25,6 +25,7 @@ function settingsError(code) {
 	case 'ap_requires_vlan': return _('AP compatibility mode requires VLAN acceleration to be enabled.');
 	case 'apply': return _('Apply failed; the previous configuration was restored. Check service status and try again.');
 	case 'rollback': return _('Apply failed and the previous configuration could not be fully restored. Check the current configuration and service status immediately.');
+	case 'probe_service': return _('Probe configuration is already saved, but the service state could not be confirmed. Check the service and retry Apply.');
 	default: return _('The operation failed for an unknown reason. Refresh the page and check the system log before retrying.');
 	}
 }
@@ -99,7 +100,8 @@ return view.extend({
 				var state = accelerationState[key] = {};
 				['supported', 'enabled', 'configured'].forEach(function(field) { state[field] = typeof value[field] === 'boolean' ? value[field] : null; });
 				var input = accelerationInputs[key], canEdit = editable(key);
-				var reason = state.supported === false ? _('Unsupported') : !canEdit ? _('Unknown') : '';
+				var reason = state.supported === false ? _('Unsupported') : !canEdit ? _('Unknown') :
+					state.enabled !== state.configured ? _('Runtime differs from the saved configuration. Unedited settings are left alone.') : '';
 				input.title = reason;
 				if (reason && !accelerationDescriptions[key]) {
 					accelerationDescriptions[key] = E('div', { 'class': 'cbi-value-description' });
@@ -172,7 +174,11 @@ return view.extend({
 				ui.addNotification(null, E('p', {}, _('Enter a valid IPv4 address or hostname.')), 'error');
 				return Promise.resolve();
 			}
-			var values = accelerationKeys.map(function(key) { return editable(key) && (baseline && baseline[key] !== -1 || accelerationInputs[key].checked !== accelerationState[key].configured || accelerationState[key].enabled !== accelerationState[key].configured) ? +accelerationInputs[key].checked : -1; });
+			var values = accelerationKeys.map(function(key) {
+				var state = accelerationState[key], checked = accelerationInputs[key].checked;
+				return editable(key) && (baseline && baseline[key] !== -1 || checked !== state.configured ||
+					accelerationDirty[key] && checked !== state.enabled) ? +checked : -1;
+			});
 			// AP's effective state includes VLAN on filtering bridges. Carry both
 			// visible choices when either changes, including an unchanged AP-off.
 			if (values[1] !== -1 || values[3] !== -1) {
@@ -181,7 +187,9 @@ return view.extend({
 			}
 			var desired = {};
 			accelerationKeys.forEach(function(key, i) { desired[key] = values[i]; });
-			var monitorChanged = monitorState && (baseline && baseline.enabled !== -1 || target.value.trim() !== monitorState.target || enabled.checked !== monitorState.enabled);
+			// Explicitly re-enabling an already configured probe can recover a stopped service.
+			var monitorChanged = monitorState && (baseline && baseline.enabled !== -1 || target.value.trim() !== monitorState.target ||
+				enabled.checked !== monitorState.enabled || enabled.checked && monitorDirty.enabled);
 			desired.target = monitorChanged ? target.value.trim() : '';
 			desired.enabled = monitorChanged ? +enabled.checked : -1;
 			var failureMessage = settingsError(), previousCompletion = completed;

@@ -32,6 +32,8 @@ if (errorTest) {
    w.TR[bytes.readUInt32BE(i).toString(16).padStart(8,'0')]=bytes.subarray(bytes.readUInt32BE(i+8),bytes.readUInt32BE(i+8)+bytes.readUInt32BE(i+12)).toString();
   assert.equal(w._('Refresh current state'),'刷新当前状态');
   assert.equal(w._('Current state refreshed.'),'当前状态已刷新。');
+  assert.equal(w._('Runtime differs from the saved configuration. Unedited settings are left alone.'),'运行状态与已保存的配置不一致。未编辑的设置不会更改。');
+  assert.equal(w._('Hardware status reflects firewall rules, not measured accelerated traffic.'),'硬件加速状态反映防火墙规则，不代表已测得加速流量。');
   assert.equal(w._('Settings were applied, but the current state could not be refreshed. Retry the read without applying again.'),'设置已应用，但当前状态刷新失败。请重试读取，无需再次应用。');
  } finally {fs.rmSync(temp,{recursive:true,force:true});}
 }
@@ -149,6 +151,7 @@ function count(name){return calls.filter(n=>n===name).length;}
  root.remove();root=await mods.app.render(await mods.app.load());w.document.querySelector('#view').prepend(root);
  if(errorTest) {
   const expected={pending_changes:'存在尚未处理的配置更改，请先应用或撤销这些更改后重试',invalid:'设置无效，请检查输入后重试',busy:'另一项设置操作正在进行，请稍后重试',storage:'无法读写已保存的设置，请检查存储空间和访问权限',prepare:'无法准备配置更新，请检查可用空间后重试',read:'无法读取当前配置或运行状态，请刷新页面后重试',unsupported:'设备不支持此设置，或相关系统参数不可写',ap_requires_vlan:'启用 AP 兼容模式需要同时启用 VLAN 加速',apply:'应用失败，已恢复原配置。请检查服务状态后重试。',rollback:'应用失败，且未能完整恢复原配置。请立即检查当前配置和服务状态。'};
+  expected.probe_service='探测配置已保存，但无法确认服务状态。请检查服务后重试应用。';
   const unknown='操作失败，无法确定原因。请刷新页面并检查系统日志后重试。';
   let cases=0;
   for(const field of ['acceleration_error','monitor_error','error'])for(const [code,message] of [...Object.entries(expected),['future_code',unknown],['constructor',unknown],[hostile,unknown]]) {

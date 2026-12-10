@@ -17,6 +17,12 @@ source+=`(async()=>{
  before=calls.length;await mods.app.handleSaveApply();
  assert.deepEqual(calls.slice(before),['saveSettings','getSettings','applySettings','getAcceleration','getSettings']);
  assert.equal(staged,null);assert.equal(sample.monitor.target,'saved.example');
+ // Re-selecting an already enabled probe supplies explicit retry intent.
+ for(const checked of [false,true]) {
+  input('enabled').checked=checked;input('enabled').dispatchEvent(new w.Event('change'));
+ }
+ await mods.app.handleSave();assert.equal(staged.target,'saved.example');assert.equal(staged.enabled,1);
+ await mods.app.handleSaveApply();assert.equal(staged,null);
  edit('partial.example');failure='monitor';await mods.app.handleSaveApply();
  assert.equal(staged.target,'partial.example');assert.equal(staged.hardware,-1);
  failure='';await mods.app.handleSaveApply();assert.equal(staged,null);
@@ -94,7 +100,7 @@ source+=`(async()=>{
  assert.equal(input('enabled').checked,enabledDraft);
  await mods.app.handleReset();assert.equal(input('target').value,'unverified-save.example');
  assert(!input('hardware').disabled && !input('hardware').indeterminate);
- assert(!description(),'successful read removes the old Unknown description');
+ assert.equal(description()?.textContent,'Runtime differs from the saved configuration. Unedited settings are left alone.','successful read replaces the old Unknown description with drift');
  accelerationError=true;await mods.app.refreshSettings();
  assert(input('hardware').disabled && input('hardware').indeterminate);
  assert.equal(description()?.textContent,'Unknown','a failed refresh shows the same inline state as a failed initial read');
@@ -114,6 +120,9 @@ source+=`(async()=>{
  assert.deepEqual(calls.slice(before),['getSettings','getAcceleration']);
  assert.match(notification.textContent,/Current state refreshed/);
  assert(!input('hardware').disabled && input('ap').disabled,'explicit unsupported does not block recovery');
+ accelerationSample.hardware={...knownHardware,supported:null};await remount();
+ assert(input('hardware').disabled && input('hardware').indeterminate,'known nft rule is not PPE write capability');
+ accelerationSample.hardware=knownHardware;
  // Refresh must merge untouched monitor fields with the new committed state.
  sample.monitor={target:'raid.example',enabled:true};
  accelerationError=true;notification=null;await remount();edit('draft-only.example');

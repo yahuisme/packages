@@ -16,6 +16,12 @@ await refresh();observed.disconnect();
 console.log('Acceleration unchanged refresh DOM mutations:',changes.length);
 assert.equal(changes.length,0,'unchanged acceleration telemetry must not rewrite DOM');
 assert.deepEqual([...accelerationRoot.querySelectorAll('*')],retainedAcceleration,'unchanged acceleration refresh retains its owned DOM');
+const savedHardware=accelerationSample.hardware;
+for(const [enabled,label] of [[true,'Enabled'],[false,'Not enabled'],[null,'Unknown']]) {
+ accelerationSample.hardware={...savedHardware,supported:null,enabled};await refresh();
+ assert.equal(accelerationRoot.querySelector('.flowsense-acceleration-state').textContent,label,'nft rule state is independent of PPE debugfs');
+}
+accelerationSample.hardware=savedHardware;await refresh();
 const rateText=()=>root.querySelectorAll('.flowsense-port-metric dd')[1].textContent;
 const totals=()=>[...root.querySelectorAll('.flowsense-summary .flowsense-value')].slice(0,2).map(n=>n.textContent);
 sample.interfaces[0].ifindex=3;sample.uptime=105;await refresh();

@@ -155,6 +155,15 @@ msgstr ""
 msgid "View Ethernet traffic and link quality."
 msgstr ""
 
+msgid "Runtime differs from the saved configuration. Unedited settings are left alone."
+msgstr ""
+
+msgid "Hardware status reflects firewall rules, not measured accelerated traffic."
+msgstr ""
+
+msgid "Probe configuration is already saved, but the service state could not be confirmed. Check the service and retry Apply."
+msgstr ""
+
 msgid "Waiting for data"
 msgstr ""
 

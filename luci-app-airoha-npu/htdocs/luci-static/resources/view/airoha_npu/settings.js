@@ -52,6 +52,7 @@ return view.extend({
 	},
 
 	render: function(data) {
+		var self = this;
 		var info = data[0] || {};
 		var status = data[1] || {};
 		var saved = data[2];
@@ -93,8 +94,6 @@ return view.extend({
 			_('Adjust CPU governor and maximum frequency. Defaults are restored after reboot.'));
 		m.readonly = !L.hasViewPermission() || !saved || saved.result !== 'ok';
 		this.settingsMap = m;
-		if (!saved || saved.result !== 'ok')
-			ui.addNotification(null, E('p', {}, [message(saved && saved.error)]), 'error');
 
 		s = m.section(form.NamedSection, 'cpu', 'cpu', _('Kernel CPU Controls'),
 			_('Adjust CPU governor policy and maximum scaling frequency.'));
@@ -124,7 +123,9 @@ return view.extend({
 			return opt && opt[0] ? opt[0].formvalue(section) : null;
 		}
 
-		var inFlight = null, applying = false, needsRefresh = false;
+		var inFlight = null, applying = false, needsRefresh = !saved || saved.result !== 'ok';
+		var footerInitiallyLocked = needsRefresh;
+		if (needsRefresh) refreshNotice(message(saved && saved.error), 'error');
 		function currentPair(current) {
 			return current ? { governor: current.cpu_governor, freq: String(current.cpu_max_freq) } : {};
 		}
@@ -161,7 +162,16 @@ return view.extend({
 				m.readonly = !L.hasViewPermission();
 				return reset.call(m).then(function() {
 					needsRefresh = false;
-					if (m.root.isConnected) ui.addNotification(null, E('p', {}, _('Current state refreshed.')), 'info');
+					if (m.root.isConnected) {
+						// Native footer buttons capture the map permission at mount.
+						if (footerInitiallyLocked && !m.readonly) {
+							var host = m.root.closest('#view');
+							var footer = host && host.querySelector(':scope > .cbi-page-actions');
+							if (footer) footer.replaceWith(self.addFooter());
+							footerInitiallyLocked = false;
+						}
+						ui.addNotification(null, E('p', {}, _('Current state refreshed.')), 'info');
+					}
 				});
 			}).catch(function() {
 				lockForRefresh();
@@ -214,11 +224,11 @@ return view.extend({
 				setBaseline(result);
 				if (apply !== true) return;
 				if (!L.hasViewPermission()) fail('unavailable');
-				status = null; paintSettingsState();
 				needsRefresh = true;
 				return applySettings(JSON.stringify(desired)).then(checkWrite).then(function() {
 					// The backend already verified both writes. A later status read
 					// cannot turn that confirmed Apply into a failed transaction.
+					status = null;
 					return getStatus().then(function(current) {
 						var pair = currentPair(current);
 						if (pair.governor === desired.governor && pair.freq === desired.freq) {

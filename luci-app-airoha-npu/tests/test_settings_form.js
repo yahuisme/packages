@@ -43,7 +43,10 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    if (spec.method === capability) throw Error('offline');
    if (spec.method === 'getInfo') return capability === 'present' ? { governors: 'performance schedutil', frequencies: '1000000 800000' } : { governors: '', frequencies: '' };
    if (spec.method === 'getStatus') return capability === 'absent' ? { cpu_governor: '', cpu_max_freq: null } : { ...runtime };
-   if (spec.method === 'getSettings') { if (loadFailure) throw Error('offline'); return { result: 'ok', pending: staged }; }
+   if (spec.method === 'getSettings') {
+    if (loadFailure && calls.filter(c => c[0] === 'getSettings').length === 1) return { error: 'busy' };
+    return { result: 'ok', pending: staged };
+   }
    if (rejectSave) return { error: 'write_failed' };
    if (spec.method === 'saveSettings' && holdSave) await holdSave;
    if (spec.method === 'saveSettings') staged = { governor: args[0], freq: args[1] };
@@ -147,6 +150,16 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    await map.save();
    await app.handleSaveApply();
    assert.equal(calls.filter(c => /^(set|save|apply)/.test(c[0])).length, 0, 'forced readonly actions must not write');
+   if (loadFailure) {
+    const refresh = [...w.document.querySelectorAll('.alert-message button')].find(b => b.textContent === w._('Refresh current state'));
+    assert.ok(refresh, 'initial lock contention offers read-only recovery');
+    refresh.click(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(map.readonly, false);
+    assert.equal(w.document.querySelector('.cbi-button-save').disabled, false);
+    assert.equal(map.lookupOption('governor', 'cpu')[0].formvalue('cpu'), 'performance');
+    assert.equal(calls.filter(c => c[0] === 'getSettings').length, 2);
+    assert.equal(calls.filter(c => /^(set|save|apply)/.test(c[0])).length, 0);
+   }
    return;
   }
   if (recovery) {

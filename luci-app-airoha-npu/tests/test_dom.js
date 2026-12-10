@@ -56,11 +56,25 @@ async function tick(ms = 3000) {
 (async () => {
  try {
   if (process.env.NPU_ZH) assert.equal(w._('Max limit:'), '上限:');
-  let node = app.render(await app.load()); w.document.getElementById('view').append(node); await flush();
+  ppeHeld = true;
+  let initial;
+  const loading = app.load().then(data => { initial = data; });
+  await flush();
+  if (!initial) { ppeHeld = false; if (releasePpe) releasePpe(); await loading; assert.fail('initial CPU data must not await the PPE scan'); }
+  let node = app.render(initial); w.document.getElementById('view').append(node); await flush();
+  assert.equal(node.querySelector('#npu-summary-freq .npu-card-value').textContent, '500 MHz');
+  assert.match(node.querySelector('#npu-summary-flow .npu-card-sub').textContent, new RegExp(w._('Unknown') + '$'));
+  assert.equal(methodCalls.filter(c => c.method === 'getPpeStatus').length, 1);
+  ppeHeld = false; releasePpe(); await flush();
   assert.equal(node.querySelector(':scope > h2').textContent, w._('Airoha SoC Status'));
   assert.equal(node.querySelector('#npu-summary-gov .npu-card-sub').textContent, w._('Online CPUs:') + ' 2');
   assert.equal(node.querySelector('#npu-summary-npu .npu-card-title').textContent, w._('NPU Status'));
-  assert.equal(node.querySelector('#npu-summary-flow .npu-card-sub').textContent, w._('Bound flows:') + ' 23');
+  assert.equal(node.querySelector('#npu-summary-flow .npu-card-title').textContent, w._('Firewall Offload Setting'));
+  assert.equal(node.querySelector('#npu-summary-flow .npu-card-sub').textContent, w._('Bound PPE entries:') + ' 23');
+  if (process.env.NPU_ZH) {
+   assert.equal(w._('Firewall Offload Setting'), '防火墙卸载配置');
+   assert.equal(w._('Bound PPE entries:'), '已绑定 PPE 表项:');
+  }
   assert.equal(points().length, 1, 'only initial real reading');
   assert.equal(points()[0].getAttribute('data-mhz'), '500');
   assert.equal(mods.poll.queue.length, 1);
@@ -97,7 +111,7 @@ async function tick(ms = 3000) {
   assert(methodCalls.filter(c => c.method === 'getFlowOffload').length > flowCalls, 'held CPU must not starve firewall refresh');
   assert(methodCalls.filter(c => c.method === 'getPpeStatus').length > boundCalls, 'held CPU must not starve PPE refresh');
   assert.equal(node.querySelector('#npu-offload').textContent, w._('Unknown'));
-  assert.equal(node.querySelector('#npu-summary-flow .npu-card-sub').textContent, w._('Bound flows:') + ' 24');
+  assert.equal(node.querySelector('#npu-summary-flow .npu-card-sub').textContent, w._('Bound PPE entries:') + ' 24');
   boundEntries = 23; flowFail = false;
   statusHeld=false; releaseStatus(); await flush();
   assert.equal(points().length,beforeSlow+1,'slow CPU publishes only its actual reply');
@@ -210,10 +224,10 @@ async function tick(ms = 3000) {
   const flowSub = () => again.querySelector('#npu-summary-flow .npu-card-sub').textContent;
   for (const v of [0, null, -1, 1.5, '23', 23]) {
    boundEntries = v; await tick(6000);
-   assert.equal(flowSub(), w._('Bound flows:') + ' ' + (Number.isInteger(v) && v >= 0 ? v : w._('Unknown')));
+   assert.equal(flowSub(), w._('Bound PPE entries:') + ' ' + (Number.isInteger(v) && v >= 0 ? v : w._('Unknown')));
   }
-  ppeFail = true; await tick(6000); assert.equal(flowSub(), w._('Bound flows:') + ' ' + w._('Unknown'));
-  ppeFail = false; await tick(6000); assert.equal(flowSub(), w._('Bound flows:') + ' 23');
+  ppeFail = true; await tick(6000); assert.equal(flowSub(), w._('Bound PPE entries:') + ' ' + w._('Unknown'));
+  ppeFail = false; await tick(6000); assert.equal(flowSub(), w._('Bound PPE entries:') + ' 23');
   await tick();
   const recentPoint = points().at(-1), recentSegments = segments();
   wallOffset = -3600000;

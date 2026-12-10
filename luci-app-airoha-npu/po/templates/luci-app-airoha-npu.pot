@@ -67,7 +67,7 @@ msgstr ""
 msgid "Firmware Version"
 msgstr ""
 
-msgid "Flow Offload"
+msgid "Firewall Offload Setting"
 msgstr ""
 
 msgid "Frequency Limit"
@@ -79,7 +79,7 @@ msgstr ""
 msgid "Hardware PPE Offload"
 msgstr ""
 
-msgid "Bound flows:"
+msgid "Bound PPE entries:"
 msgstr ""
 
 msgid "Kernel CPU Controls"

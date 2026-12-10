@@ -99,6 +99,14 @@ class AccelerationTest(unittest.TestCase):
                 self.config.write_text(f"config defaults\n option flow_offloading '{sw}'\n option flow_offloading_hw '{hw}'\n")
                 self.assertIs(self.call()['hardware']['configured'], configured)
 
+    def test_hardware_rule_readback_without_ppe_debugfs(self):
+        (self.d / 'sys/kernel/debug/ppe').rmdir()
+        before = self.config.read_bytes(), self.config.stat().st_mtime_ns
+        self.assertEqual(self.call()['hardware'], dict(supported=None, enabled=True, configured=True))
+        self.assertEqual(self.call(NFT_FAIL='1')['hardware'], dict(supported=None, enabled=None, configured=True))
+        self.assertEqual((self.config.read_bytes(), self.config.stat().st_mtime_ns), before)
+        self.assertFalse((self.d / 'restarts').exists())
+
     def snapshot(self):
         return {str(p.relative_to(self.d)): p.read_bytes() for base in ('etc', 'proc')
                 for p in (self.d / base).rglob('*') if p.is_file()}

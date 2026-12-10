@@ -16,6 +16,9 @@ msgstr "1 个客户端"
 msgid "%d clients"
 msgstr "%d 个客户端"
 
+msgid "%d detected (client count incomplete)"
+msgstr "已检测到 %d 个客户端（计数不完整）"
+
 msgid "Pending addition"
 msgstr "待添加"
 
@@ -138,6 +141,15 @@ msgstr "导出无线诊断"
 
 msgid "Failed to apply configuration: %s"
 msgstr "应用配置失败：%s"
+
+msgid "Failed to stage MLO changes: %s"
+msgstr "暂存 MLO 更改失败：%s"
+
+msgid "Changes staged, but configuration refresh failed."
+msgstr "更改已暂存，但未能刷新配置。"
+
+msgid "Reload this page and review pending changes before applying."
+msgstr "请重新加载此页面，并在应用前检查待应用的更改。"
 
 msgid "Configuration applied, but runtime status refresh failed. %s"
 msgstr "配置已应用，但运行状态刷新失败：%s"
@@ -288,9 +300,6 @@ msgstr "发送速率"
 
 msgid "Telemetry update failed"
 msgstr "运行数据更新失败"
-
-msgid "These changes may interrupt wireless connections, including MLO links. Apply?"
-msgstr "这些更改可能中断无线连接及相关 MLO 链路，是否应用？"
 
 msgid "This mode or encryption is not supported by this editor."
 msgstr "此模式或加密方式不受此编辑器支持"
