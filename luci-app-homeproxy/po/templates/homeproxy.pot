@@ -2707,3 +2707,18 @@ msgstr ""
 
 msgid "Unable to verify diversion changes. Reload the page before retrying."
 msgstr ""
+
+msgid "%s (unavailable in this core)"
+msgstr ""
+
+msgid "Import in progress."
+msgstr ""
+
+msgid "Save or discard your edits before importing share links."
+msgstr ""
+
+msgid "Save or discard your edits before refreshing the node list."
+msgstr ""
+
+msgid "Server name for inbound TLS connections."
+msgstr ""

@@ -26,7 +26,8 @@ class SubscriptionApply(unittest.TestCase):
         # This fixture stubs commit and the parent lock. Execute the helper
         # in BusyBox ash with a harmless inherited descriptor in their place.
         helper = helper.replace("['/bin/sh',", "['busybox', 'ash',")
-        helper = helper.replace("service_command('running', lock_fd)", '(service_running ? 0 : 1)')
+        helper = helper.replace('function reload_service(lock_fd) {',
+                                'function reload_service(lock_fd) {\n if (!service_running) return 0;')
         real_run = subprocess.run
         captured = []
 
@@ -44,6 +45,7 @@ class SubscriptionApply(unittest.TestCase):
             # Keep the production catch/exit path; print fixture state only when
             # the updater actually reaches normal completion.
             source = source[:source.index('main(); print(')] + production[production.index('if (!isEmpty(subscription_urls))'):]
+            source = source.replace("const ubus = connect();\n\t\tsing_features = ubus?.call('luci.homeproxy', 'singbox_get_features', {});", '')
             source = source.replace('/etc/init.d/homeproxy', command)
             script = root / 'subscription.uc'
             script.write_text(source)
@@ -121,8 +123,6 @@ class SubscriptionApply(unittest.TestCase):
                 self.assertEqual('COMMIT\n' in result.stderr, want_commit)
                 calls = (root / 'calls').read_text().splitlines() if (root / 'calls').exists() else []
                 self.assertEqual(calls, ['reload'] if want_apply else [])
-                if want_apply and want_commit:
-                    self.assertLess(result.stderr.index('COMMIT\n'), result.stderr.index('Reloading service'))
                 if status:
                     self.assertNotIn('Successfully updated subscriptions.', result.stderr)
 

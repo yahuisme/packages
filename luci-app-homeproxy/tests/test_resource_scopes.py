@@ -107,13 +107,13 @@ function popen(s, mode) { push(calls,s); return {
                 server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler)
                 thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
                 try:
-                    init=root/'init'; init.write_text('#!/bin/sh\n[ "$1" != reload ] || [ "$FAIL_RELOAD" != 1 ]\n'); init.chmod(0o755)
+                    init=root/'init'; init.write_text('#!/bin/sh\n[ "$1" != transaction_state ] || exit 12\n[ "$1" != reload ] || [ "$FAIL_RELOAD" != 1 ]\n'); init.chmod(0o755)
                     decoder=root/'decoder'; decoder.write_text('#!/bin/sh\nexit 0\n'); decoder.chmod(0o755)
                     ucode = shutil.which('ucode')
                     if ucode is None:
                         self.fail('ucode must be selected by the test environment')
                     wrapper=root/'ucode'; wrapper.write_text('#!/bin/sh\nexec '+shlex.quote(ucode)+' -L "$UCODE_LIB_DIR" "$@"\n'); wrapper.chmod(0o755)
-                    env=dict(os.environ,PATH=str(root)+':'+os.environ['PATH'], UCODE_LIB_DIR=os.environ['UCODE_LIB_DIR'],RESOURCES_DIR=str(resources),DASHBOARD_DIR=str(dashboard),RUN_DIR=str(root/'run'),SING_BOX=os.environ.get('SING_BOX_TEST',str(decoder)),HOMEPROXY_INIT=str(init))
+                    env=dict(os.environ,PATH=str(root)+':'+os.environ['PATH'], UCODE_LIB_DIR=os.environ['UCODE_LIB_DIR'],RESOURCES_DIR=str(resources),DASHBOARD_DIR=str(dashboard),RUN_DIR=str(root/'run'),SING_BOX=os.environ.get('SING_BOX_TEST',str(decoder)),HOMEPROXY_INIT=str(init),HOMEPROXY_SERVICE_LOCK=str(root/'procd_homeproxy.lock'))
                     # A real decoder may be supplied together with a real packaged SRS.
                     if os.environ.get('SING_BOX_TEST'):
                         payload=(APP/'root/etc/homeproxy/resources/geoip_cn.srs').read_bytes()

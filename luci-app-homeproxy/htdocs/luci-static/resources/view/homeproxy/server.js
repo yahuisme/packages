@@ -29,6 +29,7 @@ const CBIGenValue = form.Value.extend({
 			class: 'cbi-button cbi-button-add',
 			type: 'button',
 			title: _('Generate'),
+			disabled: this.map.readonly ? '' : null,
 			click: ui.createHandlerFn(this, handleGenKey, this.hp_options || this.option)
 		}, [ _('Generate') ]));
 
@@ -48,6 +49,7 @@ function renderStatus(isRunning, version) {
 }
 
 function handleGenKey(option) {
+	if (this.map.readonly) return;
 	let section_id = this.section.section;
 	let type = this.section.getOption('type')?.formvalue(section_id);
 	let widget = L.bind((option) => {
@@ -186,12 +188,17 @@ return view.extend({
 		o.editable = true;
 
 		o = s.option(form.ListValue, 'type', _('Type'));
+		const disabledTypes = {};
 		o.value('anytls', _('AnyTLS'));
 		o.value('http', _('HTTP'));
 		if (features.with_quic) {
 			o.value('hysteria', _('Hysteria'));
 			o.value('hysteria2', _('Hysteria2'));
 			o.value('naive', _('NaïveProxy'));
+		} else {
+			disabledTypes.hysteria = _('Hysteria');
+			disabledTypes.hysteria2 = _('Hysteria2');
+			disabledTypes.naive = _('NaïveProxy');
 		}
 		o.value('mixed', _('Mixed'));
 		o.value('shadowsocks', _('Shadowsocks'));
@@ -199,9 +206,12 @@ return view.extend({
 		o.value('trojan', _('Trojan'));
 		if (features.with_quic)
 			o.value('tuic', _('TUIC'));
+		else
+			disabledTypes.tuic = _('TUIC');
 		o.value('vless', _('VLESS'));
 		o.value('vmess', _('VMess'));
 		o.rmempty = false;
+		hp.retainUnavailableChoice(o, disabledTypes, !!data[1]);
 
 		o = s.option(form.Value, 'address', _('Listen address'));
 		o.placeholder = '::';
@@ -582,7 +592,7 @@ return view.extend({
 		o.modalonly = true;
 
 		o = s.option(form.Value, 'tls_sni', _('TLS SNI'),
-			_('Used to verify the hostname on the returned certificates unless insecure is given.'));
+			_('Server name for inbound TLS connections.'));
 		o.depends('tls', '1');
 		o.modalonly = true;
 
@@ -817,11 +827,15 @@ return view.extend({
 					id: cbid,
 					class: 'cbi-input-text',
 					style: 'width: 10em',
-					placeholder: 'outer-sni.any.domain'
+					placeholder: 'outer-sni.any.domain',
+					disabled: this.map.readonly ? '' : null
 				}),
 				E('button', {
 					class: 'cbi-button cbi-button-add',
+					type: 'button',
+					disabled: this.map.readonly ? '' : null,
 					click: ui.createHandlerFn(this, () => {
+						if (this.map.readonly) return;
 						this.hp_options.params = document.getElementById(cbid).value;
 
 						return handleGenKey.call(this, this.hp_options);

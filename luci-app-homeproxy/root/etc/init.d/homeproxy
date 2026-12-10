@@ -278,7 +278,9 @@ dnsmasq_restart() {
 	# Keep the native full restart: ImmortalWrt can clear the shared dnsmasq
 	# nftables table on stop, even with an instance argument. Restarting only
 	# this section would not rebuild the other instances' state on that fork.
-	/etc/init.d/dnsmasq restart >/dev/null 2>&1 || return 1
+	# Never pass our fd 1000: dnsmasq must acquire its own native lock,
+	# regardless of which config.change handler procd runs first.
+	/etc/init.d/dnsmasq restart 1000<&- >/dev/null 2>&1 || return 1
 	# rc.common/procd can mask a failed submission. Bound the readiness wait;
 	# a surviving old instance is not evidence that these files were loaded.
 	for attempt in 0 1 2 3 4 5; do
@@ -1283,6 +1285,39 @@ reload_service() {
 	homeproxy_transaction reload
 }
 
+# For synchronous publishers already holding the native service lock.
+# Dedicated proof statuses: 10 absent, 11 no instances, 12 has instances
+# (including stopped/respawning), 3 unknown. Generic shell/rc.common
+# failures or an unrecognized action must not look like a proof.
+extra_command "transaction_state" "Check the service definition for a HomeProxy transaction"
+transaction_state() {
+	local state
+	state="$(ubus -t 3 call service list '{"name":"homeproxy"}')" || return 3
+	ucode -e '
+		try {
+			const reply = json(ARGV[0]);
+			if (type(reply) !== "object") exit(3);
+			if (!length(keys(reply))) exit(10);
+			if (length(keys(reply)) !== 1 || type(reply.homeproxy) !== "object") exit(3);
+			const service = reply.homeproxy;
+			// procd omits the instance table for an empty definition.
+			if (!("instances" in service)) exit(11);
+			if (type(service.instances) !== "object") exit(3);
+			const names = keys(service.instances);
+			for (let name in names)
+				if (type(service.instances[name]?.running) !== "bool") exit(3);
+			exit(length(names) ? 12 : 11);
+		} catch (e) { exit(3); }
+	' -- "$state"
+	case "$?" in 10) return 10 ;; 11) return 11 ;; 12) return 12 ;; *) return 3 ;; esac
+}
+
+extra_command "transaction_cleanup" "Retry disposable HomeProxy transaction cleanup"
+transaction_cleanup() {
+	homeproxy_prepare_runtime && homeproxy_reload_cleanup || return 3
+	return 10  # Confirmed cleanup, distinct from rc.common help/shell errors.
+}
+
 service_triggers() {
 	local outbound_node client_ready="${HP_CLIENT_READY:-}" server_ready="${HP_SERVER_READY:-}"
 	# Register triggers for the same settings as the submitted definition.
@@ -1301,6 +1336,7 @@ service_triggers() {
 		# System time servers affect the client's bootstrap path; reload when edited.
 		if [ "$client_ready" -eq 1 ]; then
 			procd_add_config_trigger "config.change" "system" /etc/init.d/$CONF reload
+			procd_add_config_trigger "config.change" "dhcp" /etc/init.d/$CONF reload
 		fi
 		# The next uplink may not exist yet; observe all interfaces while enabled.
 		procd_add_raw_trigger "interface.*" 1000 /etc/init.d/$CONF reload

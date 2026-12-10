@@ -31,7 +31,7 @@ def section_id(url, label):
 class NativeSubscriptionEfficiency(unittest.TestCase):
     def run_main(self, payloads, original=EMPTY, *, fault=(), reload_ok=True,
                  native_settings=False, fs_fault='', partial_commit=False, concurrent=False, reload_status=None,
-                 updater_source=None, native_service=False):
+                 updater_source=None, native_service=False, service_state=12):
         helper = (BASE / 'homeproxy.uc').read_text()
         updater = updater_source if updater_source is not None else (BASE / 'update_subscriptions.uc').read_text()
         with tempfile.TemporaryDirectory(prefix='native-sub-work-') as directory:
@@ -95,13 +95,14 @@ reload_service() {{
     printf 'COMPETING RELOAD %d\n' "$?" > "{root / 'competing'}"
     return {status}
 }}
-case "$1" in running) exit 0;; reload) reload;; *) exit 3;; esac
+case "$1" in running) exit 1;; transaction_state) exit {service_state};; reload) reload;; *) exit 3;; esac
 ''')
                 init.chmod(0o700)
                 start = updater.index('function service_command')
                 end = updater.index('function publish_subscription_changes')
                 source += updater[start:end].replace("['/bin/sh',", "['busybox', 'ash',").replace('/etc/init.d/homeproxy', str(init))
             else:
+                source += 'function service_command() { return 12; }\n'
                 source += f'function reload_service(){{warn("RELOAD\\n");return {status};}}\n'
             source += helper[helper.index('export function decodeBase64Str'):helper.index('/* String parser end */')].replace('export function', 'function')
             source += updater[updater.index('const invalid_filter_patterns'):updater.index('/* String helper end */')]
@@ -147,6 +148,21 @@ exit(code);'''
                 self.assertIn("option password 'new-value'", state['after'])
                 self.assertEqual(state['recovery'], initial)
                 self.assertEqual(state['stderr'].count('RELOAD\n'), 1)
+
+    def test_service_query_unknown_never_commits_and_known_inactive_never_starts(self):
+        initial = self.run_main({URL: json.dumps([NODE])})['after']
+        updated = {URL: json.dumps([dict(NODE, password='new-value')])}
+        for state in (10, 11, 0, 1, 3, 127):
+            with self.subTest(state=state):
+                result = self.run_main(updated, initial, native_service=True, service_state=state)
+                self.assertIsNone(result['competing'])
+                self.assertIsNone(result['recovery'])
+                self.assertEqual(result['returncode'], int(state not in (10, 11)), result['stderr'])
+                if state not in (10, 11):
+                    self.assertEqual(result['after'], initial)
+                    self.assertFalse(any(call[0] == 'commit' for call in result['calls']))
+                else:
+                    self.assertIn("option password 'new-value'", result['after'])
 
     def test_rejected_reload_only_rolls_back_under_service_lock(self):
         initial = self.run_main({URL: json.dumps([NODE])})['after']
@@ -386,6 +402,28 @@ exit(code);'''
                     self.assertEqual(state['after'], seed['after'])
                     self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in state['calls']))
 
+    def test_capability_unknown_aborts_before_main_and_no_urls_never_probe(self):
+        updater = (BASE / 'update_subscriptions.uc').read_text()
+        tail = updater[updater.index('if (!isEmpty(subscription_urls))'):]
+        for urls, capabilities, code, events in (
+                ([], {}, 0, ''), ([URL], None, 1, 'probe\n'),
+                ([URL], {}, 1, 'probe\n'), ([URL], {'version': ''}, 1, 'probe\n'),
+                ([URL], {'version': '1.14.8'}, 0, 'probe\nmain\n'),
+                ([URL], {'version': '1.14.8', 'with_utls': True}, 0, 'probe\nmain\n')):
+            with self.subTest(urls=urls, capabilities=capabilities):
+                code_source = ('let sing_features; const subscription_urls=' + json.dumps(urls) + ';'
+                               'function isEmpty(v){return !length(v);}'
+                               'function log_error(prefix,e){warn(e.message);}'
+                               'function main(){print("main\\n");}'
+                               'function connect(){print("probe\\n");'
+                               'return {call:()=>json(' + json.dumps(json.dumps(capabilities)) + ')};}\n')
+                run = subprocess.run(['ucode', '-e', code_source + tail], capture_output=True,
+                                     text=True, timeout=5)
+                self.assertEqual(run.returncode, code, run.stderr)
+                self.assertEqual(run.stdout, events)
+                if code:
+                    self.assertIn('capabilities are unknown', run.stderr)
+
     def test_production_entrypoint_preserves_partial_failure_exit(self):
         updater = (BASE / 'update_subscriptions.uc').read_text()
         tail = updater[updater.index('if (!isEmpty(subscription_urls))'):]
@@ -393,7 +431,8 @@ exit(code);'''
                                ('die("fixture failure");', 1)):
             with self.subTest(body=body), tempfile.TemporaryDirectory(prefix='sub-entry-') as directory:
                 script = Path(directory) / 'entry.uc'
-                script.write_text('const subscription_urls=["fixture"];'
+                script.write_text('let sing_features; function connect(){return {call:()=>({version:"1.14.8"})};}'
+                                  'const subscription_urls=["fixture"];'
                                   'function isEmpty(v){return !length(v);}'
                                   'function log_error(...args){}'
                                   'function main(){' + body + '}\n' + tail)

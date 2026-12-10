@@ -66,6 +66,7 @@ json_dump
                     ['config.change', ['if', ['eq', 'package', 'homeproxy'], command], 1000]]
                 if main not in ('nil', ''):
                     expected.append(['config.change', ['if', ['eq', 'package', 'system'], command], 1000])
+                    expected.append(['config.change', ['if', ['eq', 'package', 'dhcp'], command], 1000])
                 expected.append(['interface.*', [command], 1000])
                 self.assertEqual(self.triggers(main, server), expected)
 

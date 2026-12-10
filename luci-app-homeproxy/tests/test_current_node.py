@@ -127,6 +127,21 @@ class CurrentNode(unittest.TestCase):
             self.assertEqual(r['current']['load'], 0)
             self.assertEqual(r['current']['node_visits'], 0)
 
+    def test_generated_wireguard_main_endpoint_is_a_manual_node(self):
+        with ClientGenerator() as fixture:
+            fixture.sections['node1'].update(type='wireguard')
+            config = fixture.generate()
+        self.assertTrue(any(e.get('tag') == 'main-out' and e.get('type') == 'wireguard'
+                            for e in config['endpoints']))
+        self.assertFalse(any(o.get('tag') == 'main-out' for o in config['outbounds']))
+        rows = exercise([
+            dict(name='endpoint', live=True, nodes=[], runtime=config),
+            dict(name='changing-endpoint', live=True, nodes=[], runtime=config, busy=True),
+        ])
+        self.assertEqual(rows[0]['actual'], {'mode': 'manual', 'error': None})
+        self.assertEqual(rows[1]['actual'], {'mode': None, 'error': 'runtime_unavailable'})
+        self.assertEqual([row['current']['curl'] for row in rows], [0, 0])
+
     def test_generated_diversion_tag_reservations_match_current_node_rpc(self):
         nodes = [node('node1', 'domain-route_test-urltest'), node('node2', 'Ordinary')]
         groups = [{'.name': 'route_test', '.type': 'domain_route', 'enabled': '1',

@@ -36,6 +36,24 @@ function loadView(h,name){
  const C=h.w.Function(...deps.map(([n,a])=>a||n.split('.').at(-1)),source)(...deps.map(([n])=>h.mods[n]));
  return typeof C==='function'?new C():C;
 }
+async function abandonedRefresh(){
+ const h=await pageBoot('client');
+ try {
+  const post=h.mods.request.post, lifecycle=h.mods['homeproxy.lifecycle'], watch=lifecycle.watch;
+  let finishRead, registered=0;
+  lifecycle.watch=function(node,...args){
+   if(node.classList.contains('hp-resources')) registered++;
+   return watch.call(this,node,...args);
+  };
+  h.mods.request.post=async(url,req)=>req.params[2]==='resources_get'
+   ?response(h,req,await new Promise(r=>finishRead=r)):post(url,req);
+  h.root().querySelector('[data-name="_dashboard_resources"] button').click();
+  await until(()=>finishRead,'resource refresh read is pending');
+  h.root().remove();await tick();
+  finishRead({resources:[{type:'dashboard',installed:false}]});await tick();await tick();
+  assert.equal(registered,0,'discarded resource candidate must not register a lifecycle observer');
+ }finally{h.w.close();}
+}
 async function routeTransaction(){
  const h=await pageBoot('client',{}, {resources:[{type:'dashboard',installed:false}]});
  try {
@@ -76,7 +94,7 @@ async function routeTransaction(){
  }finally{h.w.close();}
 }
 (async()=>{
- await panelLinkage();await routeTransaction();
+ await panelLinkage();await routeTransaction();await abandonedRefresh();
  const h=await pageBoot('client',{}, {resources:[{type:'dashboard',installed:false}]});
  try {
   const rules=h.map.section(h.mods.form.NamedSection,'config','homeproxy');

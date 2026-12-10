@@ -23,7 +23,9 @@ class Versions(unittest.TestCase):
             base = Path(temp)
             sha = 'a' * 40
             data = b'SRS\x01fixture'
-            blob = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+            def digest(data):
+                return hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+            blob = digest(data)
             metadata = {'sha': sha, 'commit': {'committer': {'date': '2024-02-03T04:05:06Z'}}}
             archive = io.BytesIO()
             with zipfile.ZipFile(archive, 'w') as z:
@@ -66,7 +68,13 @@ class Versions(unittest.TestCase):
                 (dashboard/'index.html').write_text('old')
                 stub = base/'stub'
                 stub.write_text('#!/bin/sh\nexit 0\n'); stub.chmod(0o755)
-                env = dict(os.environ, RESOURCES_DIR=str(resources), DASHBOARD_DIR=str(dashboard), RUN_DIR=str(base/'run'), SING_BOX=str(stub), HOMEPROXY_INIT=str(stub))
+                init = base/'init'
+                init.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$CALLS"\n[ "$1" != transaction_state ] || exit 12\n')
+                init.chmod(0o755)
+                calls = base/'calls'
+                env = dict(os.environ, RESOURCES_DIR=str(resources), DASHBOARD_DIR=str(dashboard), RUN_DIR=str(base/'run'), SING_BOX=str(stub),
+                           HOMEPROXY_INIT=str(init), CALLS=str(calls),
+                           HOMEPROXY_SERVICE_LOCK=str(base/'procd_homeproxy.lock'))
                 # Optional host-only module search path; firmware has ucode-mod-digest.
                 if os.environ.get('UCODE_LIB_DIR'):
                     wrapper = base/'ucode'
@@ -90,26 +98,49 @@ class Versions(unittest.TestCase):
                 run(0)
                 for p in [resources/'geoip_cn.ver', resources/'geosite_cn.ver']:
                     self.assertEqual(p.read_text(), '20240203040506 '+sha+'\n')
-                self.assertIn('/geoip/'+sha+'/geoip-cn.srs', paths)
-                self.assertIn('/geoip/digest?ref='+sha, paths)
+                self.assertEqual(paths, [f'/{kind}/{request}' for kind in ('geoip', 'geosite')
+                                         for request in ('version', 'digest?ref='+sha)])
+                before = {p.name: p.read_bytes() for p in resources.iterdir() if p.is_file()}
+                self.assertEqual(before['geoip_cn.srs'], data)
+                self.assertEqual(before['geosite_cn.srs'], data)
                 run(3)
-                before = (resources/'geoip_cn.ver').read_text()
-                blob = 'b'*40
+                self.assertEqual(calls.read_text().splitlines(), ['transaction_state'])
+                calls.unlink()
+
+                def assert_unchanged():
+                    self.assertEqual({p.name: p.read_bytes() for p in resources.iterdir() if p.is_file()}, before)
+                    self.assertEqual((dashboard/'dashboard.ver').read_text(), '20240203040506\n')
+                    self.assertFalse(list(base.glob('resources.old.*')))
+
+                commit = 'b'*40
+                metadata['sha'] = commit
+                changed = b'SRS\x01replacement'
+                blob = digest(changed)
+                expected_payloads = [f'/{kind}/{commit}/{kind}-cn.srs' for kind in ('geoip', 'geosite')]
+                # The requested new blob really differs from installed bytes;
+                # first serve the wrong bytes and require a download + rejection.
+                paths.clear()
                 run(1)
-                self.assertEqual((resources/'geoip_cn.ver').read_text(), before)
+                self.assertEqual([p for p in paths if p.endswith('.srs')], expected_payloads)
+                assert_unchanged()
+                self.assertFalse(calls.exists())
                 metadata['commit']['committer']['date'] = None
+                paths.clear()
                 run(1)
-                self.assertEqual((resources/'geoip_cn.ver').read_text(), before)
+                self.assertFalse(any(p.endswith('.srs') for p in paths), paths)
+                assert_unchanged()
                 metadata['commit']['committer']['date'] = '2024-02-04T04:05:06Z'
-                blob = hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
-                stub.write_text('#!/bin/sh\n[ "$1" != reload ]\n')
+                data = changed
+                init.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$CALLS"\n[ "$1" != transaction_state ] || exit 12\n[ "$1" != reload ]\n')
+                paths.clear()
                 run(1)
-                self.assertEqual((resources/'geoip_cn.ver').read_text(), before)
-                self.assertEqual((dashboard/'dashboard.ver').read_text(), '20240203040506\n')
-                stub.write_text('#!/bin/sh\nexit 0\n')
+                self.assertEqual([p for p in paths if p.endswith('.srs')], expected_payloads)
+                self.assertEqual(calls.read_text().splitlines(), ['transaction_state', 'reload', 'reload'])
+                assert_unchanged()
+                init.write_text('#!/bin/sh\n[ "$1" != transaction_state ] || exit 12\n')
                 # Every directory installation boundary rolls back both resources.
                 mover = base/'mv'
-                mover.write_text('#!/bin/sh\nif [ "${1:-}" != -f ]; then\n n=$(cat "$MV_COUNT" 2>/dev/null || printf 0)\n n=$((n + 1)); printf "%s" "$n" > "$MV_COUNT"\n [ "$n" != "$MV_FAIL_AT" ] || exit 1\nfi\nexec /bin/mv "$@"\n')
+                mover.write_text('#!/bin/sh\nif [ "${1:-}" != -f ]; then\n flock -n 1000 || exit 91\n if flock -n "$HOMEPROXY_SERVICE_LOCK" true; then exit 92; fi\n n=$(cat "$MV_COUNT" 2>/dev/null || printf 0)\n n=$((n + 1)); printf "%s" "$n" > "$MV_COUNT"\n [ "$n" != "$MV_FAIL_AT" ] || exit 1\nfi\nexec /bin/mv "$@"\n')
                 mover.chmod(0o755)
                 env['PATH'] = str(base)+':'+env['PATH']
                 env['MV_COUNT'] = str(base/'mv-count')
@@ -117,10 +148,13 @@ class Versions(unittest.TestCase):
                     env['MV_FAIL_AT'] = str(failure)
                     (base/'mv-count').write_text('0')
                     run(1)
-                    self.assertEqual((resources/'geoip_cn.ver').read_text(), before)
-                    self.assertEqual((dashboard/'dashboard.ver').read_text(), '20240203040506\n')
+                    self.assertEqual(int((base/'mv-count').read_text()), failure if failure == 1 else 3)
+                    assert_unchanged()
                 mover.unlink()
                 run(0)
+                for kind in ('geoip', 'geosite'):
+                    self.assertEqual((resources/f'{kind}_cn.srs').read_bytes(), changed)
+                    self.assertEqual((resources/f'{kind}_cn.ver').read_text(), f'20240204040506 {commit}\n')
                 run(3)
                 self.assertFalse(any('/dashboard' in p for p in paths), paths)
                 self.assertEqual((dashboard/'index.html').read_text(), 'old')

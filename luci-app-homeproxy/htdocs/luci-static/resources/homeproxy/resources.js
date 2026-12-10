@@ -82,7 +82,7 @@ const resources = [
 	}
 ];
 
-function getResources(o, types) {
+function getResources(o, types, previous) {
 	const state = resourceSession;
 	const buttons = [];
 	const resourceResults = {};
@@ -90,9 +90,7 @@ function getResources(o, types) {
 	const sync = () => buttons.forEach((b) => {
 		b.disabled = state.busy || (o.map.readonly && b.dataset.readOnly !== 'true');
 	});
-	const refresh = () => getResources(o, types).then((fresh) => {
-		if (root.isConnected) root.replaceWith(fresh);
-	});
+	const refresh = () => root.isConnected && getResources(o, types, root);
 	const setResourceResult = (type, text, status) => {
 		const previous = state.results[type];
 		if (previous?.text === text && previous.status === status) return;
@@ -210,7 +208,8 @@ function getResources(o, types) {
 	};
 	const revision = state.revision;
 	return L.resolveDefault(callResStatus(), {}).then((result) => {
-		if (revision !== state.revision) return getResources(o, types);
+		if (previous && !previous.isConnected) return;
+		if (revision !== state.revision) return getResources(o, types, previous);
 		const status = {};
 		(Array.isArray(result.resources) ? result.resources : []).forEach((resource) => {
 			if (resource && typeof resource.type === 'string')
@@ -263,6 +262,7 @@ function getResources(o, types) {
 			sync();
 			state.wake?.();
 		}, () => { state.views.delete(view); state.wake?.(); });
+		if (previous) previous.replaceWith(root);
 		return root;
 	});
 }

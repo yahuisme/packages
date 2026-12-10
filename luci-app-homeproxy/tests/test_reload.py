@@ -237,7 +237,8 @@ lock() { :; }
                 self.assertEqual(result.returncode, 0, events)
 
     def run_case(self, fault='', mode='client', operation='reload', preexisting=True, cycle=False,
-                 expect_disabled_cleanup=False, switch_dns=False, no_dns_change=False, legacy_dns=False):
+                 expect_disabled_cleanup=False, switch_dns=False, no_dns_change=False, legacy_dns=False,
+                 dhcp_order=None):
         with tempfile.TemporaryDirectory(prefix='homeproxy-reload-') as d:
             root = Path(d)
             run = root / 'run'
@@ -275,7 +276,7 @@ lock() { :; }
             ubus.write_text('#!/bin/sh\n' + DNS_UBUS + 'printf "ubus:%s\\n" "$4" >> "$ROOT/events"\ncase "$FAULT" in ubus|retired-submit|retired-sibling-submit|restore-remove|restore-copy) exit 2;; esac\n')
             ubus.chmod(0o755)
             # Load every production function without executing its path discovery.
-            code = INIT[INIT.index('dnsmasq_select() {'):] + '\n'
+            code = 'extra_command() { :; }\n' + INIT[INIT.index('dnsmasq_select() {'):] + '\n'
             code = code.replace('/usr/libexec/homeproxy-runtime-init', 'runtime_init')
             code = private_dns(code, root)
             code += ''.join(fn(RC, n, '\t') for n in ['rc_procd', 'stop', 'reload'])
@@ -303,7 +304,7 @@ procd_close_service() { _procd_call _procd_close_service "$@"; }
 _procd_open_trigger() { :; }
 _procd_close_trigger() { :; }
 procd_add_reload_trigger() { printf 'config-trigger\n' >> "$ROOT/events"; }
-procd_add_config_trigger() { printf 'system-trigger\n' >> "$ROOT/events"; }
+procd_add_config_trigger() { printf '%s-trigger\n' "$2" >> "$ROOT/events"; }
 procd_add_raw_trigger() { printf 'interface-trigger\n' >> "$ROOT/events"; }
 json_set_namespace() { [ -z "$2" ] || eval "$2=old"; return 0; }
 json_close_object() { :; }
@@ -410,7 +411,41 @@ mv() { if [ "$FAULT" = install ] && [ "$1" = -f ] && [ "$2" = "$RUN_DIR/sing-box
             code += 'LOG_PATH="$RUN_DIR/log"\nCACHE_DIR="$HP_DIR/cache"\nCACHE_PATH="$CACHE_DIR/cache.db"\n'
             code += 'mkdir -p "$DASHBOARD_DIR"; printf index > "$DASHBOARD_DIR/index.html"\n'
             code += 'CONF=homeproxy\nPROG=check_stub\ninitscript=/etc/init.d/homeproxy\n'
-            if cycle:
+            if dhcp_order:
+                code += r'''
+# Model the separate native DHCP event handler's config replacement before
+# or after HP. The independently scripted native restart must not get fd 1000.
+dnsmasq() { DNSMASQ_SPEC="${DNS_TARGET%/*}" "$ROOT/bin/dns-native" "$@"; }
+exec 1000>"$ROOT/hp.lock"
+flock 1000 || exit 91
+native_dhcp() { DNS_EVENT=native dnsmasq reload 1000<&-; }
+if [ "$DHCP_ORDER" = first ]; then native_dhcp || exit $?; fi
+reload || exit $?
+if [ "$DHCP_ORDER" = last ]; then native_dhcp || exit $?; fi
+exit 0
+'''
+                # Real procd_lock on the dnsmasq side. Only service submission
+                # and process view are fixture I/O; no daemon is started.
+                native = fn(PROCD, 'procd_lock').replace('$IPKG_INSTROOT/var/lock/procd_${service_name}.lock', '$ROOT/dns.lock')
+                path = root / 'bin/dns-native'
+                path.write_text('#!/usr/bin/env -S busybox ash\n' + native + r'''
+initscript="$0"
+procd_lock
+if flock -n "$ROOT/dns.lock" true; then exit 92; fi
+printf '%s\n' "${DNS_EVENT:-hp}:$1" >> "$ROOT/dns-order"
+pid=$(cat "$ROOT/dns.pid" 2>/dev/null || printf 99)
+pid=$((pid + 1))
+proc="$ROOT/proc/$pid"
+config="$ROOT/dnsmasq.conf.lan"
+mkdir -p "$proc"
+ln -s / "$proc/root"
+printf 'Uid:\t53\t53\t53\t53\n' > "$proc/status"
+printf '%s\0' /usr/sbin/dnsmasq -C "$config" -k -x /var/run/dnsmasq/dnsmasq.lan.pid > "$proc/cmdline"
+printf 'conf-dir=%s\n' "$DNSMASQ_SPEC" > "$config"
+printf '%s\n' "$pid" > "$ROOT/dns.pid"
+''')
+                path.chmod(0o755)
+            elif cycle:
                 code += '''
 MODE=disabled
 reload || exit $?
@@ -427,8 +462,8 @@ exit $?
             script = root / 'test.sh'
             script.write_text(code)
             env = dict(os.environ, ROOT=d, FAULT=fault, MODE=mode,
-                       PATH=str(root / 'bin') + ':' + os.environ['PATH'])
-            result = subprocess.run(['busybox', 'ash', str(script)], env=env, capture_output=True, text=True)
+                       PATH=str(root / 'bin') + ':' + os.environ['PATH'], DHCP_ORDER=dhcp_order or '')
+            result = subprocess.run(['busybox', 'ash', str(script)], env=env, capture_output=True, text=True, timeout=10)
             events = (root / 'events').read_text().splitlines() if (root / 'events').exists() else []
             self.assertEqual(result.stderr, '', result.stderr)
             if preexisting and not cycle and not expect_disabled_cleanup and (mode != 'disabled' or fault):
@@ -463,6 +498,10 @@ exit $?
                 self.assertNotIn('dns', events)
                 for path in (dns / 'redirect-dns.conf', dns.parent / 'dnsmasq-homeproxy.conf'):
                     self.assertEqual(path.stat().st_ino, inodes[path])
+            if dhcp_order:
+                want = [] if no_dns_change else ['hp:restart']
+                want = ['native:reload'] + want if dhcp_order == 'first' else want + ['native:reload']
+                self.assertEqual((root / 'dns-order').read_text().splitlines(), want)
             if switch_dns:
                 self.assertEqual((new_dns.parent / 'unrelated.conf').read_text(), 'KEEP')
                 self.assertEqual(marker.read_text(), str((dns if fault else new_dns).parent / 'dnsmasq-homeproxy.conf') + '\n')
@@ -543,7 +582,7 @@ exit $?
                 self.assertEqual(events.count('interface-trigger'), 0 if mode == 'disabled' else 1)
                 if cycle:
                     self.assertEqual([e for e in events if e.endswith('-trigger')],
-                                     ['config-trigger', 'config-trigger', 'system-trigger', 'interface-trigger'])
+                                     ['config-trigger', 'config-trigger', 'system-trigger', 'dhcp-trigger', 'interface-trigger'])
                     self.assertNotIn('sing-box-', submitted[0])
                 for suffix, enabled in [('c', mode in ('client', 'both')), ('s', mode in ('server', 'both'))]:
                     self.assertEqual((run / f'sing-box-{suffix}.json').exists(), enabled)
@@ -590,6 +629,37 @@ exit $?
             with self.subTest(fault=fault):
                 self.run_case(fault, 'both')
 
+    def test_transaction_state_validates_the_procd_reply_without_starting(self):
+        replies = [('{}', 0, 10), ('{"homeproxy":{}}', 0, 11),
+                   ('{"homeproxy":{"instances":{}}}', 0, 11),
+                   ('{"homeproxy":{"instances":{"sing-box-c":{"running":false}}}}', 0, 12),
+                   ('{"homeproxy":{"instances":{"sing-box-s":{"running":true}}}}', 0, 12),
+                   ('{"homeproxy":{"instances":{"bad":{}}}}', 0, 3),
+                   ('{"homeproxy":{"instances":{"bad":{"running":"false"}}}}', 0, 3),
+                   ('{"homeproxy":{"instances":[]}}', 0, 3), ('{"unrelated":{}}', 0, 3),
+                   ('{}{}', 0, 3), ('', 0, 3), ('{}', 4, 3), ('{}', 7, 3)]
+        for body, transport, want in replies:
+            with self.subTest(body=body, transport=transport), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                for name in ('lib/functions', 'usr/share/libubox', 'var/lock'):
+                    (root / name).mkdir(parents=True)
+                (root / 'lib/functions.sh').write_text('list_contains() { return 0; }\n')
+                (root / 'lib/functions/service.sh').touch()
+                (root / 'lib/functions/procd.sh').write_text(PROCD)
+                (root / 'usr/share/libubox/jshn.sh').touch()
+                script = root / 'homeproxy'
+                script.write_text(INIT)
+                ubus = root / 'ubus'
+                ubus.write_text("#!/bin/sh\n[ \"$*\" = '-t 3 call service list {\"name\":\"homeproxy\"}' ] || exit 99\n"
+                                'printf "%s\\n" "$REPLY"; exit "$TRANSPORT"\n')
+                ubus.chmod(0o755)
+                env = dict(os.environ, IPKG_INSTROOT=d, PATH=d + ':' + os.environ['PATH'],
+                           REPLY=body, TRANSPORT=str(transport))
+                result = subprocess.run(['busybox', 'ash', str(BASE / 'package/base-files/files/etc/rc.common'),
+                                         str(script), 'transaction_state'], env=env, capture_output=True,
+                                        text=True, timeout=5)
+                self.assertEqual(result.returncode, want, (result.stdout, result.stderr))
+
     def test_cold_start_submission_failure_is_reported_and_restored(self):
         self.run_native_dispatch('ubus', preexisting=True)
 
@@ -629,6 +699,12 @@ exit $?
         for fault in ('', 'generate', 'dns', 'ubus', 'dns-false-success', 'dns-wrong-config'):
             with self.subTest(fault=fault):
                 self.run_case(fault, switch_dns=True)
+
+    def test_dhcp_event_order_reconverges_once_and_leaves_unchanged_dns_alone(self):
+        for order in ('first', 'last'):
+            for changed in (True, False):
+                with self.subTest(order=order, changed=changed):
+                    self.run_case(switch_dns=changed, no_dns_change=not changed, dhcp_order=order)
 
     def test_false_success_cannot_confirm_rollback_in_same_confdir(self):
         self.run_case('dns-false-success')

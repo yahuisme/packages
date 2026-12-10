@@ -1774,3 +1774,18 @@ msgstr "无法确认节点是否已移除，请重新加载页面后再重试"
 
 msgid "Unable to verify diversion changes. Reload the page before retrying."
 msgstr "无法确认分流变更是否已保存，请重新加载页面后再重试"
+
+msgid "%s (unavailable in this core)"
+msgstr "%s（当前核心不支持）"
+
+msgid "Import in progress."
+msgstr "正在导入。"
+
+msgid "Save or discard your edits before importing share links."
+msgstr "请先保存或放弃当前编辑，再导入分享链接。"
+
+msgid "Save or discard your edits before refreshing the node list."
+msgstr "请先保存或放弃当前编辑，再刷新节点列表。"
+
+msgid "Server name for inbound TLS connections."
+msgstr "传入 TLS 连接的服务器名称。"

@@ -53,8 +53,7 @@ const node_cache = {},
       node_result = [],
       reconcile_group = {};
 
-const ubus = connect();
-const sing_features = ubus.call('luci.homeproxy', 'singbox_get_features', {}) || {};
+let sing_features;
 /* Common var end */
 
 /* Log */
@@ -132,12 +131,6 @@ function service_command(action, lock_fd) {
 }
 
 function reload_service(lock_fd) {
-	const running = service_command('running', lock_fd);
-	if (running === 1)
-		return 0;
-	if (running !== 0)
-		return 3;
-	log('Reloading service...');
 	return service_command('reload', lock_fd);
 }
 
@@ -155,6 +148,9 @@ function publish_subscription_changes(lock_fd) {
 		die('failed to read subscription rollback configuration');
 	if (subscription_transaction.pending || before !== subscription_transaction.before)
 		die('subscription configuration has pending or concurrent changes; retry after resolving them');
+	const service_state = service_command('transaction_state', lock_fd);
+	if (!(service_state in [10, 11, 12]))
+		die('HomeProxy service state is unknown; subscription configuration not changed');
 	const fd = subscription_fs.open(backup, 'wx', 0o600);
 	if (!fd)
 		die('failed to prepare subscription rollback configuration');
@@ -170,7 +166,7 @@ function publish_subscription_changes(lock_fd) {
 		die('failed to read committed subscription configuration; recovery retained');
 	let reload = 1;
 	if (committed_ok)
-		try { reload = reload_service(lock_fd); }
+		try { reload = service_state === 12 ? reload_service(lock_fd) : 0; }
 		catch (e) { log_error('Failed to reload subscription changes', e); reload = 3; }
 	if (reload === 2) {
 		log('Subscription applied but runtime cleanup failed; recovery retained.');
@@ -1936,6 +1932,12 @@ function main() {
 
 if (!isEmpty(subscription_urls))
 	try {
+		// An empty/error capability reply is not a report of disabled tags.
+		// Abort before fetching and reconciling (which deletes absent fields).
+		const ubus = connect();
+		sing_features = ubus?.call('luci.homeproxy', 'singbox_get_features', {});
+		if (type(sing_features?.version) !== 'string' || !match(sing_features.version, /^[^[:space:]]+$/))
+			die('sing-box capabilities are unknown; subscription configuration not changed');
 		const result = call(main);
 		if (result in [3, 4, 5])
 			exit(result);

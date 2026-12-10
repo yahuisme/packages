@@ -795,9 +795,7 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	}
 	o.onclick = function(ev, section_id) {
 		if (this.map.readonly) return;
-		uci.set(data[0], 'config', 'main_node', section_id);
-
-		return this.map.save(null, true).then(() => {
+		return this.map.save(() => uci.set(data[0], 'config', 'main_node', section_id), true).then(() => {
 			ui.changes.apply(true);
 		});
 	}
@@ -846,25 +844,34 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	o.modalonly = true;
 
 	o = s.option(form.ListValue, 'type', _('Type'));
+	const disabledTypes = {};
 	o.value('direct', _('Direct'));
 	o.value('anytls', _('AnyTLS'));
 	o.value('http', _('HTTP'));
 	if (features.with_quic) {
 		o.value('hysteria', _('Hysteria'));
 		o.value('hysteria2', _('Hysteria2'));
-	}
-	o.value('shadowsocks', _('Shadowsocks'));
+		} else {
+		disabledTypes.hysteria = _('Hysteria');
+		disabledTypes.hysteria2 = _('Hysteria2');
+		}
+		o.value('shadowsocks', _('Shadowsocks'));
 	o.value('shadowtls', _('ShadowTLS'));
 	o.value('socks', _('SOCKS'));
 	o.value('ssh', _('SSH'));
 	o.value('trojan', _('Trojan'));
 	if (features.with_quic)
 		o.value('tuic', _('TUIC'));
+	else
+		disabledTypes.tuic = _('TUIC');
 	if (features.with_wireguard && features.with_gvisor)
 		o.value('wireguard', _('WireGuard'));
+	else
+		disabledTypes.wireguard = _('WireGuard');
 	o.value('vless', _('VLESS'));
 	o.value('vmess', _('VMess'));
 	o.rmempty = false;
+	hp.retainUnavailableChoice(o, disabledTypes, !!data[1]);
 
 	o = s.option(form.Value, 'address', _('Address'));
 	o.datatype = 'host';
@@ -1656,8 +1663,12 @@ return view.extend({
 		let features = data[1] || {};
 		let node_latency_row_state = createNodeLatencyRowStateModel();
 		let removalUncertain = false;
-		let draftRevision = 0;
+		let draftRevision = 0, renderedRevision = 0;
+		let importPending = false;
 		const markDraft = () => { draftRevision++; };
+		const hasUciDraft = (config) => Object.entries(uci.state.reorder).some(([name, pending]) =>
+			(!config || name === config) && pending) || ['creates', 'changes', 'deletes'].some(key =>
+				Object.entries(uci.state[key]).some(([name, sections]) => (!config || name === config) && Object.keys(sections).length));
 		const removalUnknownMessage = _('Unable to verify node removal. Reload the page before retrying.');
 
 		this.node_latency_row_state = node_latency_row_state;
@@ -1673,9 +1684,17 @@ return view.extend({
 		}
 
 		m = new form.Map('homeproxy', _('Edit Nodes'));
+		const renderMap = m.renderContents;
+		m.renderContents = function() {
+			return renderMap.call(this).then(el => {
+				renderedRevision = draftRevision;
+				return el;
+			});
+		};
 		const saveMap = m.save;
 		m.save = function(cb, silent) {
 			if (removalUncertain) return Promise.reject(new Error(removalUnknownMessage));
+			if (importPending) return Promise.reject(new Error(_('Import in progress.')));
 			markDraft();
 			return saveMap.call(this, () => Promise.resolve(
 				typeof cb === 'function' ? cb() : null
@@ -1743,9 +1762,8 @@ return view.extend({
 		/* Thanks to luci-app-shadowsocks-libev */
 		let savedImport, importError;
 		ss.handleLinkImport = function() {
-			if (this.map.readonly || nodeSource)
+			if (this.map.readonly || nodeSource || importPending || subscriptionActionPending)
 				return;
-			markDraft();
 			const textarea = new ui.Textarea();
 			const input = textarea.render();
 			const message = E('p', { role: 'alert', class: 'alert-message error' });
@@ -1766,45 +1784,55 @@ return view.extend({
 					E('button', {
 						class: 'btn cbi-button-action',
 						click: ui.createHandlerFn(this, async ev => {
-							if (importError && !savedImport)
+							if (importPending || subscriptionActionPending || this.map.readonly || (importError && !savedImport))
 								return;
 							const button = ev.currentTarget;
+							const dirty = () => draftRevision !== renderedRevision || hasUciDraft();
+							const draftMessage = _('Save or discard your edits before importing share links.');
+							const refreshDraftMessage = _('Save or discard your edits before refreshing the node list.');
+							const root = this.map.root;
+							if (!root.isConnected) return;
+							const locked = [root, root.closest('#view')?.querySelector('.cbi-page-actions')]
+								.filter(el => el && !el.hasAttribute('inert'));
+							function lock() {
+								importPending = cancel.disabled = true;
+								locked.forEach(el => el.setAttribute('inert', ''));
+							}
 							error('');
-							cancel.disabled = true;
 							try {
 								if (!savedImport) {
 									const text = textarea.getValue().trim();
 									if (!text)
 										return ui.hideModal();
 									const links = new Set(text.split('\n'));
-									const allowInsecure = uci.get(data[0], 'subscription', 'allow_insecure');
-									const packetEncoding = uci.get(data[0], 'subscription', 'packet_encoding');
-									const imported = [], errors = new Set();
+									const configs = [], errors = new Set();
 									for (const link of links) {
-										let sid;
 										try {
 											const config = parseShareLink(link, features);
-											if (!config)
-												continue;
+											if (config) configs.push(config);
+										} catch (e) {
+											if (e.message) errors.add(e.message);
+										}
+									}
+									const details = errors.size ? ' ' + [...errors].join(' ') : '';
+									if (!configs.length)
+										return error(_('No valid share link found.') + details);
+									if (dirty()) return error(draftMessage);
+									const allowInsecure = uci.get(data[0], 'subscription', 'allow_insecure');
+									const packetEncoding = uci.get(data[0], 'subscription', 'packet_encoding');
+									const imported = [];
+									lock();
+									try {
+										for (const config of configs) {
 											if (config.tls === '1' && allowInsecure === '1')
 												config.tls_insecure = '1';
 											if (config.type === 'vless' || config.type === 'vmess')
 												config.packet_encoding = packetEncoding;
-											sid = uci.add(data[0], 'node');
+											const sid = uci.add(data[0], 'node');
+											imported.push(sid);
 											for (const key of Object.keys(config))
 												uci.set(data[0], sid, key, config[key]);
-											imported.push(sid);
-										} catch (e) {
-											if (e.message)
-												errors.add(e.message);
-											if (sid)
-												uci.remove(data[0], sid);
 										}
-									}
-									const details = errors.size ? ' ' + [...errors].join(' ') : '';
-									if (!imported.length)
-										return error(_('No valid share link found.') + details);
-									try {
 										await uci.save();
 									} catch (err) {
 										// The native batch may have partially saved; never replay it.
@@ -1819,7 +1847,12 @@ return view.extend({
 									inputField.disabled = true;
 									button.textContent = _('Retry');
 								}
+								if (!root.isConnected) return;
+								if (dirty()) return error(refreshDraftMessage);
+								if (!importPending) lock();
 								await this.map.load();
+								if (!root.isConnected) return;
+								if (dirty()) return error(refreshDraftMessage);
 								await this.map.reset();
 								const result = savedImport;
 								savedImport = importError = null;
@@ -1829,10 +1862,13 @@ return view.extend({
 								}
 							} catch (err) {
 								if (savedImport)
-								importError = _('Nodes saved, but unable to refresh the node list: %s.').format(err);
-							error(importError || _('Unknown error: %s.').format(err));
+									importError = _('Nodes saved, but unable to refresh the node list: %s.').format(err);
+								error(importError || _('Unknown error: %s.').format(err));
 							} finally {
-								cancel.disabled = false;
+								if (importPending) {
+									importPending = cancel.disabled = false;
+									locked.forEach(el => el.removeAttribute('inert'));
+								}
 							}
 						}),
 						style: importError && !savedImport ? 'display:none' : null
@@ -1987,7 +2023,8 @@ return view.extend({
 		};
 		subscriptionURLs.onchange = function(ev, section_id) {
 			for (const option of [ updateSubscriptions, removeSubscriptions ]) {
-				const title = option.inputtitle(section_id);
+				// URL edits do not change the rendered node inventory.
+				const title = option.inputtitle(section_id, renderedSubscriptionCount);
 				const hidden = this.map.findElement('id', option.cbid(section_id));
 				const button = hidden?.previousElementSibling?.querySelector('button');
 				if (button?.isConnected) {
@@ -2096,8 +2133,7 @@ return view.extend({
 					: partial ? _('Some subscriptions failed. Check the subscription log.') : _('Subscriptions updated successfully.');
 				const kind = partial || cleanupFailed ? 'error' : 'success';
 				const deferRefresh = () => setSubscriptionResult(result + ' ' + _('Save or discard your edits, then reload the page to refresh the node list.'), kind);
-				const hasDraft = () => draftRevision !== savedRevision || uci.state.reorder[data[0]] ||
-					['creates', 'changes', 'deletes'].some(key => Object.keys(uci.state[key][data[0]] ?? {}).length);
+				const hasDraft = () => draftRevision !== savedRevision || hasUciDraft(data[0]);
 				if (hasDraft()) return deferRefresh();
 				failure = cleanupFailed ? result + ' ' + _('Unable to refresh the node list.') : partial
 					? _('Some subscriptions failed, and the node list could not be refreshed. Check the subscription log.')
@@ -2135,9 +2171,14 @@ return view.extend({
 		}
 		o = s.taboption('subscription', form.Button, '_remove_subscriptions', _('Remove all nodes from subscriptions'));
 		const removeSubscriptions = o;
+		let renderedSubscriptionCount;
 		o.inputstyle = 'reset';
-		o.inputtitle = function() {
-			const count = subscriptionNodeIds().length;
+		o.inputtitle = function(_section_id, count) {
+			if (count == null) {
+				count = 0;
+				uci.sections(data[0], 'node', node => { if (node.grouphash) count++; });
+				renderedSubscriptionCount = count;
+			}
 			this.readonly = !!this.map.readonly || subscriptionActionPending || count === 0;
 			return count ? _('Remove %s nodes').format(count) : _('Remove all nodes from subscriptions');
 		};

@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 APP = Path(__file__).resolve().parents[1]
@@ -57,7 +58,7 @@ class ResourceCleanup(unittest.TestCase):
             # OpenWrt/ImmortalWrt do not enable the BusyBox stat applet by default.
             'stat': '#!/bin/sh\nprintf "stat: applet not found\\n" >&2\nexit 127\n',
             'decoder': '#!/bin/sh\nexit 0\n',
-            'init': '#!/bin/sh\n[ "$1" != reload ] || [ "$FAIL_RELOAD" != 1 ]\n',
+            'init': '#!/bin/sh\n[ "$1" != transaction_state ] || exit 12\n[ "$1" != reload ] || [ "$FAIL_RELOAD" != 1 ]\n',
             'ucode': '#!/bin/sh\nexec ' + shlex.quote(shutil.which('ucode') or 'ucode') + ' -L "$UCODE_LIB_DIR" "$@"\n',
             'rm': '''#!/bin/sh
 for arg do
@@ -91,7 +92,8 @@ exit 0
             UCODE_LIB_DIR=os.environ.get('UCODE_LIB_DIR', '/opt/test-tools/ucode/build'),
             RESOURCES_DIR=str(self.resources), DASHBOARD_DIR=str(self.root/'dashboard'),
             RUN_DIR=str(self.run_dir), SING_BOX=str(tools/'decoder'),
-            HOMEPROXY_INIT=str(tools/'init'), CP_LOG=str(self.root/'cp.log'))
+            HOMEPROXY_INIT=str(tools/'init'), CP_LOG=str(self.root/'cp.log'),
+            HOMEPROXY_SERVICE_LOCK=str(self.root/'procd_homeproxy.lock'))
         url = f'http://127.0.0.1:{self.server.server_port}'
         for kind in ('GEOIP', 'GEOSITE'):
             self.env[kind+'_SOURCE'] = url+'/'+kind.lower()
@@ -204,23 +206,179 @@ exec /bin/rm "$@"
                              f'20240203040506 {self.generation:040x}\n')
         self.update(3)
 
-    def test_applied_but_cleanup_failed_keeps_both_generations(self):
+    def test_downloads_precede_native_lock_and_reload_inherits_it(self):
+        before = self.snapshot()
+        lock = Path(self.env['HOMEPROXY_SERVICE_LOCK'])
+        lock.touch(mode=0o600)
+        calls = self.root/'service-calls'
+        self.env['CALLS'] = str(calls)
+        self.env['REAL_FLOCK'] = shutil.which('flock')
+        (self.root/'bin/flock').write_text('''#!/bin/sh
+[ "$*" != 1000 ] || printf 'wait\\n' >> "$CALLS"
+exec "$REAL_FLOCK" "$@"
+''')
+        (self.root/'bin/flock').chmod(0o755)
+        (self.root/'bin/init').write_text('''#!/bin/sh
+flock -n 1000 || exit 3
+if flock -n "$HOMEPROXY_SERVICE_LOCK" true; then exit 3; fi
+printf '%s\n' "$1" >> "$CALLS"
+case "$1" in transaction_state) exit 12 ;; reload) exit 0 ;; *) exit 3 ;; esac
+''')
+        with lock.open('rb') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            with subprocess.Popen(['busybox', 'ash', str(SCRIPT)], env=self.env) as updater:
+                try:
+                    deadline = time.monotonic() + 6
+                    while updater.poll() is None and not calls.exists():
+                        self.assertLess(time.monotonic(), deadline, 'staging did not reach the held service lock')
+                        time.sleep(0.02)
+                    self.assertIn(f'/geosite/{self.generation:040x}/geosite-cn.srs', self.requests)
+                    self.assertIsNone(updater.poll())
+                    self.assertEqual(self.snapshot(), before)
+                    self.assertFalse(list(self.root.glob('resources.old.*')))
+                    self.assertEqual(calls.read_text().splitlines(), ['wait'])
+                finally:
+                    fcntl.flock(held, fcntl.LOCK_UN)
+                self.assertEqual(updater.wait(timeout=8), 0)
+        self.assertEqual(calls.read_text().splitlines(), ['wait', 'transaction_state', 'reload'])
+        self.assertEqual(self.snapshot()['geoip_cn.srs'], self.payload)
+
+    def test_unknown_service_refuses_to_publish_without_discarding_old_bytes(self):
+        before = self.snapshot()
+        calls = self.root/'service-calls'
+        self.env['CALLS'] = str(calls)
+        (self.root/'bin/init').write_text('''#!/bin/sh
+printf '%s\n' "$1" >> "$CALLS"
+[ "$1" = running ] && exit 1
+exit 3
+''')
+        self.update(1)
+        self.assertEqual(calls.read_text().splitlines(), ['transaction_state'])
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.result()['apply_failed'], '1')
+        self.assertEqual(self.result()['core_updated'], '0')
+        self.assertEqual(self.result()['updated'], '')
+        self.assertFalse(list(self.root.glob('resources.old.*')))
+
+    def test_ambiguous_reload_keeps_unmarked_recovery_and_blocks_retry(self):
+        self.update()
+        self.generation = 2
+        previous = self.snapshot()
+        self.payload = b'SRS\x01next'
+        calls = self.root/'reloads'
+        self.env['CALLS'] = str(calls)
+        (self.root/'bin/init').write_text('''#!/bin/sh
+[ "$1" != transaction_state ] || exit 12
+printf '%s\n' "$1" >> "$CALLS"
+exit 3
+''')
+        self.update(1)
+        self.assertEqual(self.result()['rollback_failed'], '1')
+        self.assertEqual(self.snapshot()['geoip_cn.srs'], self.payload)
+        backups = list(self.root.glob('resources.old.*'))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual((backups[0]/'geoip_cn.srs').read_bytes(), previous['geoip_cn.srs'])
+        self.requests.clear()
+        self.update(1)
+        self.assertEqual(list(self.root.glob('resources.old.*')), backups)
+        self.assertEqual(self.requests, [])
+        self.assertEqual(calls.read_text().splitlines(), ['reload'])
+
+    def test_initial_publication_keeps_prior_absence_until_reload_is_confirmed(self):
+        shutil.rmtree(self.resources)
+        calls = self.root/'reloads'
+        self.env['CALLS'] = str(calls)
+        self.env['RELOAD_STATUS'] = '3'
+        (self.root/'bin/init').write_text('''#!/bin/sh
+[ "$1" != transaction_state ] || exit 12
+printf '%s\n' "$1" >> "$CALLS"
+exit "$RELOAD_STATUS"
+''')
+        self.update(1)
+        self.assertEqual(self.result()['rollback_failed'], '1')
+        self.assertEqual(self.snapshot()['geoip_cn.srs'], self.payload)
+        self.requests.clear()
+        self.update(1)
+        self.assertEqual(self.requests, [])
+        self.assertEqual(calls.read_text().splitlines(), ['reload'])
+        backup, = self.root.glob('resources.old.*')
+        self.assertTrue((backup/'.previously-absent').is_file())
+        self.assertFalse(Path(str(backup)+'.cleanup-ready').exists())
+
+    def test_rejected_initial_publication_restores_absence_and_can_retry(self):
+        shutil.rmtree(self.resources)
+        calls = self.root/'reloads'
+        self.env['CALLS'] = str(calls)
+        (self.root/'bin/init').write_text('''#!/bin/sh
+[ "$1" != transaction_state ] || exit 12
+if [ ! -e "$CALLS" ]; then
+    [ -s "$RESOURCES_DIR/geoip_cn.srs" ] || exit 3
+    printf 'reject\n' >> "$CALLS"
+    exit 1
+fi
+if [ ! -e "$RESOURCES_DIR" ]; then printf 'restore\n' >> "$CALLS"; exit 0; fi
+printf 'apply\n' >> "$CALLS"
+''')
+        self.update(1)
+        self.assertEqual(self.result()['rollback_failed'], '0')
+        self.assertFalse(self.resources.exists())
+        self.assertFalse(list(self.root.glob('resources.old.*')))
+        self.assertEqual(calls.read_text().splitlines(), ['reject', 'restore'])
+        self.update()
+        self.assertEqual(self.snapshot()['geoip_cn.srs'], self.payload)
+        self.assertEqual(calls.read_text().splitlines(), ['reject', 'restore', 'apply'])
+        self.assertFalse(list(self.root.glob('resources.old.*')))
+
+    def test_initial_publication_keeps_recovery_if_compensating_reload_fails(self):
+        shutil.rmtree(self.resources)
+        self.env['FAIL_RELOAD'] = '1'
+        self.update(1)
+        self.assertEqual(self.result()['rollback_failed'], '1')
+        self.assertFalse(self.resources.exists())
+        backup, = self.root.glob('resources.old.*')
+        self.assertTrue((backup/'.previously-absent').is_file())
+        self.requests.clear()
+        self.env['FAIL_RELOAD'] = '0'
+        self.update(1)
+        self.assertEqual(self.requests, [])
+        self.assertTrue(backup.is_dir())
+
+    def test_applied_but_cleanup_failed_keeps_both_generations_until_verified_retry(self):
         self.update()
         previous = self.snapshot()
         self.generation = 2
         self.payload = b'SRS\x01next'
         init = self.root/'bin/init'
-        init.write_text('#!/bin/sh\n[ "$1" = reload ] || exit 0\nprintf "reload\\n" >> "$CALLS"\nexit 2\n')
+        init.write_text('#!/bin/sh\n[ "$1" = reload ] || exit 12\nprintf "reload\\n" >> "$CALLS"\nexit 2\n')
         self.env['CALLS'] = str(self.root/'reloads')
         self.update(1)
         self.assertEqual((self.root/'reloads').read_text(), 'reload\n')
         self.assertEqual(self.result()['cleanup_failed'], '1')
         self.assertEqual(self.result()['apply_failed'], '0')
         self.assertEqual(self.snapshot()['geoip_cn.srs'], self.payload)
-        backups = list(self.root.glob('resources.old.*'))
+        backups = [p for p in self.root.glob('resources.old.*') if p.is_dir()]
         self.assertEqual(len(backups), 1)
         self.assertEqual((backups[0]/'geoip_cn.srs').read_bytes(), previous['geoip_cn.srs'])
-        self.assertFalse(Path(str(backups[0]) + '.cleanup-ready').exists())
+        proof = Path(str(backups[0]) + '.cleanup-ready')
+        self.assertEqual(proof.read_text(), f'runtime-cleanup {backups[0]} {backups[0].stat().st_dev}:{backups[0].stat().st_ino}\n')
+        init.write_text('''#!/bin/sh
+case "$1" in
+ transaction_cleanup) exit "$CLEANUP_STATUS" ;;
+ *) printf '%s\n' "$1" >> "$CALLS"; exit 3 ;;
+esac
+''')
+        self.requests.clear()
+        for status in ('0', '3'):
+            self.env['CLEANUP_STATUS'] = status
+            self.update(1)
+            self.assertTrue(proof.is_file())
+            self.assertEqual((backups[0]/'geoip_cn.srs').read_bytes(), previous['geoip_cn.srs'])
+            self.assertEqual(self.requests, [])
+        self.env['CLEANUP_STATUS'] = '10'
+        self.update(3)
+        self.assertFalse(backups[0].exists())
+        self.assertFalse(proof.exists())
+        self.assertEqual((self.root/'reloads').read_text(), 'reload\n')
 
     def test_existing_stat_proof_is_retried_without_stat_applet(self):
         old = self.root/'resources.old.1234'
@@ -426,7 +584,7 @@ exec /bin/rm "$@"
                 self.assertEqual((old/'.cleanup-ready').is_symlink(), kind == 'link')
                 self.assertFalse(Path(str(old)+'.cleanup-ready').exists())
                 # Manually recover fixture data, not through the updater.
-                self.resources.rmdir()
+                self.assertFalse(self.resources.exists())
                 old.rename(self.resources)
                 (self.resources/'.cleanup-ready').unlink()
 

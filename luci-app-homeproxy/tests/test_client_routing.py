@@ -5,6 +5,37 @@ from client_generator_fixture import ClientGenerator
 
 
 class ClientRouting(unittest.TestCase):
+    def test_tailscale_exit_uses_configured_routing_and_keeps_private_routes(self):
+        for mode in ('global', 'bypass_mainland_china'):
+            for advertise, subnets in [('0', ['192.0.2.0/24']), ('1', []),
+                                       ('1', ['192.0.2.0/24', '2001:db8:1::/48'])]:
+                with self.subTest(mode=mode, advertise=advertise, subnets=subnets), ClientGenerator() as fixture:
+                    fixture.sections['config'].update(routing_mode=mode, ipv6_support='1')
+                    fixture.sections['tailscale'] = {
+                        '.type': 'tailscale', 'enabled': '1', 'advertise_exit_node': advertise,
+                        'advertise_routes': subnets
+                    }
+                    config = fixture.generate()
+                    rules = config['route']['rules']
+                    inbound = [r for r in rules if r.get('inbound') == 'tailscale-out']
+                    direct = {'inbound': 'tailscale-out', 'action': 'route', 'outbound': 'direct-out'}
+                    if advertise == '1':
+                        direct['ip_is_private'] = True
+                        if subnets:
+                            direct['ip_cidr'] = subnets
+                        hijack = {'inbound': 'tailscale-out', 'action': 'hijack-dns',
+                                  'network': ['tcp', 'udp'], 'port': 53}
+                        self.assertEqual(inbound, [direct, hijack])
+                        self.assertLess(rules.index(direct), rules.index(hijack))
+                        self.assertLess(next(i for i, r in enumerate(rules) if r.get('preferred_by') == 'tailscale-out'),
+                                        rules.index(hijack))
+                    else:
+                        self.assertEqual(inbound, [direct])
+                    self.assertEqual(config['route']['final'], 'main-out')
+                    self.assertTrue(any(r.get('preferred_by') == 'tailscale-dns' for r in config['dns']['rules']))
+                    self.assertEqual(any(r.get('rule_set') == 'geoip-cn' for r in rules),
+                                     mode == 'bypass_mainland_china')
+
     def test_list_mode_has_normal_path_direct_fallback(self):
         with ClientGenerator() as fixture:
             fixture.sections['control'].update({

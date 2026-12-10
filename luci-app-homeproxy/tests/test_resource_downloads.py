@@ -107,6 +107,7 @@ exit "$CURL_STATUS"
                 env = dict(os.environ, RESOURCES_DIR=str(root / 'resources'),
                            DASHBOARD_DIR=str(dashboard), RUN_DIR=str(root / 'run'),
                            HOMEPROXY_INIT=str(init), HOMEPROXY_UPDATE_PROXY='',
+                           HOMEPROXY_SERVICE_LOCK=str(root/'procd_homeproxy.lock'),
                            HOMEPROXY_DOWNLOAD_MAX_BYTES='16777216',
                            DASHBOARD_SOURCE=url + '/zip', DASHBOARD_VERSION_URL=url + '/version')
                 result = subprocess.run(['busybox', 'ash', str(UPDATER), 'dashboard-update'],

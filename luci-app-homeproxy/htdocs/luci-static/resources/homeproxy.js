@@ -350,6 +350,25 @@ return baseclass.extend({
 		map.description = message;
 	},
 
+	retainUnavailableChoice(option, disabledChoices, capabilitiesKnown) {
+		option.renderWidget = function(section_id, option_index, cfgvalue) {
+			const render = form.ListValue.prototype.renderWidget;
+			if (!Object.hasOwn(disabledChoices, cfgvalue))
+				return render.call(this, section_id, option_index, cfgvalue);
+			// Extend this widget only. Other rows and new sections must not offer this value.
+			const { keylist, vallist } = this;
+			const label = disabledChoices[cfgvalue];
+			this.keylist = keylist.concat(cfgvalue);
+			this.vallist = vallist.concat(capabilitiesKnown ? _('%s (unavailable in this core)').format(label) : label);
+			try {
+				return render.call(this, section_id, option_index, cfgvalue);
+			} finally {
+				this.keylist = keylist;
+				this.vallist = vallist;
+			}
+		};
+	},
+
 	generateRand(type, length) {
 		let byteArr;
 		if (['base64', 'hex'].includes(type))

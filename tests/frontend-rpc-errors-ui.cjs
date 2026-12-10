@@ -8,8 +8,8 @@ const {boot}=require('./helpers/test_connection_lifecycle.cjs');
 const {walk,FEATURES}=require('./homeproxy-editor-parity.cjs');
 const response=(h,req,value,status=0)=>({ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[status,value]}))});
 async function until(f){const end=performance.now()+4000;while(!f()){assert(performance.now()<end,'RPC UI settled');await new Promise(r=>setTimeout(r,5));}}
-async function editor(name,translations={}) {
- const sid=name==='node'?'n1':'s1',h=await pageBoot(name,translations);
+async function editor(name,translations={},options={}) {
+ const sid=name==='node'?'n1':'s1',h=await pageBoot(name,translations,options);
  h.root().remove();h.w.document.querySelector('#view').append(await h.app.render(['homeproxy',FEATURES]));h.map=h.mods.dom.findClassInstance(h.root());
  for(const [key,value] of Object.entries({type:'vless',tls:'1',tls_cert_path:name==='node'?'/etc/homeproxy/certs/client_ca.pem':'/etc/homeproxy/certs/server_publickey.pem',tls_self_sign:'1'}))h.mods.uci.set('homeproxy',sid,key,value);
  await h.map.load();await h.map.reset();
@@ -82,6 +82,22 @@ async function generate() {
   for(const [key,value] of Object.entries({tls_reality_private_key:'INJECTED_PRIVATE',tls_reality_public_key:'INJECTED_PUBLIC',tls_ech_key:'INJECTED_ECH_KEY',tls_ech_config:'INJECTED_ECH_CFG'}))assert.equal(field(key).formvalue(sid),value,'successful generator still updates '+key);
   assert.equal(notes.length,12,'successful retry produces no error notification');
   console.log('PASS REALITY/ECH Generate: nonzero/transport/backend errors are Chinese and preserve all inputs; successful retry updates both pairs');
+ } finally {h.w.close();}
+}
+async function readonlyGenerator() {
+ const h=await editor('server',{}, {readonly:true});
+ try {
+  const field=key=>h.fields.find(o=>o.option===key);
+  const widget=key=>h.w.document.getElementById('widget.'+field(key).cbid(h.sid));
+  const ech=widget('tls_ech_key'),outer=h.w.document.getElementById(field('tls_ech_key').cbid(h.sid)+'._outer_sni');
+  assert(h.modalMap.readonly && ech.readOnly,'native TLS key field is readonly');
+  assert(outer?.disabled,'readonly editor disables the custom outer SNI field');
+  const buttons=[...h.modal.querySelectorAll('button')].filter(b=>b.textContent==='Generate');
+  assert(buttons.length>1 && buttons.every(b=>b.disabled),'all readonly Generate buttons are disabled');
+  const before=h.calls.filter(c=>c.method==='singbox_generator').length;
+  buttons.forEach(b=>b.click());await tick();
+  assert.equal(h.calls.filter(c=>c.method==='singbox_generator').length,before);
+  console.log('PASS readonly server modal disables all Generate actions and ECH Outer SNI');
  } finally {h.w.close();}
 }
 async function domain() {
@@ -178,8 +194,22 @@ async function reads() {
   assert.deepEqual(await refresh(),{running:'RUNNING',node:false,login:false,features:null,legacy:'rejected'},
     'nonzero statuses must not supply a node, login link, features or editable legacy domains');
   assert.match(h.root().querySelector('[data-name="_tailscale_status"]').textContent,/status is unavailable/);
+  assert.match(h.root().querySelector('#service_status').textContent,/Current node status unavailable/);
   status=0;
   assert.deepEqual(await refresh(),success,'all read consumers recover on retry');
+  const login=()=>h.root().querySelector('[data-name="_tailscale_status"] a');
+  const link=login();
+  replies.tailscale_status={state:'NeedsLogin',auth_url:'https://login.example.invalid',irrelevant:true};
+  await refresh();
+  assert.equal(login(),link,'equivalent validated login URL preserves native DOM identity');
+  replies.tailscale_status.auth_url='https://login.example.invalid/new';
+  await refresh();
+  assert.notEqual(login(),link);
+  assert.match(login().href,/\/new$/);
+  replies.tailscale_status.auth_url='invalid';
+  await refresh();
+  assert.equal(login(),null);
+  assert.match(h.root().querySelector('[data-name="_tailscale_status"]').textContent,/Waiting for the login link/);
   console.log('PASS native read RPCs: reject nonzero status without trusting payload; OK replies still render and load');
  } finally {h.w.close();}
 }
@@ -211,7 +241,47 @@ async function capabilities() {
     const button=Array.from(h.root().querySelectorAll('[data-sid="n1"] button')).find(b=>b.textContent==='Test');
     assert(button?.disabled);assert.match(button.title,/Clash API/);
    }
+   const persisted=JSON.parse(before);
+   const sections=Object.fromEntries(persisted.map(s=>[s['.name'],s]));
+   sections.n1.password=sections.s1.password='fixture-password';
+   sections.n1.tls=sections.s1.tls='1';
+   sections.s1.tls_cert_path='/etc/homeproxy/certs/server_publickey.pem';
+   sections.s1.tls_key_path='/etc/homeproxy/certs/server_privatekey.pem';
+   sections.n1.hysteria_obfs_password=sections.s1.hysteria_obfs_password='retained-fixture';
+   sections.n1.hysteria_obfs_type=sections.s1.hysteria_obfs_type='salamander';
+   const previousPost=h.mods.request.post;
+   h.mods.request.post=async(url,req)=>{
+    const [,obj,method,p]=req.params;
+    if(method==='domainlist_read')return response(h,req,{content:''});
+    if(obj==='uci'&&method==='get')return response(h,req,{values:sections});
+    if(obj==='uci'&&method==='set'){Object.assign(sections[p.section],p.values);return response(h,req,{});}
+    if(obj==='uci'&&method==='delete'){for(const k of p.options||[])delete sections[p.section][k];return response(h,req,{});}
+    return previousPost(url,req);
+   };
+   payload={version:'fixture-cropped-core'};
+   h.mods.uci.unload('homeproxy');map=await reopen();
+   assert(!map.readonly,'known core without optional tags allows editing');
+   let editor=map,sid='config',key='tcpip_stack',saved='gvisor',replacement='system';
+   if(name!=='client') {
+    sid=name==='node'?'n1':'s1';key='type';saved='hysteria2';replacement='socks';
+    const grid=walk(map).find(o=>o.option==='type'&&o.section.sectiontype===name).section;
+    await grid.renderMoreOptionsModal(sid);
+    editor=h.mods.dom.findClassInstance(grid.getActiveModalMap());
+    assert(walk(editor).find(o=>o.option==='hysteria_obfs_password').isActive(sid), 'saved protocol retains its dependent settings');
+   }
+   const option=editor.lookupOption(key,sid)[0];
+   const select=h.w.document.getElementById('widget.'+option.cbid(sid));
+   assert.equal(select.value,saved,name+' must not silently select the first supported value');
+   assert.match(select.selectedOptions[0].textContent,/unavailable/i);
+   assert(!Array.from(select.options).some(o=>o.value==='tuic'),'other unavailable protocols are not offered');
+   await editor.save(null,true);
+   assert.equal(sections[sid][key],saved,'native save preserves the unavailable selection');
+   if(name!=='client') assert.equal(sections[sid].hysteria_obfs_password,'retained-fixture');
+   option.getUIElement(sid).setValue(replacement);option.triggerValidation(sid);editor.checkDepends();
+   await editor.save(null,true);
+   assert.equal(sections[sid][key],replacement,'explicit supported choice is saved');
+   assert(!h.w.document.getElementById('widget.'+option.cbid(sid)).querySelector('option[value="'+saved+'"]'));
   }finally{h.w.close();}
  }
 }
-(async()=>{const cases={upload,generate,domain,log,connectivity,reads,capabilities};const names=process.argv.slice(2);for(const name of names.length?names:Object.keys(cases)){assert(cases[name],'known case');await cases[name]();}})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{const cases={upload,generate,readonlyGenerator,domain,log,connectivity,reads,capabilities};const names=process.argv.slice(2);for(const name of names.length?names:Object.keys(cases)){assert(cases[name],'known case');await cases[name]();}})().catch(e=>{console.error(e);process.exitCode=1;});

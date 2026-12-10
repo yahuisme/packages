@@ -11,6 +11,9 @@ const { walk } = require('./homeproxy-editor-parity.cjs');
       assert(option, name + ' cipher suites exist');
       assert.equal(option.description, 'The cipher suites to use, in order of preference. If empty, the default will be used.');
       assert(option.keylist.every(value => value.startsWith('TLS_')), name + ' choices are cipher suites, not elliptic curves');
+      const sni = walk(h.map).find(o => o.option === 'tls_sni');
+      assert.equal(sni.description, name === 'server' ? 'Server name for inbound TLS connections.' :
+        'Used to verify the hostname on the returned certificates unless insecure is given.');
       console.log('PASS ' + name + ' TLS cipher-suite help matches native field choices');
     } finally { h.w.close(); }
   }

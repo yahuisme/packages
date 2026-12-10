@@ -22,6 +22,8 @@ APP = Path(__file__).resolve().parents[1] / 'luci-app-homeproxy'
 
 
 def exercise(root):
+    links = subprocess.check_output(['ip', '-j', 'link', 'show'], text=True)
+    assert [link['ifname'] for link in json.loads(links)] == ['lo'], links
     subprocess.run(['ip', 'link', 'set', 'lo', 'up'], check=True)
     payload = b'SRS\x01resource-job-fixture'
     blob = hashlib.sha1(b'blob ' + str(len(payload)).encode() + b'\0' + payload).hexdigest()
@@ -173,7 +175,7 @@ class ResourceJobsNative(unittest.TestCase):
             root = Path(directory)
             with tarfile.open(rootfs) as t:
                 t.extractall(root, filter='fully_trusted')
-            for d in ['dev', 'tmp', 'var/run/ubus', 'var/run/homeproxy', 'etc/homeproxy/scripts', 'etc/homeproxy/resources']:
+            for d in ['dev', 'tmp', 'var/run/ubus', 'var/run/homeproxy', 'var/lock', 'proc', 'etc/homeproxy/scripts', 'etc/homeproxy/resources']:
                 (root/d).mkdir(parents=True, exist_ok=True)
             for name, minor in [('null', 3), ('random', 8), ('urandom', 9)]:
                 os.mknod(root/('dev/'+name), 0o20666, os.makedev(1, minor))
@@ -197,10 +199,13 @@ class ResourceJobsNative(unittest.TestCase):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(name, dest); dest.chmod(0o755)
             for name, body in [('usr/bin/sing-box', '#!/bin/sh\nexit 0\n'),
-                               ('etc/init.d/homeproxy', '#!/bin/sh\n[ "$1" = running ] && { [ -f /tmp/fail-reload ]; exit $?; }\n[ ! -f /tmp/fail-reload ]\n')]:
+                               ('etc/init.d/homeproxy', '#!/bin/sh\nif [ "$1" = transaction_state ]; then\n [ ! -f /tmp/fail-reload ] && exit 10\n exit 12\nfi\n[ ! -f /tmp/fail-reload ]\n')]:
                 p = root/name; p.write_text(body); p.chmod(0o755)
-            p = subprocess.run(['unshare', '--net', '--pid', '--fork', '--kill-child', sys.executable,
-                                str(Path(__file__).resolve()), '--exercise', str(root)],
+            p = subprocess.run(['unshare', '--net', '--mount', '--propagation', 'private', '--pid',
+                                '--fork', '--kill-child', '/bin/sh', '-ec',
+                                'mount -t proc proc "$1/proc"; shift; exec "$@"',
+                                'private-proc', str(root), sys.executable, str(Path(__file__).resolve()),
+                                '--exercise', str(root)],
                                capture_output=True, text=True, timeout=90)
             print(p.stdout)
             self.assertEqual(p.returncode, 0, p.stdout+p.stderr)

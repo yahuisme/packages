@@ -579,10 +579,13 @@ const methods = {
 				runtime_bytes = readfile(config_path);
 				try { runtime = json(runtime_bytes || '{}'); }
 				catch (e) { return unknown; }
-				if (type(runtime?.outbounds) !== 'array') return unknown;
-			for (let outbound in runtime.outbounds) {
-				if (outbound?.tag === 'main-out') { main = outbound; break; }
-			}
+				for (let entries in [runtime?.outbounds, runtime?.endpoints]) {
+					if (type(entries) !== 'array') continue;
+					for (let entry in entries) {
+						if (entry?.tag === 'main-out') { main = entry; break; }
+					}
+					if (main) break;
+				}
 				if (!stable() || !main?.type) return unknown;
 				if (main.type !== 'urltest') return { mode: 'manual', error: null };
 			} else {

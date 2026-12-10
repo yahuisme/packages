@@ -218,6 +218,7 @@ if (pkg === {package!r}) {{
         (self.root / 'tmp/homeproxy-init').write_bytes(source.read_bytes())
         (self.root / 'tmp/resolv.conf').touch()
         (self.root / 'tmp/retire-test').write_text(r'''
+extra_command() { :; }
 . /tmp/homeproxy-init
 ubusd -s /var/run/ubus/ubus.sock &
 bus=$!

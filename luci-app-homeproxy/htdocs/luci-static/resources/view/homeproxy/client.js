@@ -122,24 +122,23 @@ const callTailscaleStatus = rpc.declare({
 	expect: { '': {} }
 });
 
-function renderTailscaleStatus(status) {
+function tailscaleStatusDisplay(status) {
 	if (status?.state === 'Running')
-		return E('span', { 'class': 'label success' }, _('Connected'));
+		return { text: _('Connected'), className: 'label success' };
 	if (status?.state === 'disabled')
-		return E('span', {}, _('Save and apply to enable Tailscale.'));
+		return { text: _('Save and apply to enable Tailscale.') };
 	if (status?.auth_url) {
 		try {
 			const url = new URL(status.auth_url);
 			if (['http:', 'https:'].includes(url.protocol) && url.hostname && !url.username && !url.password)
-				return E('a', { 'class': 'cbi-button cbi-button-action', href: url.href,
-					target: '_blank', rel: 'noopener noreferrer' }, _('Log in to Tailscale'));
+				return { href: url.href, text: _('Log in to Tailscale') };
 		} catch (e) {}
 	}
 	if (status?.state === 'NeedsMachineAuth')
-		return E('span', {}, _('Approve this device in the Tailscale admin console.'));
+		return { text: _('Approve this device in the Tailscale admin console.') };
 	if (status?.state === 'NeedsLogin' || status?.state === 'NoState')
-		return E('span', {}, _('Waiting for the login link. Check the control server connection if it does not appear.'));
-	return E('span', {}, _('Tailscale status is unavailable. Save and apply, then check that the client is running.'));
+		return { text: _('Waiting for the login link. Check the control server connection if it does not appear.') };
+	return { text: _('Tailscale status is unavailable. Save and apply, then check that the client is running.') };
 }
 
 function renderStatus(isRunning, version, currentNode) {
@@ -368,7 +367,7 @@ return view.extend({
 							active.label && active.label !== 'URLTest' ? _('Unavailable node: %s').format(active.label) : _('Status unavailable');
 
 						current_label = _('URLTest: %s').format(nodeName);
-					} else if (current?.error === 'runtime_unavailable' && isRunning !== false) {
+					} else if ((current == null || current.error === 'runtime_unavailable') && isRunning !== false) {
 						current_label = _('Current node status unavailable');
 					}
 					const nextStatus = renderStatus(isRunning, features.version, current_label);
@@ -502,6 +501,8 @@ return view.extend({
 		o.value('mixed', _('Mixed'));
 		if (features.with_gvisor)
 			o.value('gvisor', 'gVisor');
+		else
+			hp.retainUnavailableChoice(o, { gvisor: 'gVisor' }, !!data[1]);
 		o.value('system', _('System'));
 		o.default = 'mixed';
 		o.depends('routing_mode', 'bypass_mainland_china');
@@ -835,9 +836,18 @@ return view.extend({
 		so.depends('enabled', '1');
 		so.renderWidget = function(section_id) {
 			const container = E('div', {}, _('Collecting data...'));
+			let previous;
 			lifecycle.poll(container, 'tailscale-status',
 				() => L.resolveDefault(callTailscaleStatus(), {}),
-				(status) => dom.content(container, renderTailscaleStatus(status)), 5, true,
+				(status) => {
+					const display = tailscaleStatusDisplay(status);
+					if (previous && display.text === previous.text && display.href === previous.href &&
+					    display.className === previous.className) return;
+					const { href, text, className } = display;
+					dom.content(container, href ? E('a', { class: 'cbi-button cbi-button-action', href,
+						target: '_blank', rel: 'noopener noreferrer' }, text) : E('span', { class: className }, text));
+					previous = display;
+				}, 5, true,
 				() => uci.get('homeproxy', 'tailscale', 'enabled') === '1' && this.isActive(section_id));
 			return container;
 		};

@@ -18,6 +18,7 @@ DASHBOARD_SOURCE="${DASHBOARD_SOURCE:-https://codeload.github.com/SagerNet/sing-
 DASHBOARD_VERSION_URL="${DASHBOARD_VERSION_URL:-https://api.github.com/repos/SagerNet/sing-box-dashboard/commits/gh-pages}"
 SING_BOX="${SING_BOX:-/usr/bin/sing-box}"
 HOMEPROXY_INIT="${HOMEPROXY_INIT:-/etc/init.d/homeproxy}"
+SERVICE_LOCK="${HOMEPROXY_SERVICE_LOCK:-/var/lock/procd_homeproxy.lock}"
 UPDATE_PROXY="${HOMEPROXY_UPDATE_PROXY:-}"
 DOWNLOAD_MAX_BYTES="${HOMEPROXY_DOWNLOAD_MAX_BYTES:-16777216}"
 DASHBOARD_MAX_BYTES=33554432
@@ -42,7 +43,6 @@ case "$MODE" in
 esac
 [ "$MODE" = rules ] || RESULT_PATH="$RUN_DIR/dashboard.result"
 mkdir -p "$RUN_DIR" || exit 1
-[ "$MODE" != rules ] || mkdir -p "$RESOURCES_DIR" || exit 1
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_PATH"; }
 mark_updated() { UPDATED_BRANCHES="${UPDATED_BRANCHES:+$UPDATED_BRANCHES,}$1"; }
 mark_failed() { FAILED_BRANCHES="${FAILED_BRANCHES:+$FAILED_BRANCHES,}$1"; log "[RESOURCES] Failed: $1"; }
@@ -156,6 +156,8 @@ RESOURCE_BACKUP="${RESOURCES_DIR}.old.$$"
 DASHBOARD_STAGE="${DASHBOARD_DIR}.new.$$"
 DASHBOARD_BACKUP="${DASHBOARD_DIR}.old.$$"
 RESOURCE_SWAPPED=0 DASHBOARD_SWAPPED=0
+RESOURCE_EXISTED=0
+[ ! -e "$RESOURCES_DIR" ] || RESOURCE_EXISTED=1
 stage_resources() {
 	local path name
 	mkdir -m 0755 "$RESOURCE_STAGE" || return 1
@@ -174,6 +176,24 @@ stage_resources() {
 }
 DASHBOARD_EXISTED=0
 [ ! -e "$DASHBOARD_DIR" ] || DASHBOARD_EXISTED=1
+RESOURCE_ABSENCE=0 DASHBOARD_ABSENCE=0
+save_absence() {
+	# The normal backup scan must see unresolved first publications too.
+	mkdir -m 0700 "$1" && printf 'absent\n' > "$1/.previously-absent"
+}
+remove_absent_path() {
+	rm -rf "$1" && [ ! -e "$1" ] && [ ! -L "$1" ]
+}
+clear_restored_absence() {
+	[ "$ROLLBACK_FAILED" -eq 0 ] || return 1
+	if [ "$RESOURCE_ABSENCE" -eq 1 ]; then
+		remove_absent_path "$RESOURCE_BACKUP" || ROLLBACK_FAILED=1
+	fi
+	if [ "$DASHBOARD_ABSENCE" -eq 1 ]; then
+		remove_absent_path "$DASHBOARD_BACKUP" || ROLLBACK_FAILED=1
+	fi
+	[ "$ROLLBACK_FAILED" -eq 0 ]
+}
 # Backups are deliberately retained if restoration fails.
 restore() {
 	local target="$1" backup="$2"
@@ -185,14 +205,18 @@ restore() {
 }
 rollback() {
 	if [ "$RESOURCE_SWAPPED" -eq 1 ]; then
-		restore "$RESOURCES_DIR" "$RESOURCE_BACKUP" || :
+		if [ "$RESOURCE_EXISTED" -eq 0 ]; then
+			remove_absent_path "$RESOURCES_DIR" || ROLLBACK_FAILED=1
+		elif [ -d "$RESOURCE_BACKUP" ]; then
+			restore "$RESOURCES_DIR" "$RESOURCE_BACKUP" || :
+		fi
 		RESOURCE_SWAPPED=0
 	fi
 	if [ "$DASHBOARD_SWAPPED" -eq 1 ]; then
-		if [ "$DASHBOARD_EXISTED" -eq 1 ]; then
+		if [ "$DASHBOARD_EXISTED" -eq 0 ]; then
+			remove_absent_path "$DASHBOARD_DIR" || ROLLBACK_FAILED=1
+		elif [ -d "$DASHBOARD_BACKUP" ]; then
 			restore "$DASHBOARD_DIR" "$DASHBOARD_BACKUP" || :
-		else
-			rm -rf "$DASHBOARD_DIR" || ROLLBACK_FAILED=1
 		fi
 		DASHBOARD_SWAPPED=0
 	fi
@@ -208,7 +232,24 @@ cleanup() {
 	return "$status"
 }
 trap cleanup EXIT
-trap '[ "${RELOAD_STARTED:-0}" -eq 1 ] || rollback; exit 1' INT TERM HUP
+trap 'trap "" INT TERM HUP; if [ "${RELOAD_STARTED:-0}" -eq 0 ]; then rollback; clear_restored_absence; fi; exit 1' INT TERM HUP
+
+lock_service() {
+	# Native procd reuses fd 1000. In the sticky lock directory only open
+	# read-only after exclusive creation/validation; never truncate a path.
+	ucode -l fs -e '
+		const created = fs.open(ARGV[0], "ax", 0600);
+		created?.close();
+		const entry = fs.lstat(ARGV[0]);
+		exit(entry?.type !== "file" || entry.uid !== 0 || (entry.mode & 022));
+	' -- "$SERVICE_LOCK" || return 1
+	exec 1000<"$SERVICE_LOCK" || return 1
+	ucode -l fs -e '
+		const entry = fs.lstat(ARGV[0]), fd = fs.stat("/proc/self/fd/1000");
+		exit(entry?.type !== "file" || fd?.type !== "file" || fd.uid !== 0 || (fd.mode & 022) ||
+		     entry.inode !== fd.inode || entry.dev.major !== fd.dev.major || entry.dev.minor !== fd.dev.minor);
+	' -- "$SERVICE_LOCK" && flock 1000
+}
 
 # Use native fs.stat(): the BusyBox stat applet is optional on OpenWrt.
 # Reconstruct Linux dev_t to preserve already-issued cleanup proofs.
@@ -225,19 +266,29 @@ backup_identity() {
 # Only committed backups may be discarded; unresolved recovery copies block
 # another transaction instead of accumulating more copies.
 prune_backups() {
-	local base="$1" path suffix marker identity
+	local base="$1" path suffix marker identity proof
 	for path in "$base".old.*; do
 		[ -e "$path" ] || [ -L "$path" ] || continue
 		suffix="${path##*.old.}"
 		case "$suffix" in ''|*[!0-9]*) continue ;; esac
 		marker="$path.cleanup-ready"
 		identity="$(backup_identity "$path" 2>/dev/null)"
-		if [ -L "$path" ] || [ ! -d "$path" ] || [ -L "$marker" ] || [ ! -f "$marker" ] ||
-		   [ -z "$identity" ] || ! ucode -l fs -e '
-			exit(fs.readfile(ARGV[0]) != "committed " + ARGV[1] + " " + ARGV[2] + "\n");
-		   ' "$marker" "$path" "$identity"; then
+		proof=''
+		if [ ! -L "$path" ] && [ -d "$path" ] && [ ! -L "$marker" ] && [ -f "$marker" ] && [ -n "$identity" ]; then
+			proof="$(ucode -l fs -e '
+				const proof = fs.readfile(ARGV[0]), tail = " " + ARGV[1] + " " + ARGV[2] + "\n";
+				for (let phase in ["committed", "runtime-cleanup"])
+					if (proof === phase + tail) print(phase);
+			' "$marker" "$path" "$identity")" || proof=''
+		fi
+		if [ -z "$proof" ]; then
 			log "[RESOURCES] Recovery backup retained at $path; update blocked."
 			return 1
+		fi
+		if [ "$proof" = runtime-cleanup ]; then
+			# Only the native transaction can confirm that its own recovery
+			# is disposable. Do not replay a reload just to clean up.
+			(lock_service && { "$HOMEPROXY_INIT" transaction_cleanup >/dev/null 2>&1; [ "$?" -eq 10 ]; }) || return 1
 		fi
 		rm -rf "$path" || return 1
 		[ ! -e "$path" ] && [ ! -L "$path" ] || return 1
@@ -255,7 +306,9 @@ prune_backups() {
 		ucode -l fs -e '
 			let proof = fs.readfile(ARGV[0]);
 			let identity = match(proof || "", / ([0-9]+:[0-9]+)\n$/);
-			exit(!identity || proof != "committed " + ARGV[1] + " " + identity[1] + "\n");
+			if (!identity) exit(1);
+			const tail = " " + ARGV[1] + " " + identity[1] + "\n";
+			exit(proof !== "committed" + tail && proof !== "runtime-cleanup" + tail);
 		' "$marker" "$path" || return 1
 		rm -f "$marker" || return 1
 		[ ! -e "$marker" ] && [ ! -L "$marker" ] || return 1
@@ -405,29 +458,59 @@ if [ -n "$FAILED_BRANCHES" ]; then
 	CORE_UPDATED=0 DASHBOARD_UPDATED=0 UPDATED_BRANCHES=""
 	finish 1
 fi
+[ -n "$UPDATED_BRANCHES" ] || finish 3
+if ! lock_service; then
+	APPLY_FAILED=1
+	mark_failed service-lock
+	CORE_UPDATED=0 DASHBOARD_UPDATED=0 UPDATED_BRANCHES=""
+	finish 1
+fi
+# Confirm procd's definition before changing any public paths. A
+# metadata-only publication keeps the verified SRS inodes and needn't reload.
+"$HOMEPROXY_INIT" transaction_state >/dev/null 2>&1
+service_state=$?
+case "$service_state" in
+10|11|12) ;;
+*)
+	APPLY_FAILED=1
+	mark_failed service-state
+	CORE_UPDATED=0 DASHBOARD_UPDATED=0 UPDATED_BRANCHES=""
+	finish 1
+	;;
+esac
 install_failed=0
 if [ "$CORE_UPDATED" -eq 1 ]; then
-	if mv "$RESOURCES_DIR" "$RESOURCE_BACKUP"; then
+	if [ "$RESOURCE_EXISTED" -eq 0 ]; then
+		if save_absence "$RESOURCE_BACKUP"; then RESOURCE_ABSENCE=1; else install_failed=1; fi
+	fi
+	if [ "$install_failed" -eq 0 ]; then
 		RESOURCE_SWAPPED=1
-		mv "$RESOURCE_STAGE" "$RESOURCES_DIR" || install_failed=1
-	else install_failed=1; fi
+		if [ "$RESOURCE_ABSENCE" -eq 1 ] || mv "$RESOURCES_DIR" "$RESOURCE_BACKUP"; then
+			mv "$RESOURCE_STAGE" "$RESOURCES_DIR" || install_failed=1
+		else install_failed=1; fi
+	fi
 fi
 if [ "$install_failed" -eq 0 ] && [ "$DASHBOARD_UPDATED" -eq 1 ]; then
-	if [ "$DASHBOARD_EXISTED" -eq 0 ] || mv "$DASHBOARD_DIR" "$DASHBOARD_BACKUP"; then
+	if [ "$DASHBOARD_EXISTED" -eq 0 ]; then
+		if save_absence "$DASHBOARD_BACKUP"; then DASHBOARD_ABSENCE=1; else install_failed=1; fi
+	fi
+	if [ "$install_failed" -eq 0 ]; then
 		DASHBOARD_SWAPPED=1
-		if [ "$MODE" != dashboard-remove ]; then
-			mv "$DASHBOARD_STAGE" "$DASHBOARD_DIR" || install_failed=1
-		fi
-	else install_failed=1; fi
+		if [ "$DASHBOARD_ABSENCE" -eq 1 ] || mv "$DASHBOARD_DIR" "$DASHBOARD_BACKUP"; then
+			if [ "$MODE" != dashboard-remove ]; then
+				mv "$DASHBOARD_STAGE" "$DASHBOARD_DIR" || install_failed=1
+			fi
+		else install_failed=1; fi
+	fi
 fi
 if [ "$install_failed" -eq 1 ]; then
 	rollback
+	clear_restored_absence || :
 	mark_failed install
 	CORE_UPDATED=0 DASHBOARD_UPDATED=0 UPDATED_BRANCHES=""
 	finish 1
 fi
-if { [ "$RULE_BYTES_CHANGED" -eq 1 ] || [ "$DASHBOARD_UPDATED" -eq 1 ]; } &&
-   "$HOMEPROXY_INIT" running >/dev/null 2>&1; then
+if [ "$service_state" -eq 12 ] && { [ "$RULE_BYTES_CHANGED" -eq 1 ] || [ "$DASHBOARD_UPDATED" -eq 1 ]; }; then
 	RELOAD_STARTED=1
 	"$HOMEPROXY_INIT" reload >/dev/null 2>&1
 	case "$?" in
@@ -441,6 +524,7 @@ if { [ "$RULE_BYTES_CHANGED" -eq 1 ] || [ "$DASHBOARD_UPDATED" -eq 1 ]; } &&
 		if [ "$ROLLBACK_FAILED" -eq 0 ]; then
 			"$HOMEPROXY_INIT" reload >/dev/null 2>&1 || ROLLBACK_FAILED=1
 		fi
+		clear_restored_absence || :
 		mark_failed reload
 		CORE_UPDATED=0 DASHBOARD_UPDATED=0 UPDATED_BRANCHES=""
 		finish 1
@@ -454,28 +538,26 @@ if { [ "$RULE_BYTES_CHANGED" -eq 1 ] || [ "$DASHBOARD_UPDATED" -eq 1 ]; } &&
 	esac
 fi
 RESOURCE_SWAPPED=0 DASHBOARD_SWAPPED=0
-if [ "$CLEANUP_FAILED" -eq 1 ]; then
-	mark_failed cleanup
-	finish 1
-fi
-cleanup_failed=0
+proof=committed
+[ "$CLEANUP_FAILED" -eq 0 ] || proof=runtime-cleanup
 for path in "$RESOURCE_BACKUP" "$DASHBOARD_BACKUP"; do
 	[ -e "$path" ] || [ -L "$path" ] || continue
 	# Keep commit proof outside inherited resource contents, bound to this
 	# generation's directory identity. noclobber also rejects existing links.
 	identity="$(backup_identity "$path")"
 	if [ -z "$identity" ] ||
-	   ! (set -C; printf 'committed %s %s\n' "$path" "$identity" > "$path.cleanup-ready") ||
-	   ! rm -rf "$path" || [ -e "$path" ] || [ -L "$path" ] ||
-	   ! rm -f "$path.cleanup-ready" || [ -e "$path.cleanup-ready" ] || [ -L "$path.cleanup-ready" ]; then
-		cleanup_failed=1
+	   ! (set -C; printf '%s %s %s\n' "$proof" "$path" "$identity" > "$path.cleanup-ready"); then
+		CLEANUP_FAILED=1
+		log "[RESOURCES] Failed to record commit proof for recovery backup: $path"
+	elif [ "$proof" = committed ] &&
+	     { ! rm -rf "$path" || [ -e "$path" ] || [ -L "$path" ] ||
+	       ! rm -f "$path.cleanup-ready" || [ -e "$path.cleanup-ready" ] || [ -L "$path.cleanup-ready" ]; }; then
+		CLEANUP_FAILED=1
 		log "[RESOURCES] Failed to remove committed recovery backup: $path"
 	fi
 done
-if [ "$cleanup_failed" -eq 1 ]; then
-	CLEANUP_FAILED=1
+if [ "$CLEANUP_FAILED" -eq 1 ]; then
 	mark_failed cleanup
 	finish 1
 fi
-[ -n "$UPDATED_BRANCHES" ] || finish 3
 finish 0

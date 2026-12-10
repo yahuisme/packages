@@ -358,6 +358,13 @@ async function fixture(translations = {}, realTimers = false) {
 		const urlOption = h.mods.dom.findClassInstance([...h.root().querySelectorAll('.cbi-value')].find(el => el.textContent.includes('Subscription URLs')));
 		assert(urlOption, 'subscription URL option must be discoverable');
 		const widget = urlOption.getUIElement('subscription');
+		const sections = h.mods.uci.sections;
+		let nodeScans = 0;
+		h.mods.uci.sections = function(config, type, callback) {
+			// Native dependency evaluation still reads the grid; count only the app's inventory visitor.
+			if (config === 'homeproxy' && type === 'node' && typeof callback === 'function') nodeScans++;
+			return sections.call(this, config, type, callback);
+		};
 		widget.setValue([]);
 		urlOption.onchange(null, 'subscription');
 		await h.updateOption.onclick(null, 'subscription');
@@ -370,6 +377,7 @@ async function fixture(translations = {}, realTimers = false) {
 		urlOption.onchange(null, 'subscription');
 		assert(!button.disabled, 'adding a URL must re-enable update immediately');
 		assert.equal(button.textContent, UPDATE, 'URL changes must retain the concise update label');
+		assert.equal(nodeScans, 0, 'URL edits must not scan the removal inventory again');
 		assert.equal(h.button('Save current settings'), undefined, 'redundant subscription save button must not render');
 	} finally { h.close(); }
 

@@ -168,6 +168,7 @@ const user_agent='fixture',update_proxy=null,allow_insecure='0',packet_encoding=
 const uciconfig='homeproxy',ucinode='node',ucimain='config';
 const filter_mode='disabled',filter_keywords=[];
 function wGET(url){return type(payload)==='object' ? payload[url] : payload;}
+function service_command(){return 12;}
 function reload_service(){warn('RELOAD\\n');return 0;}
 function log_error(...args){warn(sprintf('%J',args)+'\\n');}
 '''
@@ -183,6 +184,7 @@ function log_error(...args){warn(sprintf('%J',args)+'\\n');}
             from subscription_transaction_fixture import transaction_source
             source += transaction_source(s, root / 'config/homeproxy')
             source += s[s.index('function has_value'):]
+            source = source.replace("const ubus = connect();\n\t\tsing_features = ubus?.call('luci.homeproxy', 'singbox_get_features', {});", '')
             script = root / 'main.uc'
             script.write_text(source)
             command = ['ucode', '-L', os.environ.get('UCODE_LIB_DIR', '/opt/test-tools/ucode/build')]

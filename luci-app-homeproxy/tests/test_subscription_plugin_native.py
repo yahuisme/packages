@@ -32,6 +32,7 @@ const user_agent='fixture',update_proxy=null,allow_insecure='0',packet_encoding=
 const uciconfig='homeproxy',ucinode='node',ucimain='config';
 const filter_mode='disabled',filter_keywords=[];
 function wGET(url){return payload;}
+function service_command(){return 12;}
 function reload_service(){return 0;}
 function log_error(...args){warn('update failure\\n');}
 '''
@@ -42,6 +43,7 @@ function log_error(...args){warn('update failure\\n');}
             from subscription_transaction_fixture import transaction_source
             source += transaction_source(updater, config)
             source += updater[updater.index('function has_value'):]
+            source = source.replace("const ubus = connect();\n\t\tsing_features = ubus?.call('luci.homeproxy', 'singbox_get_features', {});", '')
             source += "\nuci.foreach('homeproxy','node',(n)=>printf('%J\\n',n));\n"
             script = root / 'case.uc'
             script.write_text(source)

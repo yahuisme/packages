@@ -35,9 +35,18 @@ class Dashboard(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
             try:
                 init = root/'init'
-                init.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$INIT_LOG"\n[ "$1" != reload ] || [ "$FAIL_RELOAD" != 1 ]\n'); init.chmod(0o755)
+                init.write_text('''#!/bin/sh
+printf '%s\\n' "$1" >> "$INIT_LOG"
+[ "$1" != transaction_state ] || exit 12
+[ "$1" = reload ] || exit 3
+case "$FAIL_RELOAD" in
+  1) exit 1 ;;
+  first-install) [ ! -e "$DASHBOARD_DIR" ] ;;
+  *) exit 0 ;;
+esac
+'''); init.chmod(0o755)
                 url = f'http://127.0.0.1:{server.server_port}'
-                env = dict(os.environ, RESOURCES_DIR=str(root/'resources'), DASHBOARD_DIR=str(dashboard), RUN_DIR=str(root/'run'), HOMEPROXY_INIT=str(init), DASHBOARD_SOURCE=url+'/zip', DASHBOARD_VERSION_URL=url+'/version', INIT_LOG=str(root/'init.log'))
+                env = dict(os.environ, RESOURCES_DIR=str(root/'resources'), DASHBOARD_DIR=str(dashboard), RUN_DIR=str(root/'run'), HOMEPROXY_INIT=str(init), HOMEPROXY_SERVICE_LOCK=str(root/'procd_homeproxy.lock'), DASHBOARD_SOURCE=url+'/zip', DASHBOARD_VERSION_URL=url+'/version', INIT_LOG=str(root/'init.log'))
                 def run(action, code):
                     p = subprocess.run(['busybox', 'ash', str(APP/'root/etc/homeproxy/scripts/update_resources.sh'), 'dashboard-'+action], env=env, capture_output=True, text=True)
                     self.assertEqual(p.returncode, code, p.stderr)
@@ -74,9 +83,10 @@ class Dashboard(unittest.TestCase):
                 self.assertEqual(len(requests), before)
                 self.assertFalse(dashboard.exists())
                 run('remove', 3)
-                env['FAIL_RELOAD'] = '1'
+                env['FAIL_RELOAD'] = 'first-install'
                 run('update', 1)
                 self.assertFalse(dashboard.exists(), 'failed first install restores absent state')
+                self.assertFalse(list(root.glob('dashboard.old.*')))
                 env['FAIL_RELOAD'] = '0'
                 run('update', 0)
                 self.assertEqual((dashboard/'index.html').read_text(), 'third')
