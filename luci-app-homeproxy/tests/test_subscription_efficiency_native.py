@@ -138,6 +138,32 @@ exit(code);'''
                 data['competing'] = competing.read_text() if competing.exists() else None
             return data
 
+    def test_applied_backup_cleanup_failure_reports_applied_and_keeps_recovery(self):
+        original = self.run_main({URL: json.dumps([NODE])})['after']
+        updated = {URL: json.dumps([dict(NODE, password='new-value')])}
+        state = self.run_main(updated, original, fs_fault='cleanup')
+        self.assertIn("option password 'new-value'", state['after'])
+        self.assertEqual(state['recovery'], original)
+        self.assertEqual(state['stderr'].count('RELOAD\n'), 1)
+        self.assertEqual(state['returncode'], 4, state['stderr'])
+
+    def test_mihomo_tls_cannot_silently_become_plaintext(self):
+        template = ('proxies:\n- {name: secure, type: %s, server: proxy.example, port: 443, '
+                    'username: user, password: secret, tls: %s}\n')
+        seed = self.run_main({URL: template % ('http', 'true')})
+        self.assertEqual(seed['returncode'], 0, seed['stderr'])
+        self.assertEqual(seed['sections'][0]['tls'], '1')
+        for flag in ('True', 'TRUE', '"true"', '1'):
+            with self.subTest(flag=flag):
+                http = self.run_main({URL: template % ('http', flag)}, seed['after'])
+                self.assertEqual(http['after'], seed['after'])
+                self.assertEqual(http['returncode'], 0, http['stderr'])
+            with self.subTest(socks_tls=flag):
+                socks = self.run_main({URL: template % ('socks5', flag)}, seed['after'])
+                self.assertEqual(socks['returncode'], 1, socks['stderr'])
+                self.assertEqual(socks['after'], seed['after'])
+                self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in socks['calls']))
+
     def test_applied_or_uncertain_reload_retains_new_config_and_recovery(self):
         initial = self.run_main({URL: json.dumps([NODE])})['after']
         updated = {URL: json.dumps([dict(NODE, password='new-value')])}
@@ -427,7 +453,7 @@ exit(code);'''
     def test_production_entrypoint_preserves_partial_failure_exit(self):
         updater = (BASE / 'update_subscriptions.uc').read_text()
         tail = updater[updater.index('if (!isEmpty(subscription_urls))'):]
-        for body, expected in (('return 3;', 3), ('return false;', 1), ('return;', 0),
+        for body, expected in (('return 3;', 3), ('return 4;', 4), ('return false;', 1), ('return;', 0),
                                ('die("fixture failure");', 1)):
             with self.subTest(body=body), tempfile.TemporaryDirectory(prefix='sub-entry-') as directory:
                 script = Path(directory) / 'entry.uc'

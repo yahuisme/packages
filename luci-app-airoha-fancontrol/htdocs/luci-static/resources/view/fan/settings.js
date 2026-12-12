@@ -118,6 +118,7 @@ function syncCurveSection(node) {
 	wrapper.classList.toggle('hidden', !visible);
 	var ariaHidden = visible ? 'false' : 'true';
 	if (wrapper.getAttribute('aria-hidden') !== ariaHidden) wrapper.setAttribute('aria-hidden', ariaHidden);
+	if (visible) updateCurvePreview(node);
 }
 
 function decorateCurveTable(node) {
@@ -280,7 +281,6 @@ return view.extend({
 			return renderContents.apply(this, arguments).then(function(node) {
 				node.classList.add('fan-settings');
 				injectCSS(node);
-				updateCurvePreview(node);
 				decorateCurveTable(node);
 				syncCurveSection(node);
 				var table = node.querySelector('.fan-curve-table');
@@ -301,10 +301,9 @@ return view.extend({
 			});
 		};
 		return map.render().then(function(node) {
-			var refresh = function() { updateCurvePreview(node); syncCurveSection(node); };
+			var refresh = function() { syncCurveSection(node); };
 			node.addEventListener('input', refresh);
 			node.addEventListener('change', refresh);
-			refresh();
 			if (typeof ResizeObserver !== 'undefined') {
 				resize = new ResizeObserver(function() { if (node.isConnected) refresh(); });
 				var svg = node && node.querySelector('.fan-curve-preview svg');

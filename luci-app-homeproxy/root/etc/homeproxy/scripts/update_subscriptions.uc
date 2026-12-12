@@ -203,8 +203,10 @@ function publish_subscription_changes(lock_fd) {
 		log('Subscription configuration restored and verified after commit or reload failure.');
 		return false;
 	}
-	if (!subscription_fs.unlink(backup))
-		die('subscription applied but recovery cleanup failed; recovery retained');
+	if (!subscription_fs.unlink(backup)) {
+		log('Subscription applied but recovery cleanup failed; recovery retained.');
+		return 4;
+	}
 	return true;
 }
 
@@ -591,6 +593,15 @@ function parse_mihomo_proxy(proxy) {
 	const smux = ('smux' in proxy) ? parse_mihomo_smux(proxy.smux) : {};
 	if (smux === null)
 		return null;
+	// Never interpret an unrecognized TLS request as plaintext.
+	let tls = proxy.tls;
+	if (tls !== null && type(tls) !== 'bool' && proxy.type in
+	    ['http', 'vmess', 'vless', 'socks', 'socks5', 'socks4', 'socks4a']) {
+		if (type(tls) === 'string') tls = lc(trim(tls));
+		if (tls in [1, '1', 'true', 'yes', 'on']) tls = true;
+		else if (tls in [0, '0', 'false', 'no', 'off']) tls = false;
+		else return null;
+	}
 	const tls_sni = proxy.servername || proxy.sni;
 	const tls_fingerprint = proxy['client-fingerprint'] || proxy.fingerprint;
 	const tls_insecure = (proxy['skip-cert-verify'] === true || proxy.insecure === '1' || proxy.allowInsecure === true || proxy.allowInsecure === '1') ? '1'
@@ -635,10 +646,10 @@ function parse_mihomo_proxy(proxy) {
 			vmess_alterid: has_value(proxy.alterId) ? to_string(proxy.alterId) : null,
 			vmess_encrypt: proxy.cipher,
 			packet_encoding: proxy['packet-encoding'],
-			tls: (proxy.tls === true) ? '1' : '0',
+			tls: (tls === true) ? '1' : '0',
 			tls_sni,
 			tls_alpn: normalize_alpn(proxy.alpn),
-			tls_insecure: proxy.tls === true ? parse_vmess_insecure(proxy['skip-cert-verify'],
+			tls_insecure: tls === true ? parse_vmess_insecure(proxy['skip-cert-verify'],
 				proxy.insecure, proxy.allowInsecure) : '0',
 			tls_utls: sing_features.with_utls ? tls_fingerprint : null,
 			tcp_fast_open: (proxy.tfo === true) ? '1' : null
@@ -700,7 +711,7 @@ function parse_mihomo_proxy(proxy) {
 			uuid: proxy.uuid,
 			vless_flow: proxy.flow,
 			packet_encoding: proxy['packet-encoding'],
-			tls: (proxy.tls === true || proxy['reality-opts']) ? '1' : '0',
+			tls: (tls === true || proxy['reality-opts']) ? '1' : '0',
 			tls_sni,
 			tls_alpn: normalize_alpn(proxy.alpn),
 			tls_insecure,
@@ -755,7 +766,7 @@ function parse_mihomo_proxy(proxy) {
 	case 'socks4':
 	case 'socks4a':
 		/* sing-box SOCKS has no TLS transport; never downgrade credentials. */
-		if (proxy.tls === true) {
+		if (tls === true) {
 			log(sprintf('Skipping unsupported SOCKS TLS node: %s.', proxy.name || proxy.server));
 			return null;
 		}
@@ -767,7 +778,7 @@ function parse_mihomo_proxy(proxy) {
 			username: proxy.username,
 			password: proxy.password,
 			socks_version: (proxy.type === 'socks4a') ? '4a' : ((proxy.type === 'socks4') ? '4' : '5'),
-			tls: (proxy.tls === true) ? '1' : '0',
+			tls: '0',
 			tls_sni,
 			tls_insecure,
 			tls_utls: sing_features.with_utls ? tls_fingerprint : null,
@@ -782,7 +793,7 @@ function parse_mihomo_proxy(proxy) {
 			port: to_string(proxy.port),
 			username: proxy.username,
 			password: proxy.password,
-			tls: (proxy.tls === true) ? '1' : '0',
+			tls: (tls === true) ? '1' : '0',
 			tls_sni,
 			tls_insecure,
 			tls_utls: sing_features.with_utls ? tls_fingerprint : null,
@@ -1423,7 +1434,8 @@ function yaml_scalar(text) {
 }
 
 function parse_mihomo_yaml(text) {
-	if (isEmpty(text) || type(text) !== 'string')
+	// Raw and Base64 link lists have no YAML header. Skip the byte-wise scanner.
+	if (type(text) !== 'string' || index(text, 'proxies:') < 0)
 		return null;
 
 	let proxies = [], current = null, stack = [], proxies_indent = null, proxy_item_indent = null;

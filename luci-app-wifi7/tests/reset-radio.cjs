@@ -26,5 +26,28 @@ async function until(f) { for (let i = 0; i < 500 && !f(); i++) await tick(); as
   assert.equal(h.db().committed.radio0.txpower, undefined, 'unrelated save must not reintroduce reverted power');
   assert.equal(h.db().committed.radio1.txpower, '20');
   console.log('PASS failed radio Apply → MLO Reset → unrelated radio Apply');
+  let reverted = 0, failedRead = 0;
+  const rpc = h.mods.request.post;
+  h.mods.request.post = async (url, req) => {
+   const [, obj, method, params] = req.params;
+   if (obj === 'uci' && method === 'revert') reverted++;
+   if (reverted && obj === 'uci' && method === 'get' && params.config === 'wireless') {
+    failedRead++;
+    throw new Error('fixture readback failure');
+   }
+   return rpc(url, req);
+  };
+  h.field('radio0', 'power').value = '25';
+  const reset = h.q('[data-mlo-action="reset"]');
+  reset.click(); await until(() => failedRead && h.notifications.at(-1).type !== 'info');
+  assert.equal(reverted, 1);
+  assert.equal(h.mods.uci.state.values.wireless, undefined, 'native cache was invalidated');
+  assert(h.save.disabled && h.q('[data-mlo-action="apply"]').disabled && reset.disabled,
+   'a confirmed revert without a baseline must block both stale Apply and repeat Reset');
+  assert.match(h.notifications.at(-1).text, /Reload this page/);
+  const before = h.writes().length;
+  for (const button of [h.save, reset, h.q('[data-mlo-action="apply"]')]) button.dispatchEvent(new h.w.Event('click'));
+  await tick(); assert.equal(h.writes().length, before); assert.equal(reverted, 1);
+  console.log('PASS confirmed Reset with failed readback blocks stale writes');
  } finally { h.w.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

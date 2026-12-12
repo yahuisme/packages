@@ -456,12 +456,14 @@ export function renderOutbound(node) {
 	const renderMultiplex = () => {
 		if (node.multiplex !== '1' || !(node.type in ['shadowsocks', 'trojan', 'vless', 'vmess']))
 			return null;
+		const max_connections = strToInt(node.multiplex_max_connections);
+		const min_streams = strToInt(node.multiplex_min_streams);
 		return {
 			enabled: true,
 			protocol: node.multiplex_protocol,
-			max_connections: strToInt(node.multiplex_max_connections),
-			min_streams: strToInt(node.multiplex_min_streams),
-			max_streams: strToInt(node.multiplex_max_streams),
+			max_connections,
+			min_streams,
+			max_streams: (max_connections || min_streams) ? null : strToInt(node.multiplex_max_streams),
 			padding: strToBool(node.multiplex_padding),
 			brutal: (node.multiplex_brutal === '1') ? {
 				enabled: true,
@@ -562,7 +564,7 @@ export function renderOutbound(node) {
 		outbound.password = node.password;
 		outbound.congestion_control = node.tuic_congestion_control;
 		outbound.udp_relay_mode = node.tuic_udp_relay_mode;
-		outbound.udp_over_stream = strToBool(node.tuic_udp_over_stream);
+		outbound.udp_over_stream = node.tuic_udp_relay_mode ? null : strToBool(node.tuic_udp_over_stream);
 		outbound.zero_rtt_handshake = strToBool(node.tuic_enable_zero_rtt);
 		outbound.heartbeat = strToTime(node.tuic_heartbeat);
 		break;

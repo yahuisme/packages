@@ -598,13 +598,9 @@ class Backend(unittest.TestCase):
         wrapper.chmod(0o700)
         self.env.update(NPU_UCI=str(wrapper), REAL_UCI=str(UCI_PATH))
         before = (firewall.read_bytes(), firewall.stat().st_mtime_ns)
-        for target in ['get firewall.@defaults[0].flow_offloading ',
-                       'get firewall.@defaults[0].flow_offloading_hw ',
-                       'get firewall.@defaults[0] ', 'show firewall.@defaults[0] ']:
-            with self.subTest(failure=target):
-                self.env['FAIL_READ'] = target
-                self.assertIsNone(self.call('getFlowOffload')['enabled'])
-                self.assertEqual((firewall.read_bytes(), firewall.stat().st_mtime_ns), before)
+        self.env['FAIL_READ'] = 'show firewall.@defaults[0] '
+        self.assertIsNone(self.call('getFlowOffload')['enabled'])
+        self.assertEqual((firewall.read_bytes(), firewall.stat().st_mtime_ns), before)
         self.env['NPU_UCI'] = str(UCI_PATH)
         # Real UCI drops empty option values, so these are also absent/default-off.
         for content, expected in [("config defaults\n", False),

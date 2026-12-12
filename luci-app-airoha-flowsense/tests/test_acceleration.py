@@ -406,7 +406,30 @@ else:
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.write_stamps(), stamps)
         self.assertEqual(list((self.d / 'tmp').iterdir()), [])
-        self.assertEqual(reads.read_text().splitlines(), ['show', 'get', 'get'])
+        self.assertEqual(reads.read_text().splitlines(), ['show'])
+
+    def test_offload_uses_one_committed_generation(self):
+        self.config.write_text("config defaults\n option flow_offloading '1'\n option flow_offloading_hw '0'\n")
+        replacement = self.d / 'replacement'
+        replacement.write_text("config defaults\n option flow_offloading '0'\n option flow_offloading_hw '1'\n")
+        wrapper = self.d / 'bin/uci'
+        original = self.d / 'bin/real-uci'
+        wrapper.rename(original)
+        self.script('uci', f'''#!/bin/sh
+case "$*" in *"get firewall.@defaults[0].flow_offloading_hw") mv "{replacement}" "{self.config}";; esac
+exec "{original}" "$@"
+''')
+        self.assertIs(self.call()['hardware']['configured'], False, 'neither generation enables both flags')
+
+    def test_offload_rejects_multiline_flags_before_writing(self):
+        for key in ('flow_offloading', 'flow_offloading_hw'):
+            with self.subTest(key=key):
+                self.config.write_text("config defaults\n" + ''.join(
+                    " option %s '%s'\n" % (name, '1\n' if name == key else '1')
+                    for name in ('flow_offloading', 'flow_offloading_hw')))
+                self.assertIsNone(self.call()['hardware']['configured'])
+                self.assertEqual(self.save(hardware=1), {'success': False, 'error': 'read'})
+                self.assertFalse((self.d / 'restarts').exists())
 
     def test_committed_getter_ignores_uci_override(self):
         before = self.config.read_bytes()
@@ -417,22 +440,21 @@ else:
         self.assertEqual(self.config.read_bytes(), before)
         self.assertEqual(list((self.d / 'tmp').iterdir()), [])
 
-    def test_individual_committed_uci_read_failure_stays_unknown(self):
+    def test_failed_committed_snapshot_stays_unknown(self):
         wrapper = (self.d / 'bin/uci').read_text()
         before, stamps = self.snapshot(), self.write_stamps()
-        for key in ('flow_offloading', 'flow_offloading_hw'):
-            with self.subTest(key=key):
-                self.script('uci', wrapper.replace('#!/bin/sh\n',
-                    '#!/bin/sh\ncase "$*" in *"get firewall.@defaults[0].' + key +
-                    '") exit 1;; esac\n', 1))
-                self.assertIsNone(self.call()['hardware']['configured'])
-                self.assertIs(self.call()['hardware']['enabled'], True)
-                for value in (0, 1):
-                    self.assertEqual(self.save(hardware=value), {'success': False, 'error': 'read'})
-                self.assertEqual(self.snapshot(), before)
-                self.assertEqual(self.write_stamps(), stamps)
-                self.assertFalse((self.d / 'restarts').exists())
-                self.assertEqual(list((self.d / 'tmp').iterdir()), [])
+        # Even valid bytes on stdout do not make a failed read trustworthy.
+        self.script('uci', wrapper.replace('#!/bin/sh\n',
+            '#!/bin/sh\ncase "$*" in *"show firewall.@defaults[0]") '
+            '"' + str(TOOLS / 'bin/uci') + '" "$@"; exit 1;; esac\n', 1))
+        self.assertIsNone(self.call()['hardware']['configured'])
+        self.assertIs(self.call()['hardware']['enabled'], True)
+        for value in (0, 1):
+            self.assertEqual(self.save(hardware=value), {'success': False, 'error': 'read'})
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.write_stamps(), stamps)
+        self.assertFalse((self.d / 'restarts').exists())
+        self.assertEqual(list((self.d / 'tmp').iterdir()), [])
         self.script('uci', wrapper)
         self.assertIs(self.call()['hardware']['configured'], True)
 

@@ -233,7 +233,7 @@ return view.extend({
 							mloLoaded = true;
 							node.classList.add('wifi7-mlo-content');
 							mlo.replaceChildren(node);
-							if (activeTab === 2) mloView.resume();
+							if (activeTab === 2) mloView.resume(true);
 							else mloView.pause();
 						}, function() {
 							if (!root.isConnected) return;

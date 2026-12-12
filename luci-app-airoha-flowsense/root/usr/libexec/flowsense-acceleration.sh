@@ -96,30 +96,28 @@ acc_hardware() {
     done
     printf %s "$result"
 }
+# Set acc_hw_config's local flags only for complete quoted fw4 booleans.
+# Multiline flags (including trailing newlines) lack a closing quote here.
+acc_hw_flag() {
+    case "$1" in flow_offloading|flow_offloading_hw) ;; *) return 0;; esac
+    case "$2" in
+        "'1'"|"'on'"|"'true'"|"'yes'")
+            if [ "$1" = flow_offloading ]; then sw=1; else hw=1; fi;;
+        "'0'"|"'off'"|"'false'"|"'no'") :;;
+        *) return 1;;
+    esac
+}
 acc_hw_config() (
     # A normal UCI read includes other sessions' saved deltas and overrides.
     # Use only committed /etc/config bytes and a private empty search path.
-    local sw=0 hw=0 committed section options key value
+    local sw=0 hw=0 committed section
     umask 077
     committed=$(mktemp -d /tmp/flowsense-committed.XXXXXX) || { printf null; return; }
     trap 'rm -rf "$committed"' EXIT
     trap 'exit 1' HUP INT TERM
     section=$(uci -c /etc/config -C "$committed" -t "$committed" -q show firewall.@defaults[0]) || { printf null; return; }
-    options=$(fs_uci_options "$section") || { printf null; return; }
-    # Only confirmed absent options inherit firewall4's false defaults.
-    # A failed get of a present option is unknown, not an empty false value.
-    for key in flow_offloading flow_offloading_hw; do
-        case " $options" in *" $key "*)
-            value=$(uci -c /etc/config -C "$committed" -t "$committed" -q get "firewall.@defaults[0].$key") || { printf null; return; }
-            # Match firewall4's scalar boolean parser; do not guess on invalid data.
-            case "$value" in
-                1|on|true|yes) value=1;;
-                0|off|false|no) value=0;;
-                *) printf null; return;;
-            esac
-            case "$key" in flow_offloading) sw=$value;; *) hw=$value;; esac;;
-        esac
-    done
+    # Read both options from one committed generation, with absent flags off.
+    fs_uci_options "$section" acc_hw_flag || { printf null; return; }
     case "$sw:$hw" in 1:1) printf 1;; *) printf 0;; esac
 )
 acc_and() {

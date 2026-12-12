@@ -16,7 +16,9 @@ fs_target() {
     { n=split($0,a,"."); if(n<1) exit 1; for(i=1;i<=n;i++) if(length(a[i])>63 || a[i] !~ /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/) exit 1 }'
 }
 # UCI show quotes values (including newlines), with escaped apostrophes
-# outside the quotes. Return only actual option keys without decoding values.
+# outside the quotes. Emit keys by default, or pass the key and raw first
+# line of its value to a callback without evaluating any configuration text.
+fs_uci_key() { printf '%s ' "$1"; }
 fs_uci_options() {
     local section line quoted=0 quote="'" backslash='\'
     {
@@ -26,7 +28,9 @@ fs_uci_options() {
         while IFS= read -r line; do
             if [ "$quoted" = 0 ]; then
                 case "$line" in
-                    "$section".*=*) line=${line#"$section".}; printf '%s ' "${line%%=*}";;
+                    "$section".*=*)
+                        line=${line#"$section".}
+                        "${2:-fs_uci_key}" "${line%%=*}" "${line#*=}" || return 1;;
                     *) return 1;;
                 esac
             fi

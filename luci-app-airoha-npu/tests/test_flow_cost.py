@@ -93,12 +93,8 @@ class FlowCostTest(unittest.TestCase):
         # Private temp suffix varies, so inspect the last command/target instead.
         wrapper.write_text(wrapper.read_text().replace('[ "$*" = "$FAIL_ARGS" ]',
                            '[ "${8} ${9}" = "$FAIL_ARGS" ]'))
-        for target in ['get firewall.@defaults[0]', 'show firewall.@defaults[0]',
-                       'get firewall.@defaults[0].flow_offloading',
-                       'get firewall.@defaults[0].flow_offloading_hw']:
-            with self.subTest(failure=target):
-                self.env['FAIL_ARGS'] = target
-                self.compare(None)
+        self.env['FAIL_ARGS'] = 'show firewall.@defaults[0]'
+        self.compare(None)
 
     def test_unrelated_option_value_is_not_an_offload_key(self):
         for name in ('', " 'global'"):
@@ -118,14 +114,28 @@ class FlowCostTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIs(json.loads(result.stdout)['enabled'], expected)
 
+    def test_one_committed_snapshot(self):
+        # Neither generation enables both flags. Swap after the first read
+        # that can supply the software flag to a multi-get implementation.
+        self.firewall.write_text("config defaults\n option flow_offloading '1'\n option flow_offloading_hw '0'\n")
+        replacement = self.config / 'next'
+        replacement.write_text("config defaults\n option flow_offloading '0'\n option flow_offloading_hw '1'\n")
+        wrapper = self.d / 'uci-swap'
+        wrapper.write_text('#!/bin/sh\n"$REAL_UCI" "$@" || exit 1\n'
+                           'case "$*" in *"get firewall.@defaults[0].flow_offloading") mv "$NEXT" "$CURRENT";; esac\n')
+        wrapper.chmod(0o700)
+        self.env.update(NPU_UCI=str(wrapper), REAL_UCI=self.uci, NEXT=str(replacement), CURRENT=str(self.firewall))
+        self.assertIs(json.loads(self.run_getter('after').stdout)['enabled'], False)
+
     def test_firewall_boolean_aliases(self):
         for sw, hw, enabled in [('on','yes',True), ('true','1',True), ('off','true',False),
-                                 ('yes','no',False), ('true','false',False), ('unknown','yes',None)]:
+                                 ('yes','no',False), ('true','false',False), ('unknown','yes',None),
+                                 ('1\n','yes',None), ('yes','0\n',None)]:
             with self.subTest(sw=sw, hw=hw):
                 self.firewall.write_text(f"config defaults\n option flow_offloading '{sw}'\n option flow_offloading_hw '{hw}'\n")
                 self.assertIs(json.loads(self.run_getter('after').stdout)['enabled'], enabled)
 
-    def test_four_uci_execs_without_forwarding_subshells(self):
+    def test_single_uci_snapshot_without_forwarding_subshells(self):
         self.firewall.write_text("config defaults\n option flow_offloading '1'\n option flow_offloading_hw '1'\n")
         before = (self.firewall.read_bytes(), self.firewall.stat().st_mtime_ns)
         results = {}
@@ -144,12 +154,12 @@ class FlowCostTest(unittest.TestCase):
         self.assertEqual(results['before']['stdout'], results['after']['stdout'])
         self.assertEqual(results['after']['stdout'], '{"enabled":true}\n')
         self.assertEqual(results['before']['uci_execve'], 4, results)
-        self.assertEqual(results['after']['uci_execve'], 4, results)
-        self.assertEqual(results['before']['execve'], results['after']['execve'], results)
+        self.assertEqual(results['after']['uci_execve'], 1, results)
+        self.assertLess(results['after']['execve'], results['before']['execve'], results)
         self.assertEqual((self.firewall.read_bytes(), self.firewall.stat().st_mtime_ns), before)
         self.assertEqual(list((self.d / 'tmp').iterdir()), [])
         print('NPU accounting:', json.dumps(results, sort_keys=True))
-        self.assertEqual(results['after']['created_processes'], results['before']['created_processes'] - 4, results)
+        self.assertEqual(results['after']['created_processes'], results['before']['created_processes'] - 7, results)
 
 
 if __name__ == '__main__':

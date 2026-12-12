@@ -5,6 +5,31 @@ from client_generator_fixture import ClientGenerator
 
 
 class ShadowsocksUotGeneration(unittest.TestCase):
+    def test_retained_stream_options_follow_active_selectors_in_client_and_probe(self):
+        from test_mihomo_bandwidth import latency_config
+        with ClientGenerator() as fixture:
+            node = fixture.sections['node1']
+            node.update(type='shadowsocks', shadowsocks_encrypt_method='aes-128-gcm', password='fixture',
+                        multiplex='1', multiplex_max_streams='9')
+            def outputs():
+                for cfg in (fixture.generate(), latency_config(fixture, [node])):
+                    yield next(o for o in cfg['outbounds'] if o['type'] == node['type'])
+            for key in ('multiplex_max_connections', 'multiplex_min_streams'):
+                for value in ('3', '0', ''):
+                    with self.subTest(key=key, value=value):
+                        node[key] = value
+                        for out in outputs():
+                            mux = out['multiplex']
+                            self.assertEqual(mux.get(key.removeprefix('multiplex_')), 3 if value == '3' else None)
+                            self.assertEqual(mux.get('max_streams'), None if value == '3' else 9)
+            node.update(type='tuic', uuid='11111111-1111-4111-8111-111111111111', tls='1', tuic_udp_over_stream='1')
+            for mode in ('native', 'quic', ''):
+                with self.subTest(mode=mode):
+                    node['tuic_udp_relay_mode'] = mode
+                    for out in outputs():
+                        self.assertEqual(out.get('udp_relay_mode'), mode or None)
+                        self.assertEqual(out.get('udp_over_stream'), None if mode else True)
+
     def test_multiplex_suppresses_stale_uot(self):
         with ClientGenerator() as fixture:
             fixture.sections['node1'].update({

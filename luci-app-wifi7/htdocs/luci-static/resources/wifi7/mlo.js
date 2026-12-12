@@ -197,9 +197,9 @@ return baseclass.extend({
 		mloActive = false;
 	},
 
-	resume: function() {
+	resume: function(initial) {
 		mloActive = true;
-		return mloRefresh ? mloRefresh() : Promise.resolve();
+		return mloRefresh ? mloRefresh(initial) : Promise.resolve();
 	},
 
 	render: function(data, operation) {
@@ -294,8 +294,13 @@ return baseclass.extend({
 			if (!operation.acquire()) return;
 			return Promise.resolve().then(function() {
 				if (operation.refreshApplied) return operation.refreshApplied();
-				if (reset) return revertWireless('wireless').then(function() { return reloadConfiguration(operation.wirelessReverted); }).then(function() {
-					ui.addNotification(null, E('p', {}, _('Wireless changes reset; radio drafts were discarded.')), 'info');
+				if (reset) return revertWireless('wireless').then(function() {
+					// After revert, stale controls must not write against an unloaded map.
+					return reloadConfiguration(operation.wirelessReverted).then(function() {
+						ui.addNotification(null, E('p', {}, _('Wireless changes reset; radio drafts were discarded.')), 'info');
+					}, function(error) {
+						stagingNeedsReview(null, _('Failed to update configuration: %s').format(telemetry.errorText(error)) + ' ' + _('Reload this page and review pending changes before applying.'));
+					});
 				});
 				return map.save().then(function() { return uci.apply(); }).then(function() {
 					operation.refreshApplied = function() {
@@ -579,7 +584,7 @@ return baseclass.extend({
 		return map.render().then(function(nodes) {
 			if (operation.isConnected && !operation.isConnected()) return nodes;
 			let seen = false;
-			refresh = function() {
+			refresh = function(initial) {
 				if (!nodes.isConnected) {
 					// Ticks may fire between render and mount; only a node that was
 					// mounted once can be considered detached.
@@ -590,7 +595,8 @@ return baseclass.extend({
 					return Promise.resolve();
 				}
 				seen = true;
-				if (!mloActive || document.visibilityState === 'hidden')
+				// Reuse a successful first paint, not a failed read or a tab reentry.
+				if ((initial === true && !runtime.unknown) || !mloActive || document.visibilityState === 'hidden')
 					return Promise.resolve();
 				if (inflight)
 					return inflight;

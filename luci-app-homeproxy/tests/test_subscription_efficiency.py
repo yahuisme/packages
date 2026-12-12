@@ -77,6 +77,21 @@ try {
                 self.assertEqual(row['after']['parses'], 1)
         self.assertEqual(results[0]['before']['parses'], 2)
 
+    def test_non_yaml_input_avoids_per_line_yaml_scanning(self):
+        updater = (BASE / 'update_subscriptions.uc').read_text()
+        parser = updater[updater.index('function yaml_split_flow'):updater.index('function connection_key')]
+        parser = parser.replace('function yaml_strip_comment(text) {', 'function yaml_strip_comment(text) { scans++;')
+        raw = '\n'.join(f'trojan://secret@example.com:443#Node{i}' for i in range(128))
+        yaml = 'mode: rule\r\n  proxies: # header\r\n    - name: kept\r\n'
+        inputs = [raw, base64.b64encode(raw.encode()).decode(), yaml]
+        source = PREAMBLE + 'let scans = 0;\n' + parser + '\nlet results = []; for (let text in ' + json.dumps(inputs) + ''') {
+ scans = 0; let nodes = parse_mihomo_yaml(text); push(results, {nodes, scans});
+} print(sprintf('%J', results));'''
+        rows = self.run_ucode('yaml-scans', source)
+        self.assertEqual(rows[2]['nodes'], [{'name': 'kept', 'nodetype': 'mihomo'}])
+        self.assertGreater(rows[2]['scans'], 0)
+        self.assertEqual(rows[:2], [{'nodes': None, 'scans': 0}] * 2)
+
     def test_cleaner_preserves_values_without_discarded_map_arrays(self):
         helper = (BASE / 'homeproxy.uc').read_text()
         cleaner = helper[helper.index('export function removeBlankAttrs'):helper.index('export function validateHostname')].replace('export function', 'function')

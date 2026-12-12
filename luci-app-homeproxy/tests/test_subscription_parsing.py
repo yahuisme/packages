@@ -148,6 +148,18 @@ print(sprintf('%J', { calls, valid: length(filter(nodes, (node) => node?.port ==
             with self.subTest(payload=payload):
                 self.assertIsNone(self.parse('parse_mihomo_yaml('+json.dumps(payload)+')'))
 
+    def test_mihomo_tls_flags_are_explicit(self):
+        for kind in ('http', 'vmess', 'vless', 'socks5'):
+            for flag, expected in [('TRUE', '1'), ('off', '0'), (False, '0'), ('invalid', None)]:
+                with self.subTest(kind=kind, flag=flag):
+                    proxy = dict(nodetype='mihomo', type=kind, server='example.com', port=443,
+                                 uuid='11111111-1111-4111-8111-111111111111', tls=flag)
+                    node = self.parse('parse_uri(' + json.dumps(proxy) + ')')
+                    if expected is None or (kind == 'socks5' and expected == '1'):
+                        self.assertIsNone(node)
+                    else:
+                        self.assertEqual(node['tls'], expected)
+
     def test_mihomo_tls_socks_is_rejected_without_downgrade(self):
         for kind in ('socks', 'socks5', 'socks4', 'socks4a'):
             proxy = {'nodetype': 'mihomo', 'type': kind, 'name': 'secure',
