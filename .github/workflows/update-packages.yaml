@@ -2,8 +2,8 @@ name: Update Packages
 
 on:
   schedule:
-    # 每天香港时间 02:15 (UTC 前一天 18:15)
-    - cron: '15 18 * * *'
+    # 每天香港时间 02:00 (UTC 前一天 18:00)
+    - cron: '0 18 * * *'
   workflow_dispatch:
 
 permissions:
