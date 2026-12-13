@@ -90,6 +90,10 @@ return view.extend({
 		function accelerationReadable() {
 			return accelerationKeys.every(function(key) { return accelerationState[key].supported === false || editable(key); });
 		}
+		function readable(pending) {
+			return (pending.enabled === -1 || !!monitorState) &&
+				accelerationKeys.every(function(key) { return pending[key] === -1 || editable(key); });
+		}
 		function lockAcceleration() {
 			accelerationKeys.forEach(function(key) { accelerationInputs[key].disabled = accelerationSaving || !settingsReady || !L.hasViewPermission() || !editable(key); });
 			target.disabled = enabled.disabled = accelerationSaving || !settingsReady || !L.hasViewPermission() || !monitorState;
@@ -166,7 +170,7 @@ return view.extend({
 		};
 		self.saveSettings = function(apply) {
 			if (!root.isConnected || !L.hasViewPermission() || settingsBusy() || !settingsReady) return Promise.resolve();
-			if (baseline && (accelerationKeys.some(function(key) { return baseline[key] !== -1 && !editable(key); }) || baseline.enabled !== -1 && !monitorState)) {
+			if (baseline && !readable(baseline)) {
 				ui.addNotification(null, E('p', {}, _('Unable to verify saved settings.')), 'error');
 				return Promise.resolve();
 			}
@@ -229,8 +233,8 @@ return view.extend({
 						// Don't let another click replace a pending record we could not read.
 						settingsReady = !!(data[1] && data[1].success === true);
 						baseline = settingsReady ? remaining(data[1].pending) : null;
-						var refreshed = settingsReady && !!data[0];
 						paintAcceleration(data[0], true); paint(data[1]);
+						var refreshed = settingsReady && !!data[0] && readable(desired);
 						var accOK = accelerationKeys.every(function(key) { return desired[key] === -1 || editable(key) && accelerationState[key].configured === !!desired[key] && accelerationState[key].enabled === !!desired[key]; });
 						var monOK = desired.enabled === -1 || monitorState && monitorState.target === desired.target && monitorState.enabled === !!desired.enabled;
 						if (checkpoint) {

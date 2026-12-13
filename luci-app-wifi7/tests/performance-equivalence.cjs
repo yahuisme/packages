@@ -10,11 +10,20 @@ function baselineSources(root) {
   const target = relative.startsWith('htdocs/') ? path.join(resources, relative.slice('htdocs/luci-static/resources/'.length)) : path.join(root, relative);
   let source = cp.execFileSync('git', ['show', BASELINE_COMMIT + ':luci-app-wifi7/' + relative], {cwd: path.join(__dirname, '../..')});
   if (relative.endsWith('/wifi7/mlo.js')) {
-   // Carry only the authorized empty-radio bug fix into the immutable oracle.
-   // Keep its intentionally expensive full-overview refresh for cost comparison.
+   // Match the empty-radio fix and reuse a successful first load, while
+   // retaining the historical overview allocation cost and every later poll.
    const old = "let radioText = devices.length ? E('span', { class: 'mlo-overview-radios' }, devices.map(device => E('span', {}, radiosByName[device] ? radioLabel(radiosByName[device], true) : [ device ]))) : _('None');";
    const fixed = "let radioText = E('span', { class: 'mlo-overview-radios' }, devices.length ? devices.map(device => E('span', {}, radiosByName[device] ? radioLabel(radiosByName[device], true) : [ device ])) : _('None'));";
-   const text = source.toString();
+   let text = source.toString();
+   for (const [before, after] of [
+    ['resume: function()', 'resume: function(initial)'],
+    ['mloRefresh ? mloRefresh()', 'mloRefresh ? mloRefresh(initial)'],
+    ['refresh = function()', 'refresh = function(initial)'],
+    ['if (!mloActive ||', 'if ((initial === true && !runtime.unknown) || !mloActive ||']
+   ]) {
+    assert.equal(text.split(before).length, 2, 'baseline mount correction must match exactly once: ' + before);
+    text = text.replace(before, after);
+   }
    assert.equal(text.split(old).length, 2, 'baseline empty-radio correction must match exactly once');
    source = Buffer.from(text.replace(old, fixed));
   }
@@ -27,6 +36,7 @@ function baselineSources(root) {
    for (const [before, after] of [
     ['first.standard', "entries.slice().sort(function(a, b) { return (String(b.standard).match(/([0-9]+)\\s*MHz/) || [0, 0])[1] - (String(a.standard).match(/([0-9]+)\\s*MHz/) || [0, 0])[1]; })[0].standard"],
     ["_('%d client associations').format(keys.length)", "(keys.length === 1 ? _('1 client') : _('%d clients').format(keys.length))"],
+    ['if (activeTab === 2) mloView.resume();', 'if (activeTab === 2) mloView.resume(true);'],
     ['.wifi7-map .wifi7-info-value .cbi-button,', ''],
     ["mbits.toFixed(1) + ' Mbit/s'", "mbits.toFixed(1).replace(/\\.0$/, '') + ' Mbit/s'"],
     ['function channelSelect(id, result, radio) {', 'function channelSelect(id, result, radio, reportChoices) {'],

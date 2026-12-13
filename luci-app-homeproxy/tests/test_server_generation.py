@@ -24,19 +24,25 @@ class ServerGeneration(unittest.TestCase):
                          'shadowsocks', 'socks', 'trojan', 'tuic', 'vless', 'vmess']
             cases = [(protocol, '') for protocol in protocols]
             cases += [('vmess', transport) for transport in ['grpc', 'http', 'httpupgrade', 'ws', 'quic']]
-            for protocol, transport in cases:
-                with self.subTest(protocol=protocol, transport=transport):
+            variants = [(*case, '20', '30') for case in cases]
+            variants += [('hysteria2', '', up, down) for up, down in [('', ''), ('0', ''), ('', '0'), ('0', '0')]]
+            for protocol, transport, up, down in variants:
+                with self.subTest(protocol=protocol, transport=transport, up=up, down=down):
                     server = {'.type': 'server', '.name': 'fixture', 'enabled': '1',
                               'type': protocol, 'address': '127.0.0.1', 'port': '15443',
                               'password': 'fixture-password',
                               'uuid': '11111111-1111-4111-8111-111111111111',
-                              'hysteria_up_mbps': '20', 'hysteria_down_mbps': '30',
+                              'hysteria_ignore_client_bandwidth': '1',
                               'hysteria_obfs_password': 'retained-obfs-secret',
                               'hysteria_masquerade': 'https://fixture.invalid/',
                               'shadowsocks_encrypt_method': 'aes-128-gcm', 'tls': '1',
                               'tls_cert_path': str(cert), 'tls_key_path': str(key),
                               'transport': transport, 'grpc_servicename': 'fixture',
                               'http_path': '/fixture', 'ws_path': '/fixture'}
+                    if up:
+                        server['hysteria_up_mbps'] = up
+                    if down:
+                        server['hysteria_down_mbps'] = down
                     data = {'server': {'.type': 'homeproxy', 'log_level': 'warn'}, 'fixture': server}
                     uci = fixture.root / 'server-uci.uc'
                     uci.write_text('const data=' + json.dumps(data) + ''';
@@ -62,6 +68,10 @@ export function cursor() { return {
                     self.assertEqual(inbound['listen_port'], 15443)
                     if protocol == 'hysteria2':
                         self.assertEqual(inbound['masquerade'], server['hysteria_masquerade'])
+                        if up or down:
+                            self.assertNotIn('ignore_client_bandwidth', inbound)
+                        else:
+                            self.assertIs(inbound['ignore_client_bandwidth'], True)
                     else:
                         self.assertNotIn('masquerade', inbound)
                     if transport:

@@ -184,7 +184,7 @@ function getConnectionStatus() {
 			finish({});
 		}, connectionTestTimeout);
 		// A display timeout does not cancel the RPC or release its lock.
-		Promise.resolve().then(() => callConnStat('all')).catch(() => ({})).then((result) => {
+		return Promise.resolve().then(() => callConnStat('all')).catch(() => ({})).then((result) => {
 			if (!timedOut)
 				finish(result);
 		}).finally(() => {

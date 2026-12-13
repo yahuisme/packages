@@ -89,14 +89,19 @@ const watchdog = setTimeout(() => { console.error('subscription group UI stalled
   } finally { h.w.close(); }
   const n = await pageBoot('node');
   try {
-    n.mods.uci.set('homeproxy', 'subscription', 'subscription_url',
-      'https://example.invalid/sub#' + encodeURIComponent('Scalar 中文🚀'));
+    const scalar = 'https://example.invalid/sub#Scalar 中文🚀';
+    n.mods.uci.set('homeproxy', 'subscription', 'subscription_url', scalar);
     n.root().remove();
     await tick();
     const root = await n.app.render(['homeproxy', await n.mods.homeproxy.getBuiltinFeatures()]);
     n.w.document.querySelector('#view').append(root);
     await tick();
     assert(root.querySelector('.hp-node-source select').textContent.includes('Scalar 中文🚀'), 'node sources accept a scalar subscription URL');
+    const map = n.mods.dom.findClassInstance(root.querySelector('#cbi-homeproxy'));
+    const links = map.lookupOption('subscription_url', 'subscription')[0];
+    assert.deepEqual(Array.from(links.formvalue('subscription')), [scalar], 'spaces in a legacy scalar name do not start a second URL');
+    await links.parse('subscription');
+    assert.equal(String(n.mods.uci.get('homeproxy', 'subscription', 'subscription_url')), scalar);
     console.log('PASS native node view uses shared group parser for scalar Unicode subscription URLs');
   } finally { n.w.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(watchdog));

@@ -167,10 +167,12 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    const frequency = map.lookupOption('frequency', 'cpu')[0];
    const writes = () => calls.filter(c => /^(save|apply)/.test(c[0])).length;
    const turn = () => new Promise(resolve => setImmediate(resolve));
-   for (const event of ['saveSettings', 'getSettings', 'applySettings', 'getStatus']) {
+   for (const event of ['saveSettings', 'getSettings', 'applySettings', 'getStatus', 'conflict']) {
     governor.getUIElement('cpu').setValue('schedutil');
     frequency.getUIElement('cpu').setValue('800000');
     fault = {method: event, transport: true, afterWrite: /^(save|apply)/.test(event)};
+    // A busy Apply can mean another writer replaced the verified pending pair.
+    if (event === 'conflict') fault = {method:'applySettings',code:'busy'};
     const task = event === 'saveSettings' || event === 'getSettings' ? map.save() : app.handleSaveApply();
     if (event === 'getStatus') {
      await task;

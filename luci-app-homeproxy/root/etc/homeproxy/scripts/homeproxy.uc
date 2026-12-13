@@ -499,11 +499,13 @@ export function renderOutbound(node) {
 		break;
 	case 'hysteria':
 	case 'hysteria2':
-		outbound.server_ports = node.hysteria_hopping_port;
-		outbound.hop_interval = strToTime(node.hysteria_hop_interval);
-		if (node.type === 'hysteria2' && !isEmpty(node.hysteria_hopping_port) && !isEmpty(node.hysteria_hop_interval_max)) {
-			outbound.hop_interval = strToTime(node.hysteria_hop_interval || '30');
-			outbound.hop_interval_max = strToTime(node.hysteria_hop_interval_max);
+		if (!isEmpty(node.hysteria_hopping_port)) {
+			outbound.server_ports = node.hysteria_hopping_port;
+			outbound.hop_interval = strToTime(node.hysteria_hop_interval);
+			if (node.type === 'hysteria2' && !isEmpty(node.hysteria_hop_interval_max)) {
+				outbound.hop_interval = strToTime(node.hysteria_hop_interval || '30');
+				outbound.hop_interval_max = strToTime(node.hysteria_hop_interval_max);
+			}
 		}
 		outbound.up_mbps = strToInt(node.hysteria_up_mbps);
 		outbound.down_mbps = strToInt(node.hysteria_down_mbps);
@@ -527,7 +529,7 @@ export function renderOutbound(node) {
 		outbound.password = node.password;
 		// Older manual imports may have stored the SIP003 alias verbatim.
 		outbound.plugin = node.shadowsocks_plugin === 'simple-obfs' ? 'obfs-local' : node.shadowsocks_plugin;
-		outbound.plugin_opts = node.shadowsocks_plugin_opts;
+		outbound.plugin_opts = outbound.plugin ? node.shadowsocks_plugin_opts : null;
 		outbound.udp_over_tcp = (node.udp_over_tcp === '1' && node.multiplex !== '1') ? {
 			enabled: true,
 			version: strToInt(node.udp_over_tcp_version)

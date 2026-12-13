@@ -90,6 +90,15 @@ source+=`(async()=>{
  assert.equal(notification.textContent,w._('Settings saved and applied.'));
  console.log('PASS newly verified Save survives old completion mask and read-only refresh'+(errorTest?' Chinese':''));
  if(!process.env.MONITOR_RPC) {
+  // Pending is readable, but failed probe readback must still offer a way to retry.
+  edit('target','missing-monitor.example');failure='monitor';overviewError=true;
+  await mods.app.handleSaveApply();
+  assert(input('target').disabled && staged.target==='missing-monitor.example');
+  const readMonitor=notification.querySelector('button');assert(readMonitor,'missing monitor after failed Apply needs read-only recovery');
+  overviewError=false;failure='';const start=calls.length;readMonitor.click();await settle();await settle();
+  assert.deepEqual(calls.slice(start),['getSettings','getAcceleration']);
+  assert.equal(input('target').value,'missing-monitor.example');assert(!input('target').disabled);
+  await mods.app.handleSaveApply();assert.equal(staged,null);
   // Successful groups are cleared even when the independent pending read fails.
   edit('target','partial-refresh.example');input('hardware').checked=true;input('hardware').dispatchEvent(new w.Event('change'));
   failure='monitor';injected={method:'getSettings',skip:2,transport:true};await mods.app.handleSaveApply();

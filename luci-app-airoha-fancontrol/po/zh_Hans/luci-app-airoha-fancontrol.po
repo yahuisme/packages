@@ -10,6 +10,9 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
+msgid "Another operation is in progress. Retry later."
+msgstr "另一项操作正在进行，请稍后重试"
+
 msgid "10G LAN"
 msgstr "10G LAN"
 
@@ -56,7 +59,7 @@ msgid "Configured Curve"
 msgstr "配置曲线"
 
 msgid "Configured mode differs from hardware"
-msgstr "配置模式与硬件状态不一致"
+msgstr "硬件模式与配置不符"
 
 msgid "Control Mode"
 msgstr "风扇控制模式"

@@ -168,7 +168,8 @@ uci.foreach(uciconfig, uciserver, (cfg) => {
 			user.auth_str = (cfg.hysteria_auth_type === 'string') ? cfg.hysteria_auth_payload : null;
 		} else {
 			inbound.masquerade = cfg.hysteria_masquerade;
-			inbound.ignore_client_bandwidth = strToBool(cfg.hysteria_ignore_client_bandwidth);
+			if (isEmpty(cfg.hysteria_up_mbps) && isEmpty(cfg.hysteria_down_mbps))
+				inbound.ignore_client_bandwidth = strToBool(cfg.hysteria_ignore_client_bandwidth);
 			user.password = cfg.password;
 		}
 		break;

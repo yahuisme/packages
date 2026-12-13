@@ -14,6 +14,12 @@ class ShadowsocksUotGeneration(unittest.TestCase):
             def outputs():
                 for cfg in (fixture.generate(), latency_config(fixture, [node])):
                     yield next(o for o in cfg['outbounds'] if o['type'] == node['type'])
+            node['shadowsocks_plugin_opts'] = 'obfs=http'
+            for plugin in ('obfs-local', ''):
+                with self.subTest(plugin=plugin):
+                    node['shadowsocks_plugin'] = plugin
+                    for out in outputs():
+                        self.assertEqual(out.get('plugin_opts'), 'obfs=http' if plugin else None)
             for key in ('multiplex_max_connections', 'multiplex_min_streams'):
                 for value in ('3', '0', ''):
                     with self.subTest(key=key, value=value):
@@ -29,6 +35,13 @@ class ShadowsocksUotGeneration(unittest.TestCase):
                     for out in outputs():
                         self.assertEqual(out.get('udp_relay_mode'), mode or None)
                         self.assertEqual(out.get('udp_over_stream'), None if mode else True)
+            node.update(type='hysteria2', hysteria_hop_interval='45', hysteria_hop_interval_max='60')
+            for ports in (['5000:5010'], []):
+                with self.subTest(ports=ports):
+                    node['hysteria_hopping_port'] = ports
+                    for out in outputs():
+                        self.assertEqual(out.get('hop_interval'), '45s' if ports else None)
+                        self.assertEqual(out.get('hop_interval_max'), '60s' if ports else None)
 
     def test_multiplex_suppresses_stale_uot(self):
         with ClientGenerator() as fixture:

@@ -204,8 +204,9 @@ return view.extend({
 				if (!result || result.result !== 'ok') fail(result && result.error);
 				return result;
 			}
-			function checkWrite(result) {
-				// Structured errors differ from lost or malformed replies.
+			function checkWrite(result, isApply) {
+				// A busy Apply may mean another session replaced the verified pair.
+				if (isApply && result && result.error === 'busy') fail('busy');
 				if (result && typeof result.error === 'string' && result.error &&
 				    result.error !== 'rollback_failed' && result.result !== 'ok') needsRefresh = false;
 				return checked(result);
@@ -225,7 +226,8 @@ return view.extend({
 				if (apply !== true) return;
 				if (!L.hasViewPermission()) fail('unavailable');
 				needsRefresh = true;
-				return applySettings(JSON.stringify(desired)).then(checkWrite).then(function() {
+				return applySettings(JSON.stringify(desired)).then(function(result) {
+					checkWrite(result, true);
 					// The backend already verified both writes. A later status read
 					// cannot turn that confirmed Apply into a failed transaction.
 					status = null;

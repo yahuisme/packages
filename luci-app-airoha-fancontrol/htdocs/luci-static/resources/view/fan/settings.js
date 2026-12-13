@@ -177,10 +177,24 @@ return view.extend({
 			}
 			return parse.call(this);
 		};
-		var save = map.save;
-		map.save = function(cb, silent) {
+		// LuCI disables only the clicked action. Reject overlapping saves so
+		// the native Save & Apply chain cannot apply a pending Save.
+		var saving = false, save = map.save, reset = map.reset;
+		function busy() {
+			var message = _('Another operation is in progress. Retry later.');
+			ui.addNotification(null, E('p', {}, [message]), 'warning');
+			return message;
+		}
+		map.reset = function() {
+			if (saving) { busy(); return Promise.resolve(); }
+			return reset.call(this);
+		};
+		map.save = async function(cb, silent) {
+			if (saving) throw new Error(busy());
+			saving = true;
 			// Own only this map's error dialog; keep native validation and rejection.
-			return save.call(this, cb, true).catch(function(error) {
+			try { return await save.call(this, cb, true); }
+			catch (error) {
 				if (!silent) ui.showModal(_('Save error'), [
 					E('p', {}, [ _('An error occurred while saving the form:') ]),
 					E('p', {}, [ E('em', { 'style': 'white-space:pre-wrap' }, [ error.message ]) ]),
@@ -189,7 +203,8 @@ return view.extend({
 					])
 				], 'fan-settings-modal');
 				throw error;
-			});
+			}
+			finally { saving = false; }
 		};
 		var settings = map.section(form.NamedSection, 'settings', 'fancontrol', _('Control Mode'));
 		settings.anonymous = true;

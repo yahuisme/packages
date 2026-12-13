@@ -2309,6 +2309,7 @@ return view.extend({
 				E('style', {}, [
 					'#modal_overlay > .hp-node-modal { max-width: 100%; }' +
 					'.hp-node-list { max-width: 100%; overflow-x: auto; }' +
+					'@media(min-width:768px){.hp-node-list table.cbi-section-table{min-width:48rem}}' +
 					'#cbi-homeproxy-subscription{container-type:inline-size;container-name:hp-form}' +
 					'#cbi-homeproxy-subscription [data-tab="subscription"] .cbi-value-description{margin-top:8px;line-height:1.5}' +
 					'#cbi-homeproxy-subscription .hp-cron-fields{display:flex;flex-wrap:wrap;gap:4px 8px}' +

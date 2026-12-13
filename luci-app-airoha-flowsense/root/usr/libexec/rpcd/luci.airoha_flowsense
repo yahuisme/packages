@@ -61,8 +61,8 @@ get_interfaces() {
 }
 
 get_jitter() {
-    local file=/var/run/npu-jitter.json stamp now last deviation samples received loss target key type
-    [ -r "$file" ] || { printf null; return; }
+    local file=/var/run/npu-jitter.json stamp now=$1 last deviation samples received loss target key type
+    [ "$now" != null ] && [ -r "$file" ] || { printf null; return; }
     . /usr/share/libubox/jshn.sh
     # One parse of one published sample, never a mix of successive windows.
     json_load "$(cat "$file" 2>/dev/null)" >/dev/null 2>&1 || { printf null; return; }
@@ -71,7 +71,6 @@ get_jitter() {
         case "$type" in string|int|double) ;; *) json_add_null "$key";; esac
     done
     json_get_var stamp timestamp
-    now=$(date +%s)
     fs_uint "$stamp" && [ "$stamp" -le "$now" ] && [ "$((now-stamp))" -le 20 ] || { printf null; return; }
     json_get_var target target; fs_target "$target" || target=unknown
     json_get_var last last_ping
@@ -110,7 +109,8 @@ get_monitor() (
 
 get_overview() {
     local now uptime whole fraction
-    now=$(date +%s)
+    # Use the same clock sample for the response and probe freshness.
+    now=$(date +%s) && fs_uint "$now" || now=null
     read -r uptime _ < /proc/uptime 2>/dev/null || uptime=null
     whole=${uptime%%.*}; fraction=${uptime#*.}
     # Keep the rest of the snapshot usable when procfs is unavailable or invalid.
@@ -121,7 +121,7 @@ get_overview() {
     # Keep the full response for existing RPC callers; Status needs only telemetry.
     if [ "${1:-}" != telemetry ]; then printf ',"monitor":'; get_monitor; fi
     printf ',"jitter":'
-    get_jitter; printf ',"interfaces":'; get_interfaces; printf '}'
+    get_jitter "$now"; printf ',"interfaces":'; get_interfaces; printf '}'
 }
 
 # The public legacy setter and staged Apply serialize the complete transaction.

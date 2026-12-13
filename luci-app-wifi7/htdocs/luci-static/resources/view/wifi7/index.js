@@ -217,7 +217,7 @@ return view.extend({
 			panes[i].style.display = i ? 'none' : '';
 			nav.appendChild(E('li', { 'class': i ? 'cbi-tab-disabled' : 'cbi-tab' }, E('a', { href: '#', click: function(ev) {
 				ev.preventDefault();
-				if (i === 3 && activeTab === i) return;
+				if (activeTab === i && (i === 3 || (i === 2 && mloLoaded))) return;
 				activeTab = i;
 				if (i === 2) {
 					if (mloLoaded)
@@ -441,8 +441,11 @@ return view.extend({
 					measurement(Object.assign({}, ni, { width: htwidth ? htwidth[1] + ' MHz' : null }, dev));
 					Object.keys(dev.links || {}).forEach(function(lid) { measurement(dev.links[lid]); });
 					(parsed.surveys[iface] || []).forEach(function(s) {
-						var key = iface + ':' + s.frequency, r = radioFor(iface, s.frequency);
-						if (r) stats[r].util = telemetry.delta(s, previous[key]);
+						var r = radioFor(iface, s.frequency);
+						if (!r) return;
+						// A reused interface name can move between same-band radios.
+						var key = r + '/' + iface + ':' + s.frequency;
+						stats[r].util = telemetry.delta(s, previous[key]);
 						nextPrevious[key] = s;
 					});
 					if (clientsSkipped) return;

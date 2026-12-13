@@ -7,6 +7,11 @@ async function until(check) { const end=performance.now()+3000; while(!check()) 
  const h=await boot();
  try {
   await h.settle({results:[]});
+  h.button('Test all').click();await tick();
+  assert.equal(h.pending.length,1);
+  assert(h.button('Test all').disabled,'manual test stays disabled until RPC settles');
+  await h.settle({results:[]});
+  assert(!h.button('Test all').disabled);
   for(const button of h.root().querySelectorAll('button'))assert.equal(button.type,'button','status actions must not submit a containing form');
   assert.equal(h.root().querySelectorAll('textarea').length,1,'one selected-source log viewer');
   const source=()=>h.root().querySelector('select[aria-label="Log source"]');

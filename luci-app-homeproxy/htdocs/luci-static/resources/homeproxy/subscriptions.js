@@ -173,7 +173,9 @@ const LinkList = ui.DynamicList.extend({
 
 return baseclass.extend({ URLList: form.DynamicList.extend({
 	renderWidget(section_id, option_index, cfgvalue) {
-		const widget = new LinkList(L.toArray(cfgvalue != null ? cfgvalue : this.default), null, {
+		// L.toArray splits scalar values on whitespace, including spaces in group names.
+		const value = cfgvalue ?? this.default;
+		const widget = new LinkList(Array.isArray(value) ? value : (value ? [value] : []), null, {
 			id: this.cbid(section_id), optional: this.optional || this.rmempty,
 			validate: () => {
 				const seen = new Set();
