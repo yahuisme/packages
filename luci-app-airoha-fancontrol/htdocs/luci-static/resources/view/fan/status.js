@@ -62,6 +62,9 @@ function summaryData(status) {
 	var mode = modeInfo(actual);
 	if (actual !== 'unknown' && (status.uci_mode === 'manual' || status.uci_mode === 'auto') && actual !== status.uci_mode)
 		mode.sub = _('Configured mode differs from hardware');
+	else if (actual === 'manual' && status.uci_mode === 'manual' &&
+		validNumber(status.fan_pwm, 0, 255) && validNumber(status.uci_manual_pwm, 0, 255) && status.fan_pwm !== status.uci_manual_pwm)
+		mode.sub = _('Configured PWM differs from hardware');
 	var preset = presetInfo(status.uci_preset);
 	return [
 		{ id: 'fan-summary-rpm', title: _('Fan Speed'), value: validNumber(status.fan_rpm, 0, 1350000) ? status.fan_rpm + ' RPM' : '—', sub: validNumber(status.fan_percentage, 0, 100) ? status.fan_percentage + '% ' + _('PWM output') : '—' },

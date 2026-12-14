@@ -634,6 +634,13 @@ class Backend(unittest.TestCase):
         self.assertFalse(self.policy.exists())
         self.assertFalse((self.root / 'etc/airoha-npu/pending.json').exists())
 
+    def test_info_cpufreq_text(self):
+        for key in ('governors', 'frequencies'):
+            path = self.policy / ('scaling_available_' + key)
+            for text in ('500000 800000 1000000 \n', 'a\tb\nsecond "line"\n\n', 'performance schedutil', ''):
+                path.write_text(text)
+                self.assertEqual(self.call('getInfo')[key], text.rstrip('\n'))
+
     def test_info_and_missing(self):
         dt = self.root / 'proc/device-tree'
         dt.mkdir(parents=True)

@@ -58,6 +58,9 @@ msgstr ""
 msgid "Configured Curve"
 msgstr ""
 
+msgid "Configured PWM differs from hardware"
+msgstr ""
+
 msgid "Configured mode differs from hardware"
 msgstr ""
 

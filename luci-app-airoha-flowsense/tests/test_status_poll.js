@@ -36,9 +36,9 @@ function acceleration(enabled) { return {hardware:{supported:true,enabled,config
    w.mods.rpc=new Rpc();
    const app=w.Function('view','rpc','poll',source)({extend:x=>x},w.mods.rpc,w.mods.poll);
    async function settle(){for(let i=0;i<5;i++){await flush();for(const frame of frames.splice(0))frame();}}
+   const poll=w.mods.poll;
    const node=app.render([overview(100),acceleration(false)]);
    w.document.querySelector('#view').append(node);await settle();
-   const poll=w.mods.poll;
    async function tick(time) { poll.tick=time;poll.step();await settle(); }
    await tick(0);
    assert.equal(requests.getOverview.length,1,'positive control: initial overview query runs');
@@ -67,6 +67,34 @@ function acceleration(enabled) { return {hardware:{supported:true,enabled,config
    node.remove();await settle();assert.equal(poll.queue.length,0,'detach unregisters without another tick');
    requests.getOverview.at(-1).resolve(overview(120));requests.getAcceleration.at(-1).reject(Error('expected detached failure'));await settle();
    assert.equal(node.outerHTML,markup,'late success/error must not mutate a detached view');
+   calls.length=requests.getOverview.length=requests.getAcceleration.length=0;
+   // LuCI starts Poll before a late view registers its first task. An empty
+   // initialized queue causes add() to synchronously run the first tick.
+   for (const failed of [null, held]) {
+    poll.start();
+    const loading=app.load();await settle();
+    assert.equal(calls.length,2);
+    for(const [key,queue] of Object.entries(requests)) {
+     if(key===failed) queue[0].reject();
+     else queue[0].resolve(key==='getOverview'?overview(100):acceleration(true));
+    }
+    const mounted=app.render(await loading);
+    w.document.querySelector('#view').append(mounted);await settle();
+    assert.equal(poll.tick,1,'native Poll fired during registration');
+    assert.deepEqual(calls.slice(2), failed ? [failed==='getOverview'?'getTelemetry':failed] : [],
+     'mount retries only failed reads, not already painted samples');
+    if(failed) requests[failed].at(-1).resolve(failed==='getOverview'?overview(100):acceleration(true));
+    await settle();
+    assert.equal(mounted.querySelector('.flowsense-acceleration-state').textContent,'Enabled');
+    assert.equal(mounted.querySelector('.flowsense-port-name').textContent,'WAN');
+    await tick(5);
+    assert.equal(requests.getOverview.length,failed==='getOverview'?3:2);
+    assert.equal(requests.getAcceleration.length,failed==='getAcceleration'?3:2);
+    requests.getOverview.at(-1).resolve(overview(105));requests.getAcceleration.at(-1).resolve(acceleration(true));await settle();
+    assert.equal(mounted.querySelectorAll('.flowsense-port-metric dd')[1].textContent,'1 Mbit/s / 0 Mbit/s');
+    mounted.remove();await settle();assert.equal(poll.queue.length,0);
+    calls.length=requests.getOverview.length=requests.getAcceleration.length=0;
+   }
   } finally {w.close();}
  }
  console.log('PASS native Poll: independent five-second sources, single flight, failure/retry, hidden/resume and detach');

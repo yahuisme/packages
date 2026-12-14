@@ -44,6 +44,14 @@ const mode=process.argv[2]||'availability';
    await h.tab(2);await until(()=>h.q('.mlo-map'));
    assert.equal(reads,2,'failed first MLO sample still retries on mount');
    await until(()=>h.q('[data-mlo-summary-status]').textContent.includes('Inactive'));
+   // rpcd-mod-luci omits a non-array interfaces attribute.
+   delete status.radio0.interfaces;
+   await h.poll();
+   assert.match(h.q('[data-mlo-summary-status]').textContent,/Unavailable/,
+    'missing interface inventory cannot establish that MLO is inactive');
+   assert.match(badges()[0],/Enabled/,'the independent radio up flag is still known');
+   status.radio0.interfaces = [];
+   await h.poll();assert.match(h.q('[data-mlo-summary-status]').textContent,/Inactive/);
    console.log('PASS native network denial/empty/malformed/explicit down/recovery');
   } else {
    await h.poll();calls.length=0;await h.poll();
@@ -79,9 +87,12 @@ const mode=process.argv[2]||'availability';
    await h.poll();assert.match(badges()[0],/Enabled/);assert.match(h.q('[data-mlo-summary-status]').textContent,/Active/);
    // A changed runtime frequency must not be served from network's old cache.
    const infoPost=h.mods.request.post;
+   let htmode='HE20';
    h.mods.request.post=async(url,req)=>req.params[1]==='iwinfo'&&req.params[2]==='info'&&req.params[3].device==='radio0'
-    ? reply(req,[0,{frequency:2412,channel:1,htmode:'HE20',txpower:0}]) : infoPost(url,req);
+    ? reply(req,[0,{frequency:2412,channel:1,htmode,txpower:0}]) : infoPost(url,req);
    await h.poll();assert.match(h.q('.wifi7-card').textContent,/1 \/ 20 MHz/);assert.match(h.q('.wifi7-card').textContent,/0 dBm/);
+   htmode='NOHT';
+   await h.poll();assert.equal(h.q('.wifi7-card .wifi7-value').textContent,'1 / —','NOHT is not a numeric bandwidth');
    h.mods.request.post=infoPost;
    calls.length=0;hold=true;const pending=h.poll();await until(()=>release);const before=h.node.textContent;
    h.node.remove();await tick();assert.equal(h.polls.size,0);hold=false;release();await pending;assert.equal(h.node.textContent,before);

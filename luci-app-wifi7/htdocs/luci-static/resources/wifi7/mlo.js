@@ -106,7 +106,8 @@ function fetchRuntime(readWireless) {
 	// The parent bounds its own refresh; a direct call needs the same guard.
 	return (readWireless ? readWireless() : telemetry.guard(callWirelessDevices())).then(function(status) {
 		if (!status || typeof status != 'object' || Array.isArray(status) || !Object.keys(status).length ||
-			Object.values(status).some(radio => !radio || typeof radio.up != 'boolean'))
+			Object.values(status).some(radio => !radio || typeof radio.up != 'boolean' ||
+				(radio.up && !Array.isArray(radio.interfaces))))
 			throw new Error('Invalid wireless status');
 		return flattenRuntime(status);
 	}).catch(function() {

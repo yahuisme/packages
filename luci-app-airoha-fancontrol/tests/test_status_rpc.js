@@ -24,6 +24,11 @@ const app=vm.runInContext('(function(){'+fs.readFileSync(path.join(__dirname,'..
   assert(!n.textContent.includes('Active fan curve profile'));
   if(mode===1&&configured==='auto')assert(n.textContent.includes('Configured mode differs from hardware'));
  }
+ for(const [configured,actual,mismatch] of [[0,255,true],[127,127,false],[null,255,false],[127,null,false]]){
+  response={...good,fan_mode:1,uci_mode:'manual',uci_manual_pwm:configured,fan_pwm:actual};await polls[0]();
+  assert.equal(n.querySelector('#fan-summary-mode .fan-card-sub').textContent,
+   mismatch?'Configured PWM differs from hardware':'Fixed PWM output');
+ }
  response={...good,uci_mode:'unknown'};await polls[0]();
  assert.equal(n.querySelector('#fan-summary-mode .fan-card-sub').textContent,'Following fan curve',
   'a missing configured mode is not a confirmed difference from hardware');

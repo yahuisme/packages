@@ -93,6 +93,21 @@ print(sprintf('%J', { calls, valid: length(filter(nodes, (node) => node?.port ==
             for transport,key in [('ws','ws_path'),('http','http_path'),('httpupgrade','http_path')]:
                 uri=proto+'://'+cred+'@example.com:443?type='+transport+'&path=%2Fapi%3Ftoken%3Da%252Fb'
                 self.assertEqual(self.parse('parse_uri('+json.dumps(uri)+')')[key],'/api?token=a%2Fb')
+    def test_ws_early_data_only_consumes_numeric_hint(self):
+        from urllib.parse import quote
+        for path, expected, early in [('/ws?ed=2048', '/ws', '2048'), ('/ws?ed=abc', '/ws?ed=abc', None),
+                                      ('/ws?token=x?ed=128', '/ws?token=x?ed=128', None)]:
+            with self.subTest(path=path):
+                link = 'trojan://secret@example.com:443?type=ws&path=' + quote(path, safe='')
+                node = self.parse('parse_uri(' + json.dumps(link) + ')')
+                self.assertEqual((node['ws_path'], node.get('websocket_early_data')), (expected, early))
+
+    def test_alpn_decodes_once(self):
+        for scheme in ('vless', 'tuic'):
+            link = f'{scheme}://11111111-1111-4111-8111-111111111111@example.com:443?security=tls&alpn=h3%2Ctest%252F1'
+            with self.subTest(scheme=scheme):
+                self.assertEqual(self.parse('parse_uri(' + json.dumps(link) + ')')['tls_alpn'], ['h3', 'test%2F1'])
+
     def test_hosts_decode_once(self):
         for proto, cred in [('trojan', 'secret'), ('vless', '11111111-1111-4111-8111-111111111111')]:
             for transport, key in [('http', 'http_host'), ('httpupgrade', 'httpupgrade_host'), ('ws', 'ws_host')]:

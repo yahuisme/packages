@@ -32,6 +32,10 @@ function rate(value) {
 	var mbits = match ? Number(match[1]) : value && typeof value === 'object' ? value.rate / 1000 : NaN;
 	return Number.isFinite(mbits) && mbits > 0 ? mbits.toFixed(1).replace(/\.0$/, '') + ' Mbit/s' : '—';
 }
+function radioWidth(mode) {
+	var match = /^(?:HT|VHT|HE|EHT)(20|40|80|80\+80|160|320)$/.exec(mode);
+	return match ? match[1] + ' MHz' : null;
+}
 // Reports the link's own label and width; MLO summaries pick the widest one.
 function standard(value) {
 	var label = '—', width = null, bw;
@@ -439,8 +443,7 @@ return view.extend({
 						var r = radioFor(iface, data.frequency);
 						if (r && data.frequency) stats[r].current = data;
 					}
-					var htwidth = String(ni.htmode || '').match(/^(?:HT|VHT|HE|EHT)(20|40|80|160|320)$/);
-					measurement(Object.assign({}, ni, { width: htwidth ? htwidth[1] + ' MHz' : null }, dev));
+					measurement(Object.assign({}, ni, { width: radioWidth(ni.htmode) }, dev));
 					Object.keys(dev.links || {}).forEach(function(lid) { measurement(dev.links[lid]); });
 					(parsed.surveys[iface] || []).forEach(function(s) {
 						var r = radioFor(iface, s.frequency);
@@ -492,7 +495,7 @@ return view.extend({
 					// Single-wiphy drivers may repeat another band's data for every radio.
 					// Keep frequency-attributed interface/MLO readings ahead of this fallback.
 					if (!stats[id].current && telemetry.band(value.frequency) === radios[index].band)
-						stats[id].current = Object.assign({}, value, { width: value.htmode ? String(value.htmode).replace(/^(?:HT|VHT|HE|EHT)/, '') + ' MHz' : null });
+						stats[id].current = Object.assign({}, value, { width: radioWidth(value.htmode) });
 				});
 				previous = nextPrevious;
 				parsed.hostapd.forEach(function(h) { var r = radioFor(h.socket, h.freq), u = telemetry.utilization(h.chan_util_avg); if (r && u != null) stats[r].util = u; });

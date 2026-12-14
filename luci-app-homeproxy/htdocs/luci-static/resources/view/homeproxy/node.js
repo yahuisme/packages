@@ -363,11 +363,6 @@ function parseShareLink(uri, features) {
 			case 'ws':
 				config.ws_host = params.get('host') ? params.get('host') : null;
 				config.ws_path = params.get('path') || null;
-				if (config.ws_path && config.ws_path.includes('?ed=')) {
-					config.websocket_early_data_header = 'Sec-WebSocket-Protocol';
-					config.websocket_early_data = config.ws_path.split('?ed=')[1];
-					config.ws_path = config.ws_path.split('?ed=')[0];
-				}
 				break;
 			}
 
@@ -395,7 +390,7 @@ function parseShareLink(uri, features) {
 				tls: '1',
 				tls_insecure: (params.get('insecure') === '1' || params.get('allowInsecure') === '1') ? '1' : '0',
 				tls_sni: params.get('sni'),
-				tls_alpn: params.get('alpn') ? decodeURIComponent(params.get('alpn')).split(',') : null
+				tls_alpn: params.get('alpn') ? params.get('alpn').split(',') : null
 			};
 
 			break;
@@ -423,7 +418,7 @@ function parseShareLink(uri, features) {
 				tls: ['tls', 'xtls', 'reality'].includes(params.get('security')) ? '1' : '0',
 				tls_insecure: (params.get('insecure') === '1' || params.get('allowInsecure') === '1') ? '1' : '0',
 				tls_sni: params.get('sni'),
-				tls_alpn: params.get('alpn') ? decodeURIComponent(params.get('alpn')).split(',') : null,
+				tls_alpn: params.get('alpn') ? params.get('alpn').split(',') : null,
 				tls_reality: (params.get('security') === 'reality') ? '1' : '0',
 				tls_reality_public_key: params.get('pbk') ? decodeURIComponent(params.get('pbk')) : null,
 				tls_reality_short_id: params.get('sid'),
@@ -450,11 +445,6 @@ function parseShareLink(uri, features) {
 			case 'ws':
 				config.ws_host = params.get('host') ? params.get('host') : null;
 				config.ws_path = params.get('path') || null;
-				if (config.ws_path && config.ws_path.includes('?ed=')) {
-					config.websocket_early_data_header = 'Sec-WebSocket-Protocol';
-					config.websocket_early_data = config.ws_path.split('?ed=')[1];
-					config.ws_path = config.ws_path.split('?ed=')[0];
-				}
 				break;
 			}
 
@@ -518,11 +508,6 @@ function parseShareLink(uri, features) {
 			case 'ws':
 				config.ws_host = uri.host;
 				config.ws_path = uri.path;
-				if (config.ws_path && config.ws_path.includes('?ed=')) {
-					config.websocket_early_data_header = 'Sec-WebSocket-Protocol';
-					config.websocket_early_data = config.ws_path.split('?ed=')[1];
-					config.ws_path = config.ws_path.split('?ed=')[0];
-				}
 				break;
 			}
 
@@ -531,11 +516,18 @@ function parseShareLink(uri, features) {
 	}
 
 	if (config) {
+		// Only consume a leading numeric early-data hint, not the rest of the query.
+		const early = config.ws_path && /^([^?]*)\?ed=([0-9]+)(&.*)?$/.exec(config.ws_path);
+		if (early) {
+			config.ws_path = early[1] + (early[3] ? '?' + early[3].slice(1) : '');
+			config.websocket_early_data_header = 'Sec-WebSocket-Protocol';
+			config.websocket_early_data = early[2];
+		}
 		config.tls_utls = hp.realityFingerprint(config, !!features.with_utls);
 		if (['vless', 'vmess', 'trojan'].includes(config.type) && config.transport &&
 		    !['tcp', 'http', 'ws', 'grpc', 'httpupgrade', 'quic'].includes(config.transport))
 			throw new TypeError(_('Unsupported transport: %s.').format(config.transport));
-		if (!config.address || !config.port)
+		if (!config.address || !config.port || (Number(config.port) === 0 && !config.hysteria_hopping_port))
 			return null;
 		else if (!config.label)
 			config.label = config.address + ':' + config.port;
@@ -1815,7 +1807,7 @@ return view.extend({
 									const text = textarea.getValue().trim();
 									if (!text)
 										return ui.hideModal();
-									const links = new Set(text.split('\n'));
+									const links = new Set(text.split('\n').map(line => line.trim()).filter(Boolean));
 									const configs = [], errors = new Set();
 									for (const link of links) {
 										try {

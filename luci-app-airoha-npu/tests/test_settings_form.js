@@ -207,6 +207,22 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    return;
   }
   exportDOM('');
+  // Hold the native redraw while the discarded controls are still mounted.
+  {
+   const render = map.renderChildren, before = calls.length;
+   let release;
+   const gate = new Promise(resolve => { release = resolve; });
+   map.renderChildren = async function(...args) { await gate; return render.apply(this, args); };
+   map.lookupOption('governor', 'cpu')[0].getUIElement('cpu').setValue('schedutil');
+   const resetting = app.handleReset();
+   try {
+    await app.handleSaveApply();
+    await app.handleSave();
+    assert.equal(calls.length, before, 'Reset must prevent writes from the discarded controls');
+    assert.equal(notices.at(-1), w._('Another operation is in progress. Retry later.'));
+   } finally { release(); await resetting; map.renderChildren = render; }
+   assert.equal(map.lookupOption('governor', 'cpu')[0].formvalue('cpu'), 'performance');
+  }
   // Native footer disables only the clicked action. Distinct intents must not
   // silently share a Save-only promise or reset a form while saving.
   for (const firstApply of [false, true]) {

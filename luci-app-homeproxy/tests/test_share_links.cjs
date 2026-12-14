@@ -30,6 +30,25 @@ for (const [port, expected] of [[0, null], [false, null], [true, null], ['0', nu
  const node = parse('vmess://' + Buffer.from(JSON.stringify(vmess)).toString('base64'), features);
  assert.equal(node ? node.port : null, expected, JSON.stringify(port));
 }
+assert.equal(parse('https://example.com:000', features), null);
+assert.deepEqual(parse('hy2://secret@example.com:0?mport=1000-2000', features).hysteria_hopping_port, ['1000:2000']);
+for (const scheme of ['tuic', 'vless']) {
+ const link = `${scheme}://11111111-1111-4111-8111-111111111111@example.com:443?security=tls&alpn=h3%2Ctest%252F1`;
+ assert.deepEqual(parse(link, features).tls_alpn, ['h3', 'test%2F1']);
+}
+for (const [path, expected, early] of [['/ws?ed=2048', '/ws', '2048'],
+ ['/ws?ed=512&token=a%2Fb', '/ws?token=a%2Fb', '512'], ['/ws?ed=abc', '/ws?ed=abc', undefined]]) {
+ const id = '11111111-1111-4111-8111-111111111111';
+ const vmess = {v: '2', add: 'example.com', port: 443, id, net: 'ws', path};
+ const endpoint = `@example.com:443?type=ws&path=${encodeURIComponent(path)}`;
+ for (const link of ['trojan://secret' + endpoint, 'vless://' + id + endpoint,
+                     'vmess://' + Buffer.from(JSON.stringify(vmess)).toString('base64')]) {
+  const node = parse(link, features);
+  assert.equal(node.ws_path, expected);
+  assert.equal(node.websocket_early_data, early);
+  assert.equal(node.websocket_early_data_header, early && 'Sec-WebSocket-Protocol');
+ }
+}
 for (const scheme of ['https', 'hy2', 'hysteria2']) {
   for (const port of ['', ':80', ':443', ':8443']) {
     const n = parse(`${scheme}://secret@example.com${port}/#test`, features);

@@ -79,11 +79,18 @@ const { pageBoot, tick } = require('./helpers/test_page_lifecycle.cjs');
   await h.map.reset();
   assert.notEqual(h.root().querySelector('[data-name="user_agent"] input').value, draft.value);
   const submit = await openImport();
+  submit('https://example.com:0#invalid');
+  await tick();
+  assert.equal(pendingAdds, 0, 'port zero cannot be saved as a usable node');
+  assert.match(inlineError(), /No valid share link found/);
   submit([
+   '  trojan://secret@example.com:443?ech=AP%2BA#binary-ech  ',
+   '   ',
    'trojan://secret@example.com:443?ech=AP%2BA#binary-ech',
    'vless://11111111-1111-4111-8111-111111111111@example.com:443?security=tls&ech=udp://resolver.example:5353#query-ech'
   ].join('\n'));
-  await until(() => pendingAdds === 2, 'both native adds reached the held RPC transport');
+  await until(() => pendingAdds >= 2, 'both native adds reached the held RPC transport');
+  assert.equal(pendingAdds, 2, 'trim and deduplicate pasted links before saving');
   assert(h.root().hasAttribute('inert') && w.document.querySelector('#view .cbi-page-actions').hasAttribute('inert'));
   assert.deepEqual(notices, [], 'import must not announce success before UCI responds');
   finishAdd();

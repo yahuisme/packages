@@ -117,8 +117,10 @@ return view.extend({
 			if (document.visibilityState === 'hidden') return Promise.resolve();
 			// Poll must not wait for either source: a stalled overview must not
 			// stop independent acceleration updates on the next five-second tick.
-			refreshAcceleration();
-			if (pending) return;
+			// Poll.add may fire synchronously. Reuse each successful load sample
+			// during registration only; a failed source still retries immediately.
+			if (!initialAcceleration) refreshAcceleration();
+			if (initial || pending) return;
 			pending = getTelemetry().then(function(data) {
 				if (!root.isConnected) return;
 				paint(data);
@@ -252,6 +254,7 @@ return view.extend({
 			if (initial) paint(initial); else clear();
 			paintAcceleration(initialAcceleration);
 			poll.add(update, 5);
+			initial = initialAcceleration = null;
 		});
 		return root;
 	}

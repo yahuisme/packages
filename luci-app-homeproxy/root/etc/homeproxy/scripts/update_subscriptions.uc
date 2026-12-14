@@ -1114,11 +1114,6 @@ function parse_uri(uri) {
 			case 'ws':
 				config.ws_host = params.host ? params.host : null;
 				config.ws_path = params.path ? params.path : null;
-				if (config.ws_path && match(config.ws_path, /\?ed=/)) {
-					config.websocket_early_data_header = 'Sec-WebSocket-Protocol';
-					config.websocket_early_data = split(config.ws_path, '?ed=')[1];
-					config.ws_path = split(config.ws_path, '?ed=')[0];
-				}
 				break;
 			}
 
@@ -1146,7 +1141,7 @@ function parse_uri(uri) {
 				tls: '1',
 				tls_insecure: (params.insecure === '1' || params.allowInsecure === '1') ? '1' : '0',
 				tls_sni: params.sni,
-				tls_alpn: params.alpn ? split(urldecode(params.alpn), ',') : null,
+				tls_alpn: params.alpn ? split(params.alpn, ',') : null,
 			};
 
 			break;
@@ -1178,7 +1173,7 @@ function parse_uri(uri) {
 				tls: (params.security in ['tls', 'xtls', 'reality']) ? '1' : '0',
 				tls_insecure: (params.insecure === '1' || params.allowInsecure === '1') ? '1' : '0',
 				tls_sni: params.sni,
-				tls_alpn: params.alpn ? split(urldecode(params.alpn), ',') : null,
+				tls_alpn: params.alpn ? split(params.alpn, ',') : null,
 				tls_reality: (params.security === 'reality') ? '1' : '0',
 				tls_reality_public_key: params.pbk ? urldecode(params.pbk) : null,
 				tls_reality_short_id: params.sid,
@@ -1205,11 +1200,6 @@ function parse_uri(uri) {
 			case 'ws':
 				config.ws_host = params.host ? params.host : null;
 				config.ws_path = params.path ? params.path : null;
-				if (config.ws_path && match(config.ws_path, /\?ed=/)) {
-					config.websocket_early_data_header = 'Sec-WebSocket-Protocol';
-					config.websocket_early_data = split(config.ws_path, '?ed=')[1];
-					config.ws_path = split(config.ws_path, '?ed=')[0];
-				}
 				break;
 			}
 
@@ -1288,15 +1278,18 @@ function parse_uri(uri) {
 			case 'ws':
 				config.ws_host = uri.host;
 				config.ws_path = uri.path;
-				if (config.ws_path && match(config.ws_path, /\?ed=/)) {
-					config.websocket_early_data_header = 'Sec-WebSocket-Protocol';
-					config.websocket_early_data = split(config.ws_path, '?ed=')[1];
-					config.ws_path = split(config.ws_path, '?ed=')[0];
-				}
 				break;
 			}
 
 			break;
+		}
+
+		// Share links only: Mihomo has separate fields for early data.
+		const early = config?.ws_path && match(config.ws_path, /^([^?]*)\?ed=([0-9]+)(&.*)?$/);
+		if (early) {
+			config.ws_path = early[1] + (early[3] ? '?' + substr(early[3], 1) : '');
+			config.websocket_early_data_header = 'Sec-WebSocket-Protocol';
+			config.websocket_early_data = early[2];
 		}
 	}
 

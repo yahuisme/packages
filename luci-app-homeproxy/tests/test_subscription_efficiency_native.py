@@ -147,6 +147,26 @@ exit(code);'''
         self.assertEqual(state['stderr'].count('RELOAD\n'), 1)
         self.assertEqual(state['returncode'], 4, state['stderr'])
 
+    def test_ws_early_data_preserves_other_query_fields(self):
+        from urllib.parse import quote
+        node_id = '11111111-1111-4111-8111-111111111111'
+        path = '/ws?ed=512&token=a%2Fb'
+        endpoint = '@proxy.example:443?type=ws&path=' + quote(path, safe='')
+        vmess = dict(v='2', add='proxy.example', port=443, id=node_id, net='ws', path=path, ps='VM')
+        payloads = {URL: '\n'.join(['trojan://secret' + endpoint + '#T', 'vless://' + node_id + endpoint + '#VL',
+                                   'vmess://' + base64.b64encode(json.dumps(vmess).encode()).decode()])}
+        state = self.run_main(payloads)
+        self.assertEqual(state['returncode'], 0, state['stderr'])
+        self.assertEqual({n['type'] for n in state['sections']}, {'trojan', 'vless', 'vmess'})
+        for node in state['sections']:
+            self.assertEqual(node['ws_path'], '/ws?token=a%2Fb')
+            self.assertEqual(node['websocket_early_data'], '512')
+            self.assertEqual(node['websocket_early_data_header'], 'Sec-WebSocket-Protocol')
+        repeat = self.run_main(payloads, state['after'])
+        self.assertEqual(repeat['returncode'], 0, repeat['stderr'])
+        self.assertEqual(repeat['after'], state['after'])
+        self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in repeat['calls']))
+
     def test_hysteria_share_link_alpn_persists_as_a_list(self):
         payloads = {URL: 'hysteria://proxy.example:443?upmbps=10&downmbps=20&alpn=h3%2Chysteria#fixture'}
         state = self.run_main(payloads)

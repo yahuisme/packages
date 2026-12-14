@@ -123,7 +123,7 @@ return view.extend({
 			return opt && opt[0] ? opt[0].formvalue(section) : null;
 		}
 
-		var inFlight = null, applying = false, needsRefresh = !saved || saved.result !== 'ok';
+		var inFlight = null, applying = null, needsRefresh = !saved || saved.result !== 'ok';
 		var footerInitiallyLocked = needsRefresh;
 		if (needsRefresh) refreshNotice(message(saved && saved.error), 'error');
 		function currentPair(current) {
@@ -152,6 +152,7 @@ return view.extend({
 		function refresh() {
 			if (!needsRefresh || !m.root || !m.root.isConnected) return Promise.resolve();
 			if (inFlight) return busyNotice();
+			applying = null;
 			inFlight = Promise.all([getSettings(), getStatus()]).then(function(data) {
 				if (!m.root.isConnected) return;
 				var pair = currentPair(data[1]);
@@ -187,7 +188,10 @@ return view.extend({
 		m.reset = function() {
 			if (inFlight) return busyNotice();
 			if (needsRefresh) { refreshNotice(_('Settings status unknown.'), 'warning'); return Promise.resolve(); }
-			return reset.apply(this, arguments);
+			// A native Reset leaves the old controls mounted until redraw finishes.
+			applying = null;
+			inFlight = reset.apply(this, arguments).finally(function() { inFlight = null; });
+			return inFlight;
 		};
 		m.save = function(apply) {
 			if (!L.hasViewPermission()) return Promise.resolve();

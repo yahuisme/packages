@@ -58,6 +58,9 @@ msgstr "配置风扇控制模式和速度曲线。"
 msgid "Configured Curve"
 msgstr "配置曲线"
 
+msgid "Configured PWM differs from hardware"
+msgstr "PWM 与配置不符"
+
 msgid "Configured mode differs from hardware"
 msgstr "硬件模式与配置不符"
 
