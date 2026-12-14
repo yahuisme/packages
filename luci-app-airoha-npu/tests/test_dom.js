@@ -258,6 +258,25 @@ async function tick(ms = 3000) {
   w.dispatchEvent(new w.Event('pagehide')); assert.equal(mods.poll.queue.length, 0); assert.equal(timers.size, 0);
   const detached = replacement.innerHTML; ppeHeld = false; releasePpe(); await flush();
   assert.equal(replacement.innerHTML, detached, 'late PPE reply ignored after teardown');
+  // A slow initial firewall read must not make an old CPU reply look fresh.
+  replacement.remove();
+  held = true; release = null;
+  const delayed = app.load(); await flush();
+  assert.equal(typeof release, 'function');
+  const sampledAt = now;
+  now += 7000; held = false; release();
+  const slow = app.render(await delayed);
+  const first = methodCalls.length;
+  w.document.getElementById('view').replaceChildren(slow); await flush();
+  assert.deepEqual(points().map(p => +p.dataset.time), [sampledAt, now]);
+  assert.equal(segments(), 2, 'slow load preserves a genuine sampling gap');
+  assert.deepEqual(methodCalls.slice(first).map(c => c.method).sort(), ['getPpeStatus', 'getStatus']);
+  flowFail = true;
+  const partial = await app.load(); flowFail = false;
+  const retry = methodCalls.length;
+  slow.replaceWith(app.render(partial)); await flush();
+  assert.deepEqual(methodCalls.slice(retry).map(c => c.method).sort(), ['getFlowOffload', 'getPpeStatus']);
+  app.cleanup();
   console.log('PASS real LuCI DOM/RPC/poll: 3s sampling, 120s expiry, missing/invalid data gaps, stalled transport no overlap, detach/pagehide cleanup');
  } finally { w.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -20,6 +20,7 @@ const w = j.window;
   L.require=n=>Promise.resolve(mods[n]);L.hasViewPermission=()=>true;w.E=mods.dom.create.bind(mods.dom);
   const values={settings:{'.name':'settings','.type':'fancontrol',mode:'auto',curve_preset:'custom',manual_pwm:'127'},custom:{'.name':'custom','.type':'curve'}};
   [[40,54],[50,69],[60,95],[70,199],[80,255]].forEach(([t,p],i)=>{values.custom[`point${i+1}_temp`]=String(t);values.custom[`point${i+1}_pwm`]=String(p);});
+  values.balanced={...values.custom,'.name':'balanced'};
   let holdSet, setStarted;
   mods.rpc={declare:spec=>async(config,section,options)=>{
    if(spec.object==='session')return true;
@@ -200,6 +201,22 @@ const w = j.window;
    'native Save repairs an incorrect persisted fixed endpoint');
   assert.equal(values.custom.point5_pwm,'255');
   mods.uci.set=originalSet;
+  // A retained config can lack an entire curve section. Native NamedSection
+  // then renders no fields, so per-widget validation alone cannot catch it.
+  mods.uci.remove('fan','custom');
+  await map.reset();
+  assert(!node.querySelector('[data-section-id="custom"]'));
+  const missingBaseline=uciSnapshot();
+  await assert.rejects(map.save(null,true),/missing/i);
+  assert.equal(uciSnapshot(),missingBaseline);
+  map.lookupOption('curve_preset','settings')[0].getUIElement('settings').setValue('balanced');
+  mods.uci.set('fan','balanced','point3_temp','42');
+  const invalidPreset=uciSnapshot();
+  await assert.rejects(map.save(null,true),/invalid/i);
+  assert.equal(uciSnapshot(),invalidPreset);
+  map.lookupOption('mode','settings')[0].getUIElement('settings').setValue('manual');
+  await map.parse(); // Broken inactive presets must not block manual control.
+  mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
   // LuCI removes values equal to an optional default during parse. These
   // settings are required by the init script, even for automatic/balanced.
   map.lookupOption('curve_preset','settings')[0].getUIElement('settings').setValue('balanced');

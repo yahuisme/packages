@@ -4,11 +4,11 @@ const {boot}=require('./integration.cjs');
 (async()=>{
  const h=await boot();
  try {
-  const previous=h.mods.request.post;let generation=0,missing=false;
+  const previous=h.mods.request.post;let generation=0,missing=false,additional='';
   h.mods.request.post=async(url,req)=>{
    const [,object,method,p]=req.params;
    if(object==='file'&&method==='exec'&&p.command==='/usr/libexec/wifi7-status-summary'){
-    const stdout=missing?'':`@@ survey shared-mld 0\n`+[2412,5180,6135].map((f,i)=>`Survey data from shared-mld\n frequency: ${f} MHz [in use]\n channel active time: ${1000+generation*100} ms\n channel busy time: ${[0,200,500][i]+generation*[0,20,50][i]} ms\n`).join('');
+    const stdout=missing?'':`@@ survey shared-mld 0\n`+[2412,5180,6135].map((f,i)=>`Survey data from shared-mld\n frequency: ${f} MHz [in use]\n channel active time: ${1000+generation*100} ms\n channel busy time: ${[0,200,500][i]+generation*[0,20,50][i]} ms\n`).join('')+additional;
     return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,{code:0,stdout}]}))};
    }
    return previous(url,req);
@@ -19,6 +19,10 @@ const {boot}=require('./integration.cjs');
   missing=true;await h.poll();assert.deepEqual(values(),['—','—','—']);
   missing=false;generation++;await h.poll();assert.deepEqual(values(),['—','—','—']);
   generation++;await h.poll();assert.deepEqual(values(),['0%','20%','50%']);
+  // A newly added BSS has no delta yet, unlike the existing same-channel BSS.
+  additional='@@ survey guest 0\n frequency: 5180 MHz [in use]\n channel active time: 10 ms\n channel busy time: 1 ms\n';
+  generation++;await h.poll();assert.deepEqual(values(),['0%','20%','50%'],'a new BSS must not erase a valid same-channel delta');
+  additional='';
   generation=0;await h.poll();assert.deepEqual(values(),['—','—','—']);
   assert.equal(h.calls.filter(c=>c.method==='assoclist'||c.params.command==='/usr/libexec/wifi7-status').length,0);
   const states=()=>[...h.node.querySelectorAll('.wifi7-status-badge')];

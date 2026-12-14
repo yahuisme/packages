@@ -160,9 +160,11 @@ return view.extend({
 		map.parse = function() {
 			// Native parse stages each option separately. Validate the active form
 			// first so a rejected save cannot leave a partial UCI draft behind.
+			if (field('mode', 'settings') === 'auto' && !validPreset(field('curve_preset', 'settings')))
+				return Promise.reject(new TypeError(_('The selected fan curve is missing or invalid. Choose another preset or restore the fan configuration.')));
 			for (var section of [settings, curve]) {
 				for (var sid of section.cfgsections()) {
-					for (var field of section.children) {
+					for (const field of section.children) {
 						if (field.option === '_curve_preview' || !field.isActive(sid)) continue;
 						field.triggerValidation(sid);
 						var value = field.formvalue(sid), invalid = !field.isValid(sid);
@@ -249,6 +251,16 @@ return view.extend({
 			var item = options && options[0];
 			var value = item && item.formvalue(section);
 			return value != null ? value : uci.get('fan', section, name);
+		}
+
+		function validPreset(preset) {
+			// Read individual options: LuCI merges drafts into base values on a
+			// whole-section get. Editable custom points are checked by their widgets.
+			if (preset === 'custom') return !!uci.get('fan', preset, '.type');
+			return validPoints([1, 2, 3, 4, 5].map(function(i) {
+				return { temp: uci.get('fan', preset, 'point' + i + '_temp'),
+					pwm: uci.get('fan', preset, 'point' + i + '_pwm') };
+			}));
 		}
 
 		function validateCurve(sectionId, value) {

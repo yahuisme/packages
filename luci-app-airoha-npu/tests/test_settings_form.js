@@ -80,6 +80,15 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    assert(node.textContent.includes(w._(['getInfo', 'getStatus'].includes(capability)
     ? 'The operation failed. Refresh the page and try again.' : 'The required system interface is unavailable.')));
    assert.equal(calls.filter(c => /^(set|save|apply)/.test(c[0])).length, 0);
+   if (capability === 'getInfo') {
+    capability = 'present';
+    const host = w.document.getElementById('view');
+    host.replaceChildren(await app.render(await app.load()));
+    host.append(app.addFooter());
+    assert(host.querySelector('.cbi-page-actions button'), 'same view recovers native actions after a failed read');
+    await app.handleSaveApply();
+    assert.equal(calls.filter(c => c[0] === 'applySettings').length, 1);
+   }
    return;
   }
   assert(node.querySelector('style'), 'settings style belongs to view root');

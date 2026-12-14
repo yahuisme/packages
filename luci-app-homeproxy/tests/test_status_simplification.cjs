@@ -88,6 +88,12 @@ async function until(check) { const end=performance.now()+3000; while(!check()) 
   h.log.reply=()=>({status:'ok',reset:true,offset:10,data:'after\nclear'});
   for(const poll of h.polls)await poll();
   assert.equal(viewer().value,'after\nclear','a truncated log replaces the buffer instead of appending');
+  // A window starting exactly at a line boundary must not discard another line.
+  const prefix='drop\n', retained='keep\n'+'x'.repeat(131067);
+  h.log.reply=()=>h.logBytes(prefix+retained);
+  for(const poll of h.polls)await poll();
+  assert.equal(viewer().value.length,131072,'keep the entire window when the cut follows a newline');
+  assert(viewer().value.startsWith('keep\n'));
   const glyphs=Buffer.from('中😀');
   const result=(bytes, offset, cursor, reset=false)=>({status:'ok', reset, offset, cursor, data_b64:bytes.toString('base64')});
   h.log.reply=()=>result(glyphs.subarray(0,2),2,'partial',true);

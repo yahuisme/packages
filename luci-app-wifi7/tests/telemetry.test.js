@@ -6,6 +6,8 @@ const t=new Function('baseclass',fs.readFileSync(path,'utf8'))({extend:x=>x});
 const raw='@@ devices 0\nphy#0\n\tInterface ap-mld\n\t\tMLD with links:\n\t\t - link ID  7 link addr aa:bb:cc:dd:ee:01\n\t\t   channel 36 (5180 MHz), width: 80 MHz\n@@ stations ap-mld 0\nStation aa:bb:cc:dd:ee:02 (on ap-mld)\n\tconnected time: 12 seconds\n\tLink 7:\n\t\tsignal: -42 [-43, -44] dBm\n\t\ttx bitrate: 1200.0 MBit/s 80MHz EHT-MCS 11\n@@ hostapd ap-mld_link7 0\nstate=DFS\nfreq=5180\nchan_util_avg=128\n';
 const p=t.parse(raw);
 assert.equal(p.devices['ap-mld'].links['7'].frequency,5180);
+assert.equal(t.parse(raw.replace('width: 80 MHz', 'width: 80 MHz\n txpower -1.50 dBm')).devices['ap-mld'].links['7'].txpower,-1.5);
+assert.equal(t.parse('@@ devices 0\nInterface wlan0\n txpower 1.2.3 dBm').devices.wlan0.txpower,undefined);
 assert.equal(p.stations['ap-mld'][0].links['7'].signal,-42);
 assert.equal(t.utilization('128'),50);
 assert.equal(t.utilization('51'),20);

@@ -201,14 +201,15 @@ return view.extend({
 					text(row.rate, formatRate(rx) + ' / ' + formatRate(tx));
 					text(row.errors, (number(stats.rx_errors, 0, Number.MAX_SAFE_INTEGER) == null ? '—' : stats.rx_errors) + ' / ' + (number(stats.tx_errors, 0, Number.MAX_SAFE_INTEGER) == null ? '—' : stats.tx_errors));
 				});
-				// Detached ports disappear; unchanged order keeps the DOM untouched.
-				Object.keys(portRows).forEach(function(device) {
-					if (baselines[device]) return;
-					portRows[device].row.remove();
-					delete portRows[device];
-				});
 				var newOrder = order.join();
-				if (newOrder !== portOrder) {
+				if (!hasPorts) clearPorts();
+				else if (newOrder !== portOrder) {
+					// Only a confirmed inventory change can remove or reorder ports.
+					Object.keys(portRows).forEach(function(device) {
+						if (baselines[device]) return;
+						portRows[device].row.remove();
+						delete portRows[device];
+					});
 					portOrder = newOrder;
 					order.forEach(function(device) { interfaces.appendChild(portRows[device].row); });
 				}
@@ -234,6 +235,9 @@ return view.extend({
 			text(message, _('Data unavailable; previous readings cleared.'));
 			ensureSummary().forEach(function(cell) { text(cell.value, '—'); text(cell.sub, _('Data unavailable')); });
 			ensureQuality().forEach(function(cell) { text(cell, '—'); });
+			clearPorts();
+		}
+		function clearPorts() {
 			// Retain known port identities, not their stale telemetry or rate baseline.
 			Object.keys(portRows).forEach(function(device) {
 				var row = portRows[device];

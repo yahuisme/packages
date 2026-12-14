@@ -114,8 +114,12 @@ function validateCronField(field, minimum, maximum) {
 	});
 }
 
+function normalizeCronExpression(value) {
+	return String(value || '').trim().replace(/\s+/g, ' ');
+}
+
 function validateCronExpression(_section_id, value) {
-	const fields = String(value || '').trim().replace(/\s+/g, ' ').split(' ');
+	const fields = normalizeCronExpression(value).split(' ');
 	const limits = [ [ 0, 59 ], [ 0, 23 ], [ 1, 31 ], [ 1, 12 ], [ 0, 6 ] ];
 
 	if (fields.length === limits.length && fields.every((field, index) =>
@@ -1930,6 +1934,10 @@ return view.extend({
 		o.placeholder = '0 */6 * * *';
 		o.rmempty = false;
 		o.validate = validateCronExpression;
+		o.formvalue = function(section_id) {
+			// The init script accepts only ASCII spaces between fields.
+			return normalizeCronExpression(form.Value.prototype.formvalue.call(this, section_id));
+		};
 		o.depends('auto_update', '1');
 		o.retain = true;
 

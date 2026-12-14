@@ -450,7 +450,9 @@ return view.extend({
 						if (!r) return;
 						// A reused interface name can move between same-band radios.
 						var key = r + '/' + iface + ':' + s.frequency;
-						stats[r].util = telemetry.delta(s, previous[key]);
+						// A new or reset BSS has no delta; keep this tick's valid reading.
+						var utilization = telemetry.delta(s, previous[key]);
+						if (utilization != null) stats[r].util = utilization;
 						nextPrevious[key] = s;
 					});
 					if (clientsSkipped) return;

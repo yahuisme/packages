@@ -26,6 +26,16 @@ hp.reconcileUrltestNodes('homeproxy');
 assert.deepEqual(removed, [], 'Unicode subscription URLs must not orphan backend-hashed nodes');
 assert.equal(values.config.main_node, 'selected');
 assert.deepEqual(values.config.main_urltest_nodes, ['selected']);
+values.route = { '.name': 'route', '.type': 'domain_route', urltest_nodes: ['selected', 'gone', 'selected'] };
+const stringify = JSON.stringify;
+let serializations = 0;
+try {
+  JSON.stringify = (...args) => { serializations++; return stringify(...args); };
+  assert.deepEqual(hp.reconcileUrltestNodes('homeproxy'), { changed: true, removed: 1, removedNodes: 0 });
+  assert.deepEqual(values.route.urltest_nodes, ['selected']);
+  assert.deepEqual(hp.reconcileUrltestNodes('homeproxy'), { changed: false, removed: 0, removedNodes: 0 });
+} finally { JSON.stringify = stringify; }
+assert.equal(serializations, 0, 'filter-only URLTest reconciliation does not serialize lists');
 for (const input of ['', 'abc', 'https://example.invalid/测试',
                      'https://example.invalid/😀?token=🚀', 'a'.repeat(64), '😀'.repeat(64),
                      '\u{10000}\u{10ffff}', '\ud800', '\udfff']) {

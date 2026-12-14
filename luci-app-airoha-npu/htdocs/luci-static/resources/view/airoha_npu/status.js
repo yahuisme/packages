@@ -45,9 +45,16 @@ function detailRow(label, valueNode) {
 
 return view.extend({
 	load: function() {
-		return Promise.all([getInfo(), getStatus(), getFlow()].map(function(p) {
-			return p.catch(function() { return null; });
-		}));
+		// Timestamp each reply, not the completion of the slowest request.
+		var times = {};
+		function timed(request, key) {
+			return request.then(function(value) {
+				times[key] = performance.now();
+				return value;
+			}, function() { return null; });
+		}
+		return Promise.all([getInfo().catch(function() { return null; }),
+			timed(getStatus(), 'cpu'), timed(getFlow(), 'flow'), times]);
 	},
 
 	render: function(data) {
@@ -73,7 +80,10 @@ return view.extend({
 		}
 
 		// Relative chart time and poll deadlines must survive wall-clock corrections.
-		var samples = [], lastRequest = performance.now(), lastFlowRequest = lastRequest, lastPpeRequest = -Infinity, ceiling = 1000;
+		var times = data[3] || {}, now = performance.now();
+		var lastRequest = data[1] ? times.cpu ?? now : -Infinity;
+		var lastFlowRequest = data[2] ? times.flow ?? now : -Infinity;
+		var samples = [], lastPpeRequest = -Infinity, ceiling = 1000;
 		var chartValue = E('span', { id: 'npu-chart-value' }, '—');
 		function svgNode(tag, attrs, text) {
 			var node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -169,12 +179,12 @@ return view.extend({
 			setAttribute(areaNode, 'd', area);
 			setAttribute(lineNode, 'd', path);
 		}
-		function sample(s) {
+		function sample(s, time = performance.now()) {
 			var value = s && s.cpu_cur_freq;
 			value = typeof value === 'number' && isFinite(value) && value > 0 ? value / 1000 : null;
 			if (s && typeof s.cpu_max_freq === 'number' && isFinite(s.cpu_max_freq) && s.cpu_max_freq > 0)
 				ceiling = s.cpu_max_freq / 1000;
-			samples.push({ time: performance.now(), value: value });
+			samples.push({ time: time, value: value });
 			setText(chartValue, value == null ? _('Unknown') : value + ' MHz');
 			drawChart();
 		}
@@ -268,7 +278,7 @@ return view.extend({
 		updateStatus(status);
 		updateFlow(flow);
 		updatePpe(null);
-		sample(status);
+		sample(status, times.cpu);
 
 		var statusPending = false, flowPending = false, ppePending = false;
 		function ownsPage() { return self.pollFn === refresh && page.isConnected; }

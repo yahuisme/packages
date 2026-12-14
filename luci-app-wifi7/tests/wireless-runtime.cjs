@@ -52,6 +52,12 @@ const mode=process.argv[2]||'availability';
    assert.match(badges()[0],/Enabled/,'the independent radio up flag is still known');
    status.radio0.interfaces = [];
    await h.poll();assert.match(h.q('[data-mlo-summary-status]').textContent,/Inactive/);
+   status.radio0.interfaces=[{section:'mlo0',ifname:'ap-mld',mld:true,up:'false'}];
+   await h.poll();assert.match(h.q('[data-mlo-summary-status]').textContent,/Unavailable/,'invalid interface up cannot prove a live MLD');
+   status.radio0.interfaces[0].up=false;
+   await h.poll();assert.match(h.q('[data-mlo-summary-status]').textContent,/Inactive/);
+   delete status.radio0.interfaces[0].up;
+   await h.poll();assert.match(h.q('[data-mlo-summary-status]').textContent,/ap-mld/,'optional up may be omitted');
    console.log('PASS native network denial/empty/malformed/explicit down/recovery');
   } else {
    await h.poll();calls.length=0;await h.poll();

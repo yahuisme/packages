@@ -29,6 +29,8 @@ CRON_FILE="$ROOT/root"
 CRON_LOCK="$ROOT/lock"
 CRON_TAG='#homeproxy_autosetup'
 HP_DIR='/etc/homeproxy'
+awk() { busybox awk "$@"; }
+sed() { busybox sed "$@"; }
 lock() { printf '%s\n' "$*" >> "$ROOT/lock-trace"; }
 log() { printf '%s\n' "$*" >> "$ROOT/log"; }
 cron_service() { printf '%s\n' "$*" >> "$ROOT/service-calls"; return 0; }
@@ -49,6 +51,19 @@ config_get() { eval "$1=\"\${SCHEDULE:-0 */6 * * *}\""; }
         self.assertEqual(self.table.read_text(), OTHER + JOB)
         self.assertEqual(self.notice.read_text(), 'root\n')
         self.assertEqual(self.table.stat().st_mode & 0o777, 0o600)
+
+    def test_disabled_leaves_unterminated_unrelated_job_untouched(self):
+        self.table.write_text(OTHER.rstrip('\n'))
+        result = self.run_cron("configure_subscription_cron 0 ''")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table.read_text(), OTHER.rstrip('\n'))
+        self.assertFalse(self.notice.exists())
+
+    def test_add_after_unterminated_unrelated_job(self):
+        self.table.write_text(OTHER.rstrip('\n'))
+        result = self.run_cron("configure_subscription_cron 1 '0 */6 * * *'")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table.read_text(), OTHER + JOB)
 
     def test_unchanged_does_not_notify(self):
         self.table.write_text(OTHER + JOB)

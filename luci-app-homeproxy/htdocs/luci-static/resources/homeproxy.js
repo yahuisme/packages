@@ -205,7 +205,8 @@ return baseclass.extend({
 				return true;
 			});
 
-			if (JSON.stringify(normalized) !== JSON.stringify(filtered)) {
+			// filter() only removes entries; equal lengths imply the same list.
+			if (normalized.length !== filtered.length) {
 				uci.set(uciconfig, section, option, filtered.length ? filtered : null);
 				changed = true;
 			}

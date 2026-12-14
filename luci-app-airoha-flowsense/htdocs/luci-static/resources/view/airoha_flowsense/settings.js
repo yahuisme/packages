@@ -117,7 +117,6 @@ return view.extend({
 				}
 				if (reset || !accelerationDirty[key] || !canEdit) { input.checked = !!(canEdit && (baseline && baseline[key] !== -1 ? baseline[key] === 1 : state.configured)); input.indeterminate = !canEdit; accelerationDirty[key] = false; }
 			});
-			lockAcceleration();
 		}
 		function settingsBusy() {
 			if (!accelerationSaving) return false;
@@ -129,6 +128,7 @@ return view.extend({
 			monitorDirty = {}; accelerationDirty = {};
 			paintAcceleration(accelerationState, true);
 			paintMonitor();
+			lockAcceleration();
 		};
 		function paintMonitor() {
 			if (!monitorDirty.target)
@@ -137,7 +137,6 @@ return view.extend({
 				enabled.checked = !!(monitorState && (baseline && baseline.enabled !== -1 ? baseline.enabled === 1 : monitorState.enabled));
 				enabled.indeterminate = !monitorState;
 			}
-			lockAcceleration();
 		}
 		function refreshAction() {
 			return E('button', { 'class': 'cbi-button cbi-button-neutral', 'type': 'button', 'click': function() { return self.refreshSettings(); } }, _('Refresh current state'));
@@ -233,8 +232,10 @@ return view.extend({
 						// Don't let another click replace a pending record we could not read.
 						settingsReady = !!(data[1] && data[1].success === true);
 						baseline = settingsReady ? remaining(data[1].pending) : null;
+						// Losing an unedited control also needs a read-only recovery action.
+						var previouslyEditable = accelerationKeys.filter(editable);
 						paintAcceleration(data[0], true); paint(data[1]);
-						var refreshed = settingsReady && !!data[0] && readable(desired);
+						var refreshed = settingsReady && !!data[0] && !!monitorState && previouslyEditable.every(editable);
 						var accOK = accelerationKeys.every(function(key) { return desired[key] === -1 || editable(key) && accelerationState[key].configured === !!desired[key] && accelerationState[key].enabled === !!desired[key]; });
 						var monOK = desired.enabled === -1 || monitorState && monitorState.target === desired.target && monitorState.enabled === !!desired.enabled;
 						if (checkpoint) {
@@ -275,7 +276,7 @@ return view.extend({
 			enabled = root.querySelector('[data-name="enabled"] input[type="checkbox"]');
 			target.addEventListener('input', function() { monitorDirty.target = true; });
 			enabled.addEventListener('change', function() { monitorDirty.enabled = true; });
-			paint(initial); paintAcceleration(initialAcceleration, true);
+			paint(initial); paintAcceleration(initialAcceleration, true); lockAcceleration();
 			if (!settingsReady || !monitorState || !accelerationReadable()) warnRead(saved);
 			return root;
 		});

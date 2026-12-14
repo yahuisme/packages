@@ -75,7 +75,7 @@ service_started() {
 
 service_triggers() {
 	local enabled ifaces iface
-	config_load "$NAME"
+	# procd_close_service runs here with prepare_instance's UCI snapshot.
 	config_get_bool enabled "main" "enabled" "0"
 	if [ "$enabled" -eq 1 ]; then
 		config_get ifaces "main" "ifaces"

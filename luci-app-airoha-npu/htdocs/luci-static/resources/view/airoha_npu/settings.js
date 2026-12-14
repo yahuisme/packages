@@ -68,6 +68,7 @@ return view.extend({
 			govList.indexOf(status.cpu_governor) >= 0 && freqList.indexOf(String(status.cpu_max_freq)) >= 0;
 
 		if (!cpuAvailable) {
+			delete this.settingsMap;
 			this.handleSave = this.handleSaveApply = this.handleReset = null;
 			return E('div', {}, [
 				E('h2', {}, _('Airoha SoC Settings')),
@@ -75,6 +76,10 @@ return view.extend({
 			]);
 		}
 
+		// A prior failed load may have hidden the prototype's footer actions.
+		delete this.handleSave;
+		delete this.handleSaveApply;
+		delete this.handleReset;
 		var settingsState;
 		function supported(pair) {
 			return govList.indexOf(pair.governor) >= 0 && freqList.indexOf(pair.freq) >= 0;

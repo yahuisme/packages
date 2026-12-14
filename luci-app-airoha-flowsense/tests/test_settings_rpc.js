@@ -132,6 +132,24 @@ source+=`(async()=>{
  assert.equal(input('enabled').checked,false,'a draft target must not retain the stale enabled flag');
  await mods.app.handleSaveApply();
  assert.deepEqual(sample.monitor,{target:'draft-only.example',enabled:false});
+ // A committed acceleration-only change can lose monitor readback independently.
+ input('hardware').checked=false;input('hardware').dispatchEvent(new w.Event('change'));
+ overviewError=true;await mods.app.handleSaveApply();
+ assert.equal(accelerationSample.hardware.configured,false);assert.equal(staged,null);
+ assert(input('target').disabled);assert(input('enabled').indeterminate);
+ const recover=notification.querySelector('button');assert(recover,'lost monitor after acceleration Apply must offer read-only recovery');
+ overviewError=false;before=calls.length;recover.click();await settle();await settle();
+ assert.deepEqual(calls.slice(before),['getSettings','getAcceleration']);
+ assert(!input('target').disabled);assert.equal(input('target').value,'draft-only.example');
+ // A valid RPC envelope may still lose just one previously editable flag.
+ edit('probe-only.example');
+ injected={method:'getAcceleration',result:{...accelerationSample,hardware:{...knownHardware,enabled:null}}};
+ await mods.app.handleSaveApply();assert.equal(sample.monitor.target,'probe-only.example');
+ assert(input('hardware').disabled && input('hardware').indeterminate);
+ const readFlags=notification.querySelector('button');assert(readFlags,'lost acceleration flag needs read-only recovery');
+ injected=null;before=calls.length;readFlags.click();await settle();await settle();
+ assert.deepEqual(calls.slice(before),['getSettings','getAcceleration']);
+ assert(!input('hardware').disabled && !input('hardware').checked);
  writable=false;await remount();before=calls.length;await mods.app.handleSaveApply();await mods.app.handleReset();assert.equal(calls.length,before);
  assert(input('target').disabled);assert.equal(count('getOverview') + count('getTelemetry'),0);assert.equal(polls.size,0);
  console.log('PASS Settings committed monitor reuse, RPC counts, Save/Reset/reload, Apply/partial retry, unknown/readonly and pending-error readback');w.close();

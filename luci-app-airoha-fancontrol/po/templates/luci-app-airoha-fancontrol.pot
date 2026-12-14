@@ -127,6 +127,9 @@ msgstr ""
 msgid "Performance - Maximum cooling"
 msgstr ""
 
+msgid "The selected fan curve is missing or invalid. Choose another preset or restore the fan configuration."
+msgstr ""
+
 msgid "Custom fan curve"
 msgstr ""
 

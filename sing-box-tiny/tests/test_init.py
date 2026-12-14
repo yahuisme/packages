@@ -76,7 +76,7 @@ class ServiceInit(unittest.TestCase):
             (root / 'lib/functions.sh').write_text(r'''
 list_contains() { eval "local list=\${$1}"; case " $list " in *" $2 "*) return 0;; *) return 1;; esac; }
 uci_get() { printf '%s\n' "$4"; }
-config_load() { [ "$FAULT" != config ]; }
+config_load() { printf '%s\n' "$1" >> "$IPKG_INSTROOT/loads"; [ "$FAULT" != config ]; }
 config_get_bool() { local value="$4"; [ "$3" != enabled ] || value="$ENABLED"; export "$1=$value"; }
 config_get() { export "$1=$4"; }
 mkdir() { [ "$1:$2" = '-p:/usr/share/sing-box' ] && [ "$FAULT" != mkdir ]; }
@@ -101,11 +101,14 @@ printf '%s\n' "$4"
             cases += [('start main', fault, '1') for fault in ('', 'ubus')]
             for action, fault, enabled in cases:
                 with self.subTest(action=action, fault=fault, enabled=enabled):
+                    loads = root / 'loads'
+                    loads.unlink(missing_ok=True)
                     result = subprocess.run(['busybox', 'ash', str(rc), str(init), *action.split()],
                                             env=dict(os.environ, FAULT=fault, ENABLED=enabled, IPKG_INSTROOT=directory,
                                                      METHOD='add' if ' ' in action else 'set',
                                                      PATH=directory + ':' + os.environ['PATH']),
                                             capture_output=True, text=True, timeout=10)
+                    self.assertEqual(loads.read_text().splitlines(), ['sing-box'], 'instance and triggers must share one UCI snapshot')
                     if fault and fault != 'ubus':
                         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertEqual(result.stdout, '')
@@ -169,7 +172,7 @@ printf '%s\n' "$4"
                 expected = [trigger('config.change', 'package', 'sing-box', 'reload')]
                 if enabled == '1':
                     expected = [trigger('interface.update', 'interface', iface, 'restart') for iface in ('wan', 'wan6')] + expected
-                data = self.render_procd('procd_open_trigger; service_triggers; procd_close_trigger', enabled=enabled)
+                data = self.render_procd('config_load "$NAME"; procd_open_trigger; service_triggers; procd_close_trigger', enabled=enabled)
                 self.assertEqual(data['triggers'], expected)
 
     def test_tiny_is_the_only_package_and_installs_non_listening_default(self):

@@ -127,6 +127,9 @@ msgstr "性能"
 msgid "Performance - Maximum cooling"
 msgstr "性能 - 强劲散热"
 
+msgid "The selected fan curve is missing or invalid. Choose another preset or restore the fan configuration."
+msgstr "所选风扇曲线缺失或无效。请选择其他预设或恢复风扇配置。"
+
 msgid "Custom fan curve"
 msgstr "自定义风扇曲线"
 

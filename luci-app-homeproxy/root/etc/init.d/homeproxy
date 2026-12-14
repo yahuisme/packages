@@ -656,6 +656,16 @@ notify_cron() {
 	printf '%s\n' 'root' >> "${CRON_FILE%/*}/cron.update"
 }
 
+filter_subscription_cron() {
+	if [ "$1" -eq 1 ]; then
+		# Terminate the last unrelated record before appending our job.
+		awk -v tag="$CRON_TAG" '$0 !~ ("[[:space:]]" tag "[[:space:]]*$")' "$CRON_FILE"
+	else
+		# Removal alone must not add a missing newline to unrelated jobs.
+		sed "/[[:space:]]${CRON_TAG}[[:space:]]*$/d" "$CRON_FILE"
+	fi
+}
+
 configure_subscription_cron() {
 	local enabled="$1" schedule="$2"
 	# BusyBox crond skips dot-named files when scanning the crontab directory.
@@ -668,24 +678,22 @@ configure_subscription_cron() {
 		return 1
 	}
 
+	if [ "$enabled" -eq 1 ] && ! validate_cron "$schedule"; then
+		log "Error: invalid client subscription update schedule."
+		enabled=0
+	fi
 	if [ -f "$CRON_FILE" ]; then
-		sed "/[[:space:]]${CRON_TAG}[[:space:]]*$/d" "$CRON_FILE" > "$tmp" || {
+		filter_subscription_cron "$enabled" > "$tmp" || {
 			rm -f "$tmp"
 			lock -u "$CRON_LOCK"
 			return 1
 		}
 	fi
 
-	if [ "$enabled" -eq 1 ]; then
-		if validate_cron "$schedule"; then
-			if ! printf '%s %s %s\n' "$schedule" "$HP_DIR/scripts/update_crond.sh" "$CRON_TAG" >> "$tmp"; then
-				rm -f "$tmp"
-				lock -u "$CRON_LOCK"
-				return 1
-			fi
-		else
-			log "Error: invalid client subscription update schedule."
-		fi
+	if [ "$enabled" -eq 1 ] && ! printf '%s %s %s\n' "$schedule" "$HP_DIR/scripts/update_crond.sh" "$CRON_TAG" >> "$tmp"; then
+		rm -f "$tmp"
+		lock -u "$CRON_LOCK"
+		return 1
 	fi
 
 	chmod 600 "$tmp" || {

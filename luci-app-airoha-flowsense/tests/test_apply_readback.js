@@ -8,9 +8,14 @@ source+=`(async()=>{
  const descriptor=Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype,'checked');
  let writes=0;
  Object.defineProperty(w.HTMLInputElement.prototype,'checked',{...descriptor,set(value){if(root.contains(this))writes++;descriptor.set.call(this,value)}});
+ const disabled=Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype,'disabled');
+ let locks=0;
+ Object.defineProperty(w.HTMLInputElement.prototype,'disabled',{...disabled,set(value){if(root.contains(this))locks++;disabled.set.call(this,value)}});
  input('target').value='verified.example';input('target').dispatchEvent(new w.Event('input'));
  writes=0;const before=calls.length;await mods.app.handleSaveApply();
  console.log('Apply successful readback checkbox assignments:',writes);
+ assert(locks<=12,'six controls need at most one lock and one unlock each, saw '+locks);
+ assert(!input('target').disabled && !input('hardware').disabled && input('ap').disabled);
  assert.equal(writes,5,'one paint per verified Apply readback');
  assert.deepEqual(calls.slice(before),['saveSettings','getSettings','applySettings','getAcceleration','getSettings']);
  assert(notification.textContent.includes('saved and applied'));

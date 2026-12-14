@@ -52,7 +52,7 @@ const appendLog = (session, result) => {
 		session.text += session.decoder.decode(bytes, { stream: true });
 		if (session.text.length > logWindow) {
 			dropped = session.text.length - logWindow;
-			const cut = session.text.indexOf('\n', dropped);
+			const cut = session.text.indexOf('\n', dropped - 1);
 			// A final newline may terminate the only line in the retained window.
 			if (cut >= 0 && cut < session.text.length - 1) dropped = cut + 1;
 			else if ((session.text.charCodeAt(dropped) & 0xfc00) === 0xdc00) dropped++;

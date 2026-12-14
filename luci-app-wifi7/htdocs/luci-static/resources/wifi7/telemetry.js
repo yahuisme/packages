@@ -92,7 +92,7 @@ function parse(raw) {
 				link = {}; device.links[m[1]] = link;
 			} else if (link && (m = text.match(/^channel (\d+) \((\d+) MHz\)(?:, width: ([^,]+))?/))) {
 				link.channel = Number(m[1]); link.frequency = Number(m[2]); link.width = m[3] || '';
-			} else if (link && (m = text.match(/^txpower ([\d.]+) dBm/))) link.txpower = Number(m[1]);
+			} else if (link && (m = text.match(/^txpower (-?\d+(?:\.\d+)?) dBm/))) link.txpower = Number(m[1]);
 		} else if (section === 'stations') {
 			if (!out.stations[name]) return;
 			if ((m = text.match(/^Station ([0-9a-f:]{17})\b/i))) {

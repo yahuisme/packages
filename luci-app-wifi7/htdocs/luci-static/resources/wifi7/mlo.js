@@ -77,8 +77,10 @@ function flattenRuntime(status) {
 	for (let radioName in status) {
 		let radio = status[radioName];
 
-
 		for (let iface of L.toArray(radio.interfaces)) {
+			// Optional when the radio supplies the state; never coerce a malformed flag.
+			if (radio.up && 'up' in iface && typeof iface.up !== 'boolean')
+				throw new Error('Invalid interface status');
 			if (!iface.section)
 				continue;
 

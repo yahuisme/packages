@@ -43,6 +43,9 @@ async function until(predicate) {
   assert(schedule.isActive('subscription'),'enabling auto-update reveals the top-level cron field');
   schedule.getUIElement('subscription').setValue('99 * * * *');schedule.triggerValidation('subscription');
   await assert.rejects(h.map.parse(),/invalid/i,'top-level cron field keeps native validation');
+  schedule.getUIElement('subscription').setValue('  17\t*/3\u00a0 *  * * ');schedule.triggerValidation('subscription');
+  await h.map.parse();
+  assert.equal(uci.get('homeproxy','subscription','auto_update_time'),'17 */3 * * *','persist the same ASCII fields accepted by init');
   schedule.getUIElement('subscription').setValue('23 4 * * 1');schedule.triggerValidation('subscription');
   await h.map.parse();
   assert.equal(h.mods.uci.get('homeproxy','subscription','auto_update_time'),'23 4 * * 1');
