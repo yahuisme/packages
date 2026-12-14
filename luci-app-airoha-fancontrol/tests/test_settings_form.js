@@ -211,6 +211,19 @@ const w = j.window;
   mods.ui.changes.apply=()=>{applies++;};
   await app.handleSaveApply(null,'0');
   assert.equal(applies,1,'normal Apply works after earlier rejected saves');
+  // Hold the native reset at renderChildren: the old controls still exist.
+  const renderChildren=map.renderChildren;
+  let releaseReset;
+  const resetGate=new Promise(resolve=>{releaseReset=resolve;});
+  map.renderChildren=async function(...args){map.renderChildren=renderChildren;await resetGate;return renderChildren.apply(this,args);};
+  map.lookupOption('mode','settings')[0].getUIElement('settings').setValue('manual');
+  const pendingReset=app.handleReset();
+  try {
+   await assert.rejects(app.handleSaveApply(null,'0'),/in progress/,'Apply cannot stage the draft Reset is discarding');
+   assert.equal(applies,1);
+   assert.equal(values.settings.mode,'auto');
+  } finally {releaseReset();await pendingReset;map.renderChildren=renderChildren;}
+  assert.equal(map.lookupOption('mode','settings')[0].formvalue('settings'),'auto');
   let releaseSet, startSet;
   holdSet=new Promise(resolve=>{releaseSet=resolve;});
   const reachedSet=new Promise(resolve=>{startSet=resolve;});

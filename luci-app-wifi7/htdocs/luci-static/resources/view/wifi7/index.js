@@ -380,10 +380,12 @@ return view.extend({
 		function update(includeClients, initial) {
 			if ((!initial && !root.isConnected) || document.visibilityState === 'hidden') return Promise.resolve();
 			if (busy) return busy;
-			var clientsSkipped = !includeClients;
+			var clientsSkipped = !includeClients, clientReadFinished = false;
 			busy = Promise.all([
 				settled(telemetry.guard(wireless())),
 				includeClients ? settled(telemetry.guard(devices().then(function(reply) {
+					// The guard bounds the caller, but does not cancel the RPC.
+					if (clientReadFinished) return [];
 					// Enumeration may finish after the client tab is no longer visible.
 					if (!root.isConnected || activeTab !== 3 || document.visibilityState === 'hidden') {
 						clientsSkipped = true;
@@ -393,7 +395,7 @@ return view.extend({
 					return Promise.all(Array.from(new Set(reply.devices)).map(function(d) {
 						return Promise.all([settled(assoc(d)), settled(info(d))]).then(function(r) { return { name: d, stations: r[0], info: r[1] }; });
 					}));
-				}))) : Promise.resolve({ ok: true, value: [] }),
+				})).finally(function() { clientReadFinished = true; })) : Promise.resolve({ ok: true, value: [] }),
 				settled(telemetry.guard(probe(includeClients ? '/usr/libexec/wifi7-status' : '/usr/libexec/wifi7-status-summary', []))),
 				Promise.all(radios.map(function(r) { return settled(telemetry.guard(info(r['.name']))); }))
 			]).then(function(result) {

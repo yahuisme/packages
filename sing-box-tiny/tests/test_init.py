@@ -216,6 +216,13 @@ endef
             config = json.loads((dest / 'etc/sing-box/config.json').read_bytes())
             self.assertFalse(config.get('inbounds'))
 
+    def test_tailscale_kconfig_selects_required_gvisor_without_changing_defaults(self):
+        recipe = (INIT.parents[1] / 'Makefile').read_text()
+        options = recipe.split('define Package/sing-box-tiny/config\n', 1)[1].split('\nendef', 1)[0]
+        tailscale = options.split('config SING_BOX_TINY_BUILD_TAILSCALE\n', 1)[1].split('config ', 1)[0]
+        self.assertIn('select SING_BOX_TINY_BUILD_GVISOR', tailscale)
+        self.assertNotIn('default y', tailscale)
+
     def test_removed_embedded_tor_option_is_not_advertised(self):
         recipe = (INIT.parents[1] / 'Makefile').read_text()
         self.assertNotIn('SING_BOX_TINY_BUILD_EMBEDDED_TOR', recipe)

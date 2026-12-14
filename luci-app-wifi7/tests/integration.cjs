@@ -124,6 +124,30 @@ async function main(){if(OUT)fs.mkdirSync(OUT,{recursive:true});const results=[]
   assert.equal(full(),1,'reselecting the active pane must not queue a duplicate full collector');
   await h.poll();assert.equal(full(),2,'next scheduled refresh still runs');
  });
+ await test('timed-out client enumeration cannot start an old station scan',async h=>{
+  await h.poll();await h.tab(3);await h.poll();
+  const post=h.mods.request.post, setTimeout=h.w.setTimeout.bind(h.w), clearTimeout=h.w.clearTimeout.bind(h.w);
+  const deadlines=new Map();let next=-1,release;
+  h.w.setTimeout=(fn,ms,...args)=>{
+   if(ms!==12000)return setTimeout(fn,ms,...args);
+   deadlines.set(next,fn);return next--;
+  };
+  h.w.clearTimeout=id=>id<0?deadlines.delete(id):clearTimeout(id);
+  h.mods.request.post=async(url,req)=>{
+   if(req.params[1]==='iwinfo'&&req.params[2]==='devices')await new Promise(r=>release=r);
+   return post(url,req);
+  };
+  const scanCalls=()=>h.calls.filter(c=>c.object==='iwinfo'&&(c.method==='assoclist'||c.params.device==='ap-mld')).length;
+  const before=scanCalls(), pending=h.poll();
+  await tick();assert(release,'fixture held a live device enumeration');
+  assert.equal(deadlines.size,1,'unrelated requests finished, leaving only the enumeration deadline');
+  [...deadlines.values()][0]();await pending;
+  h.mods.request.post=post;
+  release();await tick();
+  assert.equal(scanCalls(),before,'late enumeration must not issue station or per-interface requests');
+  await h.poll();
+  assert.equal(scanCalls(),before+2,'a fresh client poll still scans normally');
+ });
  for(const exit of ['detach','other tab','background']) await test('client enumeration does not start per-interface requests after '+exit,async h=>{
   await h.poll();const post=h.mods.request.post;let hold=false,release;
   h.mods.request.post=async(url,req)=>{

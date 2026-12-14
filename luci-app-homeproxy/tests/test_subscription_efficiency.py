@@ -137,7 +137,7 @@ function countedMap(a,cb){calls++;slots+=length(a);return map(a,cb);}
 
     def test_complete_index_skip_retains_claims_and_group_local_identity(self):
         updater = (BASE / 'update_subscriptions.uc').read_text()
-        common = updater[updater.index('function has_value'):updater.index('function normalize_list')]
+        common = updater[updater.index('function has_value'):updater.index('function normalize_host_list')]
         key = updater[updater.index('function connection_key'):updater.index('function main()')]
         phase = updater[updater.index('\tconst existing_ids ='):updater.index('\n\t/* Abort before commit')]
         phase = phase.replace('return false;', 'rejected = true;')

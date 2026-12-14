@@ -177,21 +177,23 @@ return view.extend({
 			}
 			return parse.call(this);
 		};
-		// LuCI disables only the clicked action. Reject overlapping saves so
-		// the native Save & Apply chain cannot apply a pending Save.
-		var saving = false, save = map.save, reset = map.reset;
+		// LuCI disables only the clicked action. Keep Save and the asynchronous
+		// Reset redraw mutually exclusive so Apply cannot stage a discarded draft.
+		var pending = false, save = map.save, reset = map.reset;
 		function busy() {
 			var message = _('Another operation is in progress. Retry later.');
 			ui.addNotification(null, E('p', {}, [message]), 'warning');
 			return message;
 		}
-		map.reset = function() {
-			if (saving) { busy(); return Promise.resolve(); }
-			return reset.call(this);
+		map.reset = async function() {
+			if (pending) { busy(); return; }
+			pending = true;
+			try { return await reset.call(this); }
+			finally { pending = false; }
 		};
 		map.save = async function(cb, silent) {
-			if (saving) throw new Error(busy());
-			saving = true;
+			if (pending) throw new Error(busy());
+			pending = true;
 			// Own only this map's error dialog; keep native validation and rejection.
 			try { return await save.call(this, cb, true); }
 			catch (error) {
@@ -204,7 +206,7 @@ return view.extend({
 				], 'fan-settings-modal');
 				throw error;
 			}
-			finally { saving = false; }
+			finally { pending = false; }
 		};
 		var settings = map.section(form.NamedSection, 'settings', 'fancontrol', _('Control Mode'));
 		settings.anonymous = true;

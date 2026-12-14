@@ -78,6 +78,11 @@ function normalizeHysteriaHoppingPort(mport) {
 	return ports.length ? ports : null;
 }
 
+function splitHysteriaALPN(value) {
+	const alpn = value.split(',').map(part => part.trim()).filter(Boolean);
+	return alpn.length ? alpn : null;
+}
+
 function getShareLinkDescription(features) {
 	return features.with_quic
 		? _('Supports AnyTLS, HTTP(S), Hysteria, Hysteria2, Shadowsocks, SOCKS4/4A/5, Trojan, TUIC, VLESS and VMess share links.')
@@ -231,7 +236,7 @@ function parseShareLink(uri, features) {
 				tls: '1',
 				tls_insecure: (params.get('insecure') === '1' || params.get('allowInsecure') === '1') ? '1' : '0',
 				tls_sni: params.get('peer'),
-				tls_alpn: params.get('alpn')
+				tls_alpn: splitHysteriaALPN(params.get('alpn') || '')
 			};
 
 			break;
@@ -1495,6 +1500,12 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 
 	o = s.option(form.DynamicList, 'tls_alpn', _('TLS ALPN'),
 		_('List of supported application level protocols, in order of preference.'));
+	o.renderWidget = function(section_id, option_index, cfgvalue) {
+		// Keep the original saved value for comparison so native Save stores a list.
+		if (typeof cfgvalue === 'string' && uci.get('homeproxy', section_id, 'type') === 'hysteria')
+			cfgvalue = splitHysteriaALPN(cfgvalue);
+		return form.DynamicList.prototype.renderWidget.call(this, section_id, option_index, cfgvalue);
+	};
 	o.depends('tls', '1');
 	o.modalonly = true;
 

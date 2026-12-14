@@ -50,34 +50,39 @@ export function wGET(url, ua, proxyUrl) {
 
 	const maxSize = 4 * 1024 * 1024;
 	const proxyArg = proxyUrl ? `--proxy ${shellQuote(proxyUrl)} ` : '';
-	const outfd = popen(
-		`/usr/bin/curl -fsSL --compressed --retry 3 --retry-all-errors --retry-delay 1 ` +
+	const command = `/usr/bin/curl -fsSL --compressed ` +
 		`--connect-timeout 10 --max-time 60 ` +
 		`--max-filesize ${maxSize} ${proxyArg}-A ${shellQuote(ua)} ${shellQuote(url)} ` +
-		`2>/dev/null`
-	);
-	if (!outfd)
-		return null;
+		`2>/dev/null`;
 
-	let chunks = [], total = 0, oversized = false;
-	while (true) {
-		const chunk = outfd.read(64 * 1024);
-		if (chunk === null || chunk === '')
-			break;
-		total += length(chunk);
-		if (total > maxSize) {
-			oversized = true;
-			break;
+	// curl cannot rewind stdout after a partial transfer. Give each attempt
+	// its own pipe and discard all bytes if that attempt fails.
+	for (let attempt = 0; attempt < 4; attempt++) {
+		if (attempt) sleep(1000);
+		const outfd = popen(command);
+		if (!outfd)
+			return null;
+
+		let chunks = [], total = 0, eof = false;
+		while (true) {
+			const chunk = outfd.read(64 * 1024);
+			if (chunk === null || chunk === '') {
+				eof = chunk === '';
+				break;
+			}
+			total += length(chunk);
+			if (total > maxSize) break;
+			push(chunks, chunk);
 		}
-		push(chunks, chunk);
+		const exitcode = outfd.close();
+		if (total > maxSize || exitcode === 63)
+			return null;
+		if (exitcode !== 0 || !eof)
+			continue;
+		const output = join('', chunks);
+		return isBinary(output) ? null : trim(output);
 	}
-	const exitcode = outfd.close();
-	const output = join('', chunks);
-
-	if (exitcode !== 0 || oversized || isBinary(output))
-		return null;
-
-	return trim(output);
+	return null;
 };
 /* Utilities end */
 
@@ -426,11 +431,15 @@ export function renderOutbound(node) {
 		const use_reality = node.type in ['anytls', 'vless'] && node.tls_reality === '1';
 		if (use_reality && (isEmpty(tls_utls_value) || tls_utls_value in ['none', 'disable', 'disabled']))
 			die('REALITY requires a uTLS fingerprint.');
+		// Older Hysteria links stored the comma-separated ALPN list as a scalar.
+		let alpn = node.tls_alpn;
+		if (node.type === 'hysteria' && type(alpn) === 'string' && !isEmpty(alpn))
+			alpn = filter(map(split(alpn, ','), (value) => trim(value)), (value) => length(value));
 		return {
 			enabled: true,
 			server_name: node.tls_sni,
 			insecure: strToBool(node.tls_insecure),
-			alpn: node.tls_alpn,
+			alpn,
 			min_version: node.tls_min_version,
 			max_version: node.tls_max_version,
 			cipher_suites: node.tls_cipher_suites,

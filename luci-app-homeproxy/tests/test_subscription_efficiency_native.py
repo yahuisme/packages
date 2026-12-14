@@ -147,6 +147,26 @@ exit(code);'''
         self.assertEqual(state['stderr'].count('RELOAD\n'), 1)
         self.assertEqual(state['returncode'], 4, state['stderr'])
 
+    def test_hysteria_share_link_alpn_persists_as_a_list(self):
+        payloads = {URL: 'hysteria://proxy.example:443?upmbps=10&downmbps=20&alpn=h3%2Chysteria#fixture'}
+        state = self.run_main(payloads)
+        self.assertEqual(state['returncode'], 0, state['stderr'])
+        self.assertEqual(state['sections'][0]['tls_alpn'], ['h3', 'hysteria'])
+        self.assertIn("list tls_alpn 'h3'", state['after'])
+        self.assertIn("list tls_alpn 'hysteria'", state['after'])
+        repeated = self.run_main(payloads, state['after'])
+        self.assertEqual(repeated['returncode'], 0, repeated['stderr'])
+        self.assertEqual(repeated['after'], state['after'])
+        self.assertFalse(any(call[0] in ('set', 'delete', 'commit') for call in repeated['calls']))
+
+        legacy = state['after'].replace("\tlist tls_alpn 'h3'\n\tlist tls_alpn 'hysteria'",
+                                        "\toption tls_alpn 'h3,hysteria'")
+        self.assertNotEqual(legacy, state['after'])
+        renamed = payloads[URL].replace('#fixture', '#renamed')
+        partial = self.run_main({URL: renamed + '\ninvalid sibling'}, legacy)
+        self.assertEqual(partial['returncode'], 3, partial['stderr'])
+        self.assertEqual(partial['sections'][0]['.name'], state['sections'][0]['.name'])
+
     def test_mihomo_tls_cannot_silently_become_plaintext(self):
         template = ('proxies:\n- {name: secure, type: %s, server: proxy.example, port: 443, '
                     'username: user, password: secret, tls: %s}\n')

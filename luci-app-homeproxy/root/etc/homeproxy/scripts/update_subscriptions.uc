@@ -996,7 +996,7 @@ function parse_uri(uri) {
 				tls: '1',
 				tls_insecure: (params.insecure === '1' || params.allowInsecure === '1') ? '1' : '0',
 				tls_sni: params.peer,
-				tls_alpn: params.alpn
+				tls_alpn: normalize_alpn(params.alpn)
 			};
 
 			break;
@@ -1506,7 +1506,9 @@ function connection_key(node) {
 		    option === 'grouphash' || option === 'isExisting' ||
 		    match(option, /^(\.|__)/) || !has_value(node[option]))
 			continue;
-		const value = option_value(node[option]);
+		// Match the ALPN interpreted by the outbound renderer for old HY1 imports.
+		const value = option_value(node.type === 'hysteria' && option === 'tls_alpn'
+			? normalize_alpn(node[option]) : node[option]);
 		// Legacy VMess imports omitted the explicit secure default.
 		if (node.type === 'vmess' && option === 'tls_insecure' && value === '0')
 			continue;

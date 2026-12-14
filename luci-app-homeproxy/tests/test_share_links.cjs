@@ -6,6 +6,10 @@ const passthrough = { extend: data => data };
 const hp = new Function('baseclass', 'rpc', 'form', helper)(passthrough, {declare: () => () => {}}, {DynamicList: passthrough});
 const parse = new Function('hp', '_', src.slice(src.indexOf('function normalizeHysteriaHoppingPort'), src.indexOf('const NODE_LATENCY_ROW_STATES')) + ';return parseShareLink;')(hp, s => s);
 const features = {with_quic: true};
+for (const [query, expected] of [ ['', null], ['&alpn=h3', ['h3']], ['&alpn=h3%2Chysteria', ['h3', 'hysteria']] ]) {
+ const node = parse('hysteria://example.com:443?upmbps=10&downmbps=20' + query, features);
+ assert.deepEqual(node.tls_alpn, expected, 'Hysteria ALPN uses the same list as the native editor');
+}
 for (const [tls, flags, expected] of [
  ['tls', {allowInsecure: ' YES ', insecure: false}, '1'],
  ['tls', {allowInsecure: 'false', insecure: true}, '0'],

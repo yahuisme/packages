@@ -100,9 +100,10 @@ settings_rpc() (
 				expected_json=$(settings_json)
 			fi
 			[ -f "$SETTINGS/pending.json" ] || { error unavailable; exit; }
-			input=$(cat "$SETTINGS/pending.json") && settings_parse && settings_supported || { error invalid; exit; }
+			input=$(cat "$SETTINGS/pending.json") && settings_parse || { error invalid; exit; }
 			# Reject a newer session's saved pair before touching either CPU field.
 			[ -z "$expected_json" ] || [ "$(settings_json)" = "$expected_json" ] || { error busy; exit; }
+			settings_supported || { error invalid; exit; }
 			oldgov=$(read_value "$POLICY/scaling_governor")
 			oldfreq=$(read_value "$POLICY/scaling_max_freq")
 			contains "$oldgov" "$(read_value "$POLICY/scaling_available_governors")" &&

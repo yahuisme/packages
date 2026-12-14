@@ -666,6 +666,14 @@ class Backend(unittest.TestCase):
         self.assertEqual(self.call('applySettings', dict(expected=json.dumps(original))), dict(error='busy'))
         self.assertEqual(before, {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.policy.iterdir()})
         self.assertEqual(self.call('getSettings')['pending'], replacement)
+        available = self.policy / 'scaling_available_frequencies'
+        available.write_text('1200000 1400000\n')
+        self.assertEqual(self.call('applySettings', dict(expected=json.dumps(original))), dict(error='busy'),
+                         'a newer pair remains a conflict even when its capability disappears')
+        self.assertEqual(self.call('applySettings', dict(expected=json.dumps(replacement))), dict(error='invalid'))
+        self.assertEqual(self.call('getSettings')['pending'], replacement)
+        available.write_text('500000 1200000 1400000\n')
+        before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.policy.iterdir()}
         for invalid in (None, False, 0, [], {}, '', 'null', '{broken', json.dumps(dict(governor='powersave'))):
             with self.subTest(expected=invalid):
                 self.assertEqual(self.call('applySettings', dict(expected=invalid)), dict(error='invalid'))

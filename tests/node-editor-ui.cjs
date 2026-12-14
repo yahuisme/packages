@@ -87,6 +87,21 @@ const { walk, FEATURES } = require('./homeproxy-editor-parity.cjs');
    assert.equal(persisted[sid].tls_sni,'retained.invalid');
    h.mods.ui.hideModal();await grid.renderMoreOptionsModal(sid);
    assert.equal(grid.getActiveModalMap().querySelectorAll('.cbi-tabmenu > li').length,4,'reopening does not duplicate tabs');
+   if(name==='node') {
+    h.mods.ui.hideModal();
+    Object.assign(persisted[sid],{type:'hysteria',tls:'1',tls_alpn:'h3, hysteria',hysteria_up_mbps:'20',hysteria_down_mbps:'30'});
+    h.mods.uci.unload('homeproxy');await h.map.load();await h.map.reset();
+    await grid.renderMoreOptionsModal(sid);
+    active=h.mods.dom.findClassInstance(grid.getActiveModalMap());reopened=walk(active);
+    const alpn=()=>Array.from(reopened.find(o=>o.option==='tls_alpn').formvalue(sid));
+    assert.deepEqual(alpn(),['h3','hysteria'],'legacy ALPN is displayed as separate native list entries');
+    set('label','Renamed Hysteria');
+    await active.save(null,true);
+    assert.deepEqual(Array.from(persisted[sid].tls_alpn),['h3','hysteria'],'saving a separate edit preserves protocol order and list shape');
+    h.mods.ui.hideModal();await h.map.load();await h.map.reset();await grid.renderMoreOptionsModal(sid);
+    reopened=walk(h.mods.dom.findClassInstance(grid.getActiveModalMap()));
+    assert.deepEqual(alpn(),['h3','hysteria'],'both entries survive a native save and reopen');
+   }
    console.log('PASS '+name+' native Basic/Transport/TLS/Advanced; invalid port rejected; Map.save/reload/reopen; literal label; SOCKS→VMess→SOCKS cascades retain inactive UCI');
   }finally{h.w.close();}
  }

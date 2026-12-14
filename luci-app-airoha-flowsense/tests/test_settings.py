@@ -511,6 +511,41 @@ case "$1:$2:$3" in call:service:set) printf '%s\n' "$4";; call:service:delete) :
                     self.assertFalse(instances)
                 self.assertEqual(result.returncode, expected, result.stderr)
 
+    def test_monitor_rc_common_does_not_enable_probe_on_failed_enabled_read(self):
+        rc, init = self.monitor_init_fixture()
+        self.script('fixture_ubus', '''#!/bin/sh
+case "$1:$2:$3" in call:service:set) printf '%s\n' "$4";; *) exit 1;; esac
+''')
+        config = self.d / 'etc/config/npu-monitor'
+        config.write_bytes((ROOT / 'root/etc/config/npu-monitor').read_bytes())
+        wrapper = (self.d / 'bin/uci').read_text()
+        marker = self.d / 'enabled-read-failed'
+        self.script('uci', wrapper.replace('#!/bin/sh\n', '''#!/bin/sh
+case "$*" in *"get npu-monitor.@jitter[0].enabled") touch "$FAILED_READ"; exit 1;; esac
+''', 1))
+        env = dict(self.env, IPKG_INSTROOT=str(self.d), FAILED_READ=str(marker),
+                   MONITOR_UBUS=str(self.d / 'bin/fixture_ubus'))
+        def start():
+            return subprocess.run([self.busybox, 'ash', str(rc), str(init), 'start'],
+                                  env=env, text=True, capture_output=True, timeout=10)
+
+        control = start()
+        self.assertEqual(control.returncode, 0, control.stderr)
+        service = json.loads(control.stdout)
+        self.assertTrue(service['instances'], 'the shipped absent option still defaults to enabled')
+        config.write_text("config jitter\n option target 'example.com'\n option enabled '0'\n")
+        marker.unlink(missing_ok=True)
+        failed = start()
+        self.assertTrue(marker.exists(), 'the existing explicit setting was unreadable')
+        failed_service = json.loads(failed.stdout)
+        self.assertEqual(failed_service['triggers'], service['triggers'])
+        self.assertFalse(failed_service.get('instances'), 'unreadable explicit off must not start the probe')
+        self.assertNotEqual(failed.returncode, 0)
+        self.script('uci', wrapper)
+        recovered = start()
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertFalse(json.loads(recovered.stdout).get('instances'))
+
     def test_monitor_apply_requires_procd_running_and_recovers_matching_pending(self):
         rc, init = self.monitor_init_fixture()
         self.env.update(IPKG_INSTROOT=str(self.d), MONITOR_UBUS=str(self.d / 'bin/ubus'))

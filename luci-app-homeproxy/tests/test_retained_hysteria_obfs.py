@@ -12,6 +12,17 @@ from client_generator_fixture import APP, SCRIPTS, ClientGenerator
 
 
 class RetainedHysteriaObfs(unittest.TestCase):
+    def test_legacy_hysteria_alpn_scalar_is_rendered_as_protocol_list(self):
+        with ClientGenerator() as f:
+            node = f.sections['node1']
+            node.update(type='hysteria', tls='1', hysteria_up_mbps='20', hysteria_down_mbps='30')
+            for saved, expected in [('h3,hysteria', ['h3', 'hysteria']),
+                                    (['h3', 'hysteria'], ['h3', 'hysteria']), ('h3', ['h3'])]:
+                with self.subTest(saved=saved):
+                    node['tls_alpn'] = saved
+                    client = next(o for o in f.generate()['outbounds'] if o.get('server'))
+                    self.assertEqual(client['tls']['alpn'], expected)
+
     def test_all_consumers_obey_hysteria2_obfs_selector(self):
         rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
         start = rpc.index('\t\t\t\tconst config = {', rpc.index('const buildProbeRuntime'))
@@ -26,6 +37,8 @@ class RetainedHysteriaObfs(unittest.TestCase):
                                 hysteria_up_mbps='20', hysteria_down_mbps='30')
                     if selector is not None:
                         node['hysteria_obfs_type'] = selector
+                    if protocol == 'hysteria':
+                        node['tls_alpn'] = 'h3,hysteria'
                     client = next(o for o in f.generate()['outbounds'] if o.get('server'))
                     server = dict(node, **{'.type': 'server', '.name': 'fixture', 'enabled': '1'})
                     adapter = f.root / 'server-uci.uc'
@@ -53,6 +66,9 @@ export function cursor() { return {
                                 {'type': selector, 'password': 'retained-obfs-secret'} if selector else None)
                     for value in (client, inbound, probe):
                         self.assertEqual(value.get('obfs'), expected)
+                    if protocol == 'hysteria':
+                        for value in (client, probe):
+                            self.assertEqual(value['tls']['alpn'], ['h3', 'hysteria'])
                     # Re-run both full generators with native libuci persistence.
                     # Disabling the selector must not delete its saved password.
                     confdir, savedir = f.root / 'config', f.root / 'saved'

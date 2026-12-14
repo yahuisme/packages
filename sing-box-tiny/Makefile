@@ -88,6 +88,7 @@ define Package/sing-box-tiny/config
 
     config SING_BOX_TINY_BUILD_TAILSCALE
     bool "Build with Tailscale support"
+    select SING_BOX_TINY_BUILD_GVISOR
 
     config SING_BOX_TINY_BUILD_UTLS
     bool "Build with uTLS support"
