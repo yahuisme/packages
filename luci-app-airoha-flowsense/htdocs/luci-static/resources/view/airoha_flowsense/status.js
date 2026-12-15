@@ -62,9 +62,19 @@ return view.extend({
 	handleSave: null,
 	handleSaveApply: null,
 	handleReset: null,
-	load: function() { return Promise.all([getTelemetry().catch(function() { return null; }), getAcceleration().catch(function() { return null; })]); },
+	load: function() {
+		var times = {};
+		function timed(request, key) {
+			return request.then(function(value) {
+				times[key] = performance.now();
+				return value;
+			}, function() { return null; });
+		}
+		return Promise.all([timed(getTelemetry(), 'telemetry'), timed(getAcceleration(), 'acceleration'), times]);
+	},
 
 	render: function(initial) {
+		var times = initial && initial[2] || {};
 		var initialAcceleration = Array.isArray(initial) ? initial[1] : null;
 		initial = Array.isArray(initial) ? initial[0] : initial;
 		var root = E('div', { 'class': 'cbi-map flowsense-dashboard' }, [
@@ -117,8 +127,6 @@ return view.extend({
 			if (document.visibilityState === 'hidden') return Promise.resolve();
 			// Poll must not wait for either source: a stalled overview must not
 			// stop independent acceleration updates on the next five-second tick.
-			// Poll.add may fire synchronously. Reuse each successful load sample
-			// during registration only; a failed source still retries immediately.
 			if (!initialAcceleration) refreshAcceleration();
 			if (initial || pending) return;
 			pending = getTelemetry().then(function(data) {
@@ -257,6 +265,11 @@ return view.extend({
 			removal.observe(root.parentNode || document.body, { childList: true });
 			if (initial) paint(initial); else clear();
 			paintAcceleration(initialAcceleration);
+			// Poll.add may tick synchronously. Reuse only fresh replies, even
+			// when one slow source delayed mounting the entire view.
+			var now = performance.now();
+			if (now - times.telemetry >= 5000) initial = null;
+			if (now - times.acceleration >= 5000) initialAcceleration = null;
 			poll.add(update, 5);
 			initial = initialAcceleration = null;
 		});

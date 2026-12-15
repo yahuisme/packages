@@ -91,6 +91,9 @@ msgstr "Airoha 风扇控制"
 msgid "Fan Curve Preset"
 msgstr "风扇曲线预设"
 
+msgid "Fan settings are missing. Restore the fan configuration before saving."
+msgstr "缺少风扇设置，请先恢复风扇配置再保存。"
+
 msgid "Fan Speed"
 msgstr "风扇转速"
 

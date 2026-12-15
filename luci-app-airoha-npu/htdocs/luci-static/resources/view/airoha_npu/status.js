@@ -108,14 +108,13 @@ return view.extend({
 			if (document.visibilityState === 'hidden') return;
 			var now = performance.now();
 			var cutoff = now - 120000, peak = Math.max(ceiling, 100);
-			samples = samples.filter(function(p) {
-				if (p.time >= cutoff) {
-					if (p.value > peak) peak = p.value;
-					return true;
-				}
-				if (p.node) chart.removeChild(p.node);
-				return false;
-			});
+			// Samples arrive in monotonic order. Only the expired prefix can leave.
+			while (samples.length && samples[0].time < cutoff) {
+				var expired = samples.shift();
+				if (expired.node) chart.removeChild(expired.node);
+			}
+			for (var p of samples)
+				if (p.value > peak) peak = p.value;
 			var width = chart.clientWidth || 600, left = 48, right = width - 16;
 			var top = 24, bottom = 168;
 			var step = Math.ceil(peak / 6 / 100) * 100, max = Math.ceil(peak / step) * step;

@@ -22,6 +22,8 @@ const {boot}=require('./integration.cjs');
   // A newly added BSS has no delta yet, unlike the existing same-channel BSS.
   additional='@@ survey guest 0\n frequency: 5180 MHz [in use]\n channel active time: 10 ms\n channel busy time: 1 ms\n';
   generation++;await h.poll();assert.deepEqual(values(),['0%','20%','50%'],'a new BSS must not erase a valid same-channel delta');
+  additional='@@ hostapd guest 0\nfreq=5180\nchan_util_avg=   \n';
+  generation++;await h.poll();assert.deepEqual(values(),['0%','20%','50%'],'blank utilization cannot replace a valid survey');
   additional='';
   generation=0;await h.poll();assert.deepEqual(values(),['—','—','—']);
   assert.equal(h.calls.filter(c=>c.method==='assoclist'||c.params.command==='/usr/libexec/wifi7-status').length,0);

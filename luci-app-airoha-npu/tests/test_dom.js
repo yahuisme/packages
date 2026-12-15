@@ -129,9 +129,18 @@ async function tick(ms = 3000) {
   for (const fn of timers.values()) fn(); await flush(); observer.disconnect();
   console.log('NPU same-clock chart attribute writes:',writes.length);
   assert.equal(writes.length,0,'unchanged chart attributes must not be rewritten');
+  // Aging a healthy window must not copy the sample array every second.
+  const filter=w.Array.prototype.filter;
+  let copies=0;
+  w.Array.prototype.filter=function(...args) {
+   if (this[0]?.node===points()[0]) copies++;
+   return filter.apply(this,args);
+  };
   const movement=[]; const motion=new w.MutationObserver(rs=>movement.push(...rs));
   motion.observe(svg,{subtree:true,attributes:true}); now+=1000;
   for (const fn of timers.values()) fn(); await flush(); motion.disconnect(); now-=1000;
+  w.Array.prototype.filter=filter;
+  assert.equal(copies,0,'chart aging reuses the sample window');
   assert(movement.some(r=>r.attributeName==='cx'),'one-second chart aging moves real sample');
   assert(!movement.some(r=>['viewBox','cy','r'].includes(r.attributeName)),'aging skips static geometry');
   const firstGrid = svg.querySelector('.npu-chart-grid');

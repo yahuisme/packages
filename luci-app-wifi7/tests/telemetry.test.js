@@ -12,6 +12,9 @@ assert.equal(p.stations['ap-mld'][0].links['7'].signal,-42);
 assert.equal(t.utilization('128'),50);
 assert.equal(t.utilization('51'),20);
 assert.equal(t.utilization('256'),null);
+assert.equal(t.utilization('0'),0);
+for (const bad of ['   ', '1.5', '1e2', false])
+ assert.equal(t.utilization(bad),null,'invalid hostapd sample must not replace a survey delta: '+bad);
 assert.equal(t.dfs([{state:'DFS',freq:'5260'}]),'cac');
 assert.equal(t.dfs([]),'unknown');
 assert.equal(t.dfs([{state:'ENABLED',freq:'5500'}]),'active');

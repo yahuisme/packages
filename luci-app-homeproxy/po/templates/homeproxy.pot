@@ -2105,11 +2105,15 @@ msgid ""
 "account."
 msgstr ""
 
-#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:1977
+#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:2208
+msgid "The main URLTest group will be empty. The first manual node will become the main node."
+msgstr ""
+
+#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:2210
 msgid "The main node will be cleared and the client will be disabled."
 msgstr ""
 
-#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:1978
+#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:2206
 msgid "The main node will not be changed."
 msgstr ""
 

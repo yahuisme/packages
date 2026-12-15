@@ -201,6 +201,13 @@ const w = j.window;
    'native Save repairs an incorrect persisted fixed endpoint');
   assert.equal(values.custom.point5_pwm,'255');
   mods.uci.set=originalSet;
+  mods.uci.remove('fan','settings');
+  await map.reset();
+  assert(!node.querySelector('[data-section-id="settings"]'));
+  const missingSettings = uciSnapshot();
+  await assert.rejects(map.save(null,true),/missing/i);
+  assert.equal(uciSnapshot(),missingSettings,'missing settings must not stage an unusable configuration');
+  mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
   // A retained config can lack an entire curve section. Native NamedSection
   // then renders no fields, so per-widget validation alone cannot catch it.
   mods.uci.remove('fan','custom');

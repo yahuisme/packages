@@ -47,9 +47,8 @@ function band(frequency) {
 }
 
 function utilization(value) {
-	if (value == null || value === '') return null;
-	var n = Number(value);
-	return Number.isFinite(n) && n >= 0 && n <= 255 ? Math.round(n * 100 / 255) : null;
+	if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value);
+	return Number.isInteger(value) && value >= 0 && value <= 255 ? Math.round(value * 100 / 255) : null;
 }
 
 function delta(current, previous) {

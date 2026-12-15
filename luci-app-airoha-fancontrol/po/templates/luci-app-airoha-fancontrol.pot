@@ -91,6 +91,9 @@ msgstr ""
 msgid "Fan Curve Preset"
 msgstr ""
 
+msgid "Fan settings are missing. Restore the fan configuration before saving."
+msgstr ""
+
 msgid "Fan Speed"
 msgstr ""
 

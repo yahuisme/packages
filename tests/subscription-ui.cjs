@@ -418,6 +418,34 @@ async function fixture(translations = {}, realTimers = false) {
 			'confirmed removal must clear main node');
 	} finally { h.close(); }
 
+	for (const [members, manual, expected, warning] of [
+		[['n1', 'manual'], true, 'urltest', 'The main node will not be changed.'],
+		['n1', true, 'manual', 'The main URLTest group will be empty. The first manual node will become the main node.'],
+		[['n1', 'missing'], false, 'nil', 'The main node will be cleared and the client will be disabled.']
+	]) {
+		h = await fixture();
+		try {
+			const { uci } = h.mods;
+			uci.set('homeproxy', 'n1', 'grouphash', 'fixture');
+			if (manual) uci.add('homeproxy', 'node', 'manual');
+			uci.set('homeproxy', 'config', 'main_node', 'urltest');
+			uci.set('homeproxy', 'config', 'main_urltest_nodes', members);
+			h.mutations.length = 0;
+			h.removeButton.disabled = false;
+			h.removeButton.click();
+			await tick();
+			const modal = h.w.document.querySelector('#modal_overlay');
+			const message = modal.textContent;
+			assert.deepEqual(h.mutations, [], 'preview does not stage changes');
+			modal.querySelector('.cbi-button-negative').click();
+			await settleUntil(() => h.calls.includes('saved'), 'URLTest removal did not save');
+			const mainWrites = h.mutations.filter(([op, , sid, key]) => op === 'set' && sid === 'config' && key === 'main_node');
+			assert.deepEqual(mainWrites.map(call => call[4]), expected === 'urltest' ? [] : [expected],
+				'actual main node writes during reconciliation');
+			assert(message.includes(warning), `removal preview must match ${expected}: ${message}`);
+		} finally { h.close(); }
+	}
+
 	h = await fixture();
 	try {
 		const sid = 'n1';

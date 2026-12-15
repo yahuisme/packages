@@ -631,7 +631,7 @@ return view.extend({
 			.wifi7-map .wifi7-settings-card .cbi-input-select { max-width:320px; height:32px; }
 			.wifi7-map .wifi7-save-bar { display:flex; justify-content:flex-end; padding-top:8px; }
 			.wifi7-map .wifi7-client-details { margin-bottom:8px; padding:8px 16px; }
-			.wifi7-map .wifi7-client-summary { cursor:pointer; padding:8px 0; font-variant-numeric:tabular-nums; }
+			.wifi7-map .wifi7-client-summary { cursor:pointer; padding:8px 0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
 			.wifi7-map .wifi7-client-summary:focus-visible { outline:2px solid var(--cbi-primary-color,#0069d9); border-radius:4px; }
 			.wifi7-map .wifi7-link-box { padding:8px 0; }
 			.wifi7-map .wifi7-link-label { color:var(--cbi-muted-color,var(--text-muted,inherit)); margin-bottom:8px; }

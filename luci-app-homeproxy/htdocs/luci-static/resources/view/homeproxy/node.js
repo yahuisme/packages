@@ -2172,14 +2172,6 @@ return view.extend({
 			}
 		};
 
-		function subscriptionNodeIds() {
-			const ids = [];
-			uci.sections(data[0], 'node', (node) => {
-				if (node.grouphash)
-					ids.push(node['.name']);
-			});
-			return ids;
-		}
 		o = s.taboption('subscription', form.Button, '_remove_subscriptions', _('Remove all nodes from subscriptions'));
 		const removeSubscriptions = o;
 		let renderedSubscriptionCount;
@@ -2196,15 +2188,30 @@ return view.extend({
 		o.onclick = function(ev, section_id) {
 			if (subscriptionActionPending || removalUncertain || this.map.readonly)
 				return;
-			const ids = subscriptionNodeIds();
+			const main = uci.get(data[0], 'config', 'main_node');
+			const members = main === 'urltest' ? new Set([].concat(uci.get(data[0], 'config', 'main_urltest_nodes') || [])) : null;
+			const ids = [];
+			let hasManual = false, keepsGroup = false;
+			uci.sections(data[0], 'node', (node) => {
+				if (node.grouphash)
+					ids.push(node['.name']);
+				else {
+					hasManual = true;
+					if (members?.has(node['.name'])) keepsGroup = true;
+				}
+			});
 			if (!ids.length)
 				return;
-			const mainAffected = ids.includes(uci.get(data[0], 'config', 'main_node'));
+			// Map.save reconciles an empty main URLTest group after removing these IDs.
+			let impact = _('The main node will not be changed.');
+			if (members && !keepsGroup && hasManual)
+				impact = _('The main URLTest group will be empty. The first manual node will become the main node.');
+			else if ((members && !keepsGroup) || ids.includes(main))
+				impact = _('The main node will be cleared and the client will be disabled.');
 			const error = E('p', { 'class': 'hp-subscription-remove-error', 'role': 'alert' });
 			ui.showModal(_('Remove all nodes from subscriptions'), [
 				E('p', [ _('Remove %s subscription nodes? This cannot be undone.').format(ids.length) ]),
-				E('p', [ mainAffected ? _('The main node will be cleared and the client will be disabled.') :
-					_('The main node will not be changed.') ]),
+				E('p', [ impact ]),
 				E('p', [ _('Diversion groups using removed nodes must be assigned another node.') ]),
 				error,
 				E('div', { 'class': 'right' }, [

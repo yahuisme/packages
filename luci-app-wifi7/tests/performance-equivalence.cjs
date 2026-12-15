@@ -38,6 +38,7 @@ function baselineSources(root) {
     ["_('%d client associations').format(keys.length)", "(keys.length === 1 ? _('1 client') : _('%d clients').format(keys.length))"],
     ['if (activeTab === 2) mloView.resume();', 'if (activeTab === 2) mloView.resume(true);'],
     ['.wifi7-map .wifi7-info-value .cbi-button,', ''],
+    ['.wifi7-client-summary { cursor:pointer; padding:8px 0;', '.wifi7-client-summary { cursor:pointer; padding:8px 0; overflow-wrap:anywhere;'],
     ["mbits.toFixed(1) + ' Mbit/s'", "mbits.toFixed(1).replace(/\\.0$/, '') + ' Mbit/s'"],
     ['function channelSelect(id, result, radio) {', 'function channelSelect(id, result, radio, reportChoices) {'],
     ["var el = select(id, ['auto'].concat(choices.map", "if (reportChoices) reportChoices(choices.length);\n\tvar el = select(id, ['auto'].concat(choices.map"],

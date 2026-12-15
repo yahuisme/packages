@@ -1346,6 +1346,9 @@ msgstr "按优先顺序选择 TLS 密码套件。留空使用默认值。"
 msgid "The email address to use when creating or selecting an existing ACME server account."
 msgstr "创建或选择现有 ACME 服务器账户时使用的电子邮件地址。"
 
+msgid "The main URLTest group will be empty. The first manual node will become the main node."
+msgstr "移除后主 URLTest 组将没有可用节点，系统会将第一个手动节点设为主节点。"
+
 msgid "The main node will be cleared and the client will be disabled."
 msgstr "主节点将被清空，客户端将被禁用。"
 
