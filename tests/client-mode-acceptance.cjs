@@ -17,9 +17,15 @@ function native(h) {
  return { option, set, active:(key,sid='config') => option(key,sid).isActive(sid) };
 }
 async function matrix() {
- const h=await pageBoot('client', {}, {with_gvisor:true});
+ const mac='02:00:00:00:00:01', ip='192.0.2.10';
+ const hostHints={[mac]:{name:'test-client',ipaddrs:[ip],ip6addrs:['2001:db8::10']}};
+ const h=await pageBoot('client', {}, {with_gvisor:true,hostHints});
  try {
-  const {set,active}=native(h);let cases=0;
+  const {set,active,option}=native(h);let cases=0;
+  for(const policy of ['direct','auto_proxy','proxy']) {
+   assert.deepEqual(Array.from(option(`lan_${policy}_ipv4_ips`,'control').keylist),[ip],policy+' IPv4 hints');
+   assert.deepEqual(Array.from(option(`lan_${policy}_mac_addrs`,'control').keylist),[mac],policy+' MAC hints');
+  }
   const defaultValues={routing_mode:'bypass_mainland_china',main_node:'nil',dns_server:'https://dns.quad9.net/dns-query',china_dns_server:'https://dns.alidns.com/dns-query',tcpip_stack:'mixed',ipv6_support:'1',dashboard_enabled:'0',dashboard_port:'9095'};
   const n=native(h);
   for(const [key,value]of Object.entries(defaultValues))assert.equal(n.option(key).default,value,key+' native UI default');

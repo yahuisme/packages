@@ -201,8 +201,10 @@ return view.extend({
 	render(data) {
 		let m, s, o, ss, so;
 
-		let features = data[1] || {},
-		    hosts = data[2]?.hosts;
+		let features = data[1] || {};
+		// Newer LuCI firewall widgets take the Hosts instance, older ones its address map.
+		const hints = data[2];
+		const hosts = typeof hints?.getIPHints === 'function' ? hints : hints?.hosts;
 
 		/* Cache all configured proxy nodes, they will be called multiple times */
 		const subscription_groups = Object.fromEntries(
