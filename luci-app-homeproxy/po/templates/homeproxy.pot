@@ -1021,6 +1021,10 @@ msgstr ""
 msgid "IPv6 addresses in this option are forced to use global proxy routing."
 msgstr ""
 
+#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/client.js:194
+msgid "Enable IPv6 support to use an IPv6 DNS address."
+msgstr ""
+
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/client.js:527
 msgid "IPv6 support"
 msgstr ""

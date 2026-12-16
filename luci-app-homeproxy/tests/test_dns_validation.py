@@ -7,6 +7,8 @@ class DnsValidation(unittest.TestCase):
     def test_persisted_dns_urls_fail_closed_before_publication(self):
         for field in ('dns_server', 'china_dns_server'):
             for value in ('udp://1.1.1.1:0', 'https://dns.example.com:000/dns-query',
+                          'udp://1.1.1.1:', 'https://dns.example.com:/dns-query',
+                          'tcp://1.1.1.1/abc/..', 'tls://dns.example.com/%2e', 'quic://dns.example.com?',
                           'ftp://dns.example.com', 'https://user:secret@dns.example.com/dns-query',
                           'udp://@1.1.1.1', 'https://dns.example.com/dns-query#fragment',
                           'tcp://1.1.1.1/path', 'tls://dns.example.com?ignored=yes'):

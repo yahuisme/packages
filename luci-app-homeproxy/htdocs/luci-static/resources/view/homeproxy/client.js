@@ -173,20 +173,25 @@ function validateDnsServer(section_id, value) {
 	if (!section_id || value === 'wan')
 		return true;
 	const error = _('Expecting: %s').format(_('valid DNS server address'));
-	if (stubValidator.apply('ipaddr', value))
-		return true;
-	const scheme = value?.match(/^([a-z][a-z0-9+.-]*):\/\//i)?.[1].toLowerCase();
-	if (!['udp', 'tcp', 'tls', 'quic', 'https', 'h3'].includes(scheme) ||
-		value.includes('#') || /^[^/]+:\/\/[^/]*@/.test(value))
-		return error;
-	try {
-		const url = new URL(value.replace(/^[^:]+:/, 'http:'));
-		if (url.port === '0' || (!['https', 'h3'].includes(scheme) && (url.pathname !== '/' || url.search)))
+	// Check the original input: URL() drops empty ports and collapses dot segments.
+	const url = value?.match(/^(udp|tcp|tls|quic|https|h3):\/\/(\[[\da-f:.]+\]|[\w.-]+)(?::(\d+))?([/?][^#\s]*)?$/i);
+	if (url) {
+		const [, scheme, host, port, path] = url;
+		if (port && !(+port >= 1 && +port <= 65535))
 			return error;
-		return stubValidator.apply('hostname', url.hostname) ||
-			stubValidator.apply('ip4addr', url.hostname) ||
-			stubValidator.apply('ip6addr', url.hostname.match(/^\[(.+)\]$/)?.[1]) || error;
-	} catch (e) { return error; }
+		if (path && path !== '/' && !/^(https|h3)$/i.test(scheme))
+			return error;
+		if (stubValidator.apply('hostname', host))
+			return true;
+		value = host;
+	}
+	if (value && validation.parseIPv4(value))
+		return true;
+	if (!value || !validation.parseIPv6(value.replace(/^\[(.+)\]$/, '$1')))
+		return error;
+	return this.section.formvalue(section_id, 'main_node') === 'nil' ||
+		this.section.formvalue(section_id, 'ipv6_support') === '1' ||
+		_('Enable IPv6 support to use an IPv6 DNS address.');
 }
 
 return view.extend({
@@ -469,6 +474,17 @@ return view.extend({
 		o.rmempty = false;
 		o.retain = true;
 		o.validate = validateDnsServer;
+
+		// Reject before LuCI stages sibling fields (notably the IPv6 switch).
+		const parseMap = m.parse;
+		m.parse = function() {
+			for (const name of ['dns_server', 'china_dns_server']) {
+				const field = this.lookupOption(name, 'config')?.[0];
+				if (field?.isActive('config') && !field.isValid('config'))
+					return field.parse('config');
+			}
+			return parseMap.call(this);
+		};
 
 		o = s.taboption('routing', form.ListValue, 'routing_mode', _('Routing mode'));
 		o.value('bypass_mainland_china', _('Bypass mainland China'));

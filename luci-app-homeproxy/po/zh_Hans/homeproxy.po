@@ -645,6 +645,9 @@ msgstr "该选项中的 IPv6 地址将强制走全局直连。"
 msgid "IPv6 addresses in this option are forced to use global proxy routing."
 msgstr "该选项中的 IPv6 地址将强制走全局代理。"
 
+msgid "Enable IPv6 support to use an IPv6 DNS address."
+msgstr "使用 IPv6 DNS 地址前，请先开启 IPv6 支持。"
+
 msgid "IPv6 support"
 msgstr "IPv6 支持"
 
