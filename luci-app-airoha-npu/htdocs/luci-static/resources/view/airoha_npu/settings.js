@@ -5,7 +5,7 @@
 'require ui';
 
 var getStatus = rpc.declare({ object: 'luci.airoha_npu', method: 'getStatus', expect: { '': {} }, reject: true });
-var getInfo = rpc.declare({ object: 'luci.airoha_npu', method: 'getInfo', expect: { '': {} }, reject: true });
+var getCpuInfo = rpc.declare({ object: 'luci.airoha_npu', method: 'getCpuInfo', expect: { '': {} }, reject: true });
 var getSettings = rpc.declare({ object: 'luci.airoha_npu', method: 'getSettings', expect: { '': {} }, reject: true });
 var saveSettings = rpc.declare({ object: 'luci.airoha_npu', method: 'saveSettings', params: ['governor', 'freq'], expect: { '': {} }, reject: true });
 var applySettings = rpc.declare({ object: 'luci.airoha_npu', method: 'applySettings', params: ['expected'], expect: { '': {} }, reject: true });
@@ -46,7 +46,7 @@ return view.extend({
 	},
 
 	load: function() {
-		return Promise.all([getInfo(), getStatus(), getSettings()].map(function(p) {
+		return Promise.all([getCpuInfo(), getStatus(), getSettings()].map(function(p) {
 			return p.catch(function() { return null; });
 		}));
 	},

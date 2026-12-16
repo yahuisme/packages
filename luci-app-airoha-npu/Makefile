@@ -2,7 +2,7 @@
 
 include $(TOPDIR)/rules.mk
 
-PKG_VERSION:=20261215
+PKG_VERSION:=20261216
 PKG_RELEASE:=1
 
 LUCI_TITLE:=LuCI Support for Airoha NPU Status

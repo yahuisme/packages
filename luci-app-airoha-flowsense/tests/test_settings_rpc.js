@@ -6,7 +6,11 @@ source+=`(async()=>{
  await settle();await settle();let root=w.document.querySelector('.flowsense-settings');assert(root);
  const input=name=>root.querySelector('[data-name="'+name+'"] input:not([type="hidden"])');
  const edit=value=>{input('target').value=value;input('target').dispatchEvent(new w.Event('input'));};
- const remount=async()=>{root.remove();root=await mods.app.render(await mods.app.load());w.document.querySelector('#view').prepend(root);};
+ const remount=async()=>{
+  root.remove();root=await mods.app.render(await mods.app.load());w.document.querySelector('#view').prepend(root);
+  w.document.querySelector('.cbi-page-actions').replaceWith(mods.app.addFooter());
+ };
+ const action=name=>w.document.querySelector('.cbi-page-actions .cbi-button-'+name);
  assert.equal(count('getOverview') + count('getTelemetry'),0,'Settings must not request uptime, jitter or interfaces');
  assert.equal(count('getSettings'),1);assert.equal(count('getAcceleration'),1);
  assert.equal(input('target').value,'example.com');
@@ -84,8 +88,22 @@ source+=`(async()=>{
   injected=null;before=calls.length;retry.click();await settle();await settle();
   assert.deepEqual(calls.slice(before),['getSettings','getAcceleration']);
   assert.equal(input('target').value,'unverified-save.example','recovery restores the saved baseline');
-  assert(input('target').disabled,'recovery does not grant permission');writable=true;
+  assert(input('target').disabled,'recovery does not grant permission');
+  assert(action('save').disabled && action('reset').disabled && action('apply').hasAttribute('disabled'));writable=true;
  }
+ // Native addFooter snapshots Map.readonly when the view is first mounted.
+ injected={method:'getSettings',transport:true};
+ await remount();
+ assert(action('save').disabled && action('reset').disabled && action('apply').hasAttribute('disabled'));
+ injected=null;before=calls.length;notification.querySelector('button').click();await settle();await settle();
+ assert.deepEqual(calls.slice(before),['getSettings','getAcceleration']);
+ assert(!input('target').disabled && input('target').value==='unverified-save.example');
+ assert(!action('save').disabled,'native Save must recover with the form after an initial pending-read failure');
+ edit('discard.example');action('reset').click();await settle();assert.equal(input('target').value,'unverified-save.example');
+ edit('footer.example');action('save').click();await settle();await settle();
+ assert.equal(staged.target,'footer.example');assert.equal(sample.monitor.target,'readback.example');
+ edit('unverified-save.example');action('apply').click();await settle();await settle();
+ assert.equal(staged,null);assert.equal(sample.monitor.target,'unverified-save.example');
  const description=()=>root.querySelector('[data-name="hardware"] .cbi-value-description');
  accelerationError=true;notification=null;await remount();
  assert(input('hardware').disabled && input('hardware').indeterminate);

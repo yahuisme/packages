@@ -12,7 +12,7 @@ const {walk, FEATURES} = require('./homeproxy-editor-parity.cjs');
    h.w.document.querySelector('#view').append(await h.app.render(['homeproxy', FEATURES]));
    h.map = h.mods.dom.findClassInstance(h.root());
    const persisted = JSON.parse(JSON.stringify(Object.fromEntries(h.mods.uci.sections('homeproxy').map(s => [s['.name'], s]))));
-   Object.assign(persisted[sid], {type:'vless',tls:'1',tls_reality:'1',tls_utls:'firefox',uuid:'11111111-1111-4111-8111-111111111111',tls_cert_path:'/etc/homeproxy/certs/server_publickey.pem',tls_key_path:'/etc/homeproxy/certs/server_privatekey.pem',tls_reality_private_key:'retained-private',tls_reality_public_key:'retained-public',tls_reality_short_id:['aabbccdd'],tls_reality_server_addr:'example.invalid',tls_reality_server_port:'443'});
+   Object.assign(persisted[sid], {type:'vless',transport:'quic',tls:'1',tls_reality:'1',tls_utls:'firefox',uuid:'11111111-1111-4111-8111-111111111111',tls_cert_path:'/etc/homeproxy/certs/server_publickey.pem',tls_key_path:'/etc/homeproxy/certs/server_privatekey.pem',tls_reality_private_key:'retained-private',tls_reality_public_key:'retained-public',tls_reality_short_id:['aabbccdd'],tls_reality_server_addr:'example.invalid',tls_reality_server_port:'443'});
    const post = h.mods.request.post;
    h.mods.request.post = async (url, req) => {
     const [,obj,method,p] = req.params;
@@ -33,7 +33,14 @@ const {walk, FEATURES} = require('./homeproxy-editor-parity.cjs');
     assert.notEqual(f('tls_utls').validate(sid,''),true,'active REALITY still rejects disabled fingerprint');
     set('tls_utls','firefox');
    }
+   const tls = () => modal.findElement('id', `cbid.homeproxy.${sid}.tls`).firstElementChild;
+   f('tls').triggerValidation(sid);
+   assert(tls().checked && tls().disabled, 'active QUIC enforces TLS');
    set('type','http');
+   assert(!f('transport').isActive(sid));
+   set('tls','0');
+   assert(!tls().checked && !tls().disabled, 'retained QUIC cannot force TLS on HTTP');
+   set('tls','1');
    assert(!f('tls_reality').isActive(sid),'retained REALITY owner is inactive after protocol switch');
    if(name==='node') {
     set('tls_utls','');
@@ -49,6 +56,7 @@ const {walk, FEATURES} = require('./homeproxy-editor-parity.cjs');
    await modal.save(null,true);
    assert.equal(persisted[sid].tls_reality,'1','inactive REALITY survives native Save');
    assert.equal(persisted[sid].type,'http');
+   assert.equal(persisted[sid].transport,'quic');
    console.log('PASS '+name+' native REALITY owner-switch validation and retained Save');
   } finally {h.w.close();}
  }

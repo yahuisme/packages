@@ -183,7 +183,8 @@ return view.extend({
 		};
 		// LuCI disables only the clicked action. Keep Save and the asynchronous
 		// Reset redraw mutually exclusive so Apply cannot stage a discarded draft.
-		var pending = false, save = map.save, reset = map.reset;
+		var pending = false, reloadRequired = false, save = map.save, reset = map.reset;
+		var resetHint = _('Saving was interrupted. Reset to reload the staged fan settings before saving again.');
 		function busy() {
 			var message = _('Another operation is in progress. Retry later.');
 			ui.addNotification(null, E('p', {}, [message]), 'warning');
@@ -192,18 +193,42 @@ return view.extend({
 		map.reset = async function() {
 			if (pending) { busy(); return; }
 			pending = true;
-			try { return await reset.call(this); }
+			try {
+				// A rejected UCI save can leave local changes and partially staged
+				// remote values. Redrawing cached widgets alone cannot reset either.
+				if (reloadRequired) {
+					uci.unload('fan');
+					await this.load();
+				}
+				var node = await reset.call(this);
+				reloadRequired = false;
+				return node;
+			}
+			catch (error) {
+				ui.addNotification(null, E('p', {}, _('Read failed')), 'error');
+				throw error;
+			}
 			finally { pending = false; }
 		};
 		map.save = async function(cb, silent) {
 			if (pending) throw new Error(busy());
 			pending = true;
 			// Own only this map's error dialog; keep native validation and rejection.
-			try { return await save.call(this, cb, true); }
+			try {
+				if (reloadRequired) throw new Error(resetHint);
+				var node = await save.call(this, function(result) {
+					reloadRequired = true;
+					if (typeof cb === 'function') return cb(result);
+				}, true);
+				reloadRequired = false;
+				return node;
+			}
 			catch (error) {
+				var detail = error?.message || String(error);
+				if (reloadRequired && detail !== resetHint) detail += '\n' + resetHint;
 				if (!silent) ui.showModal(_('Save error'), [
 					E('p', {}, [ _('An error occurred while saving the form:') ]),
-					E('p', {}, [ E('em', { 'style': 'white-space:pre-wrap' }, [ error.message ]) ]),
+					E('p', {}, [ E('em', { 'style': 'white-space:pre-wrap' }, [ detail ]) ]),
 					E('div', { 'class': 'right' }, [
 						E('button', { 'class': 'cbi-button', 'click': ui.hideModal }, [ _('Dismiss') ])
 					])

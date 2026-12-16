@@ -249,8 +249,9 @@ return view.extend({
 				}
 				if (i === 3) {
 					renderClients();
-					busy ? busy.then(function() {
-						if (activeTab === 3)
+					// On reentry, only a summary or skipped scan needs a follow-up.
+					busy ? busy.then(function(clientsSkipped) {
+						if (clientsSkipped && activeTab === 3)
 							return update(true);
 					}) : update(true);
 				}
@@ -523,7 +524,7 @@ return view.extend({
 					clientCache = { rows: [], empty: _('Client data unavailable') };
 					if (activeTab === 3) renderClients();
 				}
-			}).finally(function() { busy = null; });
+			}).then(function() { return clientsSkipped; }).finally(function() { busy = null; });
 			return busy;
 		}
 		var clientSummary = E('div', { 'class': 'cbi-section-descr' });

@@ -181,7 +181,7 @@ function validateDnsServer(section_id, value) {
 		return error;
 	try {
 		const url = new URL(value.replace(/^[^:]+:/, 'http:'));
-		if (!['https', 'h3'].includes(scheme) && (url.pathname !== '/' || url.search))
+		if (url.port === '0' || (!['https', 'h3'].includes(scheme) && (url.pathname !== '/' || url.search)))
 			return error;
 		return stubValidator.apply('hostname', url.hostname) ||
 			stubValidator.apply('ip4addr', url.hostname) ||

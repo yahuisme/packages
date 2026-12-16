@@ -119,7 +119,8 @@ async function main(){if(OUT)fs.mkdirSync(OUT,{recursive:true});const results=[]
   const start=h.calls.length, full=()=>h.calls.slice(start).filter(c=>c.params.command==='/usr/libexec/wifi7-status').length;
   await h.tab(3);for(let i=0;i<100&&!release;i++)await tick();assert(release);
   await h.tab(3);await h.tab(3);
-  release();await new Promise(r=>setTimeout(r,50));
+  await h.tab(2);await h.tab(3); // Return while the same client enumeration is still in flight.
+  const pending=h.poll();release();await pending;
   assert(h.q('details'),'the accepted client sample still paints');
   assert.equal(full(),1,'reselecting the active pane must not queue a duplicate full collector');
   await h.poll();assert.equal(full(),2,'next scheduled refresh still runs');

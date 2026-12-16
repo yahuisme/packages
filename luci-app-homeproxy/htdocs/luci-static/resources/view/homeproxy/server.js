@@ -574,12 +574,12 @@ return view.extend({
 				let type = this.map.lookupOption('type', section_id)[0].formvalue(section_id);
 				let network_options = this.map.lookupOption('network', section_id);
 				let network = network_options?.[0]?.formvalue(section_id);
-				let transport_options = this.map.lookupOption('transport', section_id);
-				let transport = transport_options?.[0]?.formvalue(section_id);
+				const quic = ['trojan', 'vless', 'vmess'].includes(type) &&
+					this.section.formvalue(section_id, 'transport') === 'quic';
 				let tls = this.map.findElement('id', 'cbid.homeproxy.%s.tls'.format(section_id)).firstElementChild;
 
 				if (['hysteria', 'hysteria2', 'tuic'].includes(type) ||
-				    (type === 'naive' && network !== 'tcp') || transport === 'quic') {
+				    (type === 'naive' && network !== 'tcp') || quic) {
 					tls.checked = true;
 					tls.disabled = true;
 				} else {

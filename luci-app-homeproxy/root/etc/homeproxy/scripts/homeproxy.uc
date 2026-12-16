@@ -427,7 +427,7 @@ export function renderOutbound(node) {
 
 		// Defaults belong to capability-aware importers. Empty/manual Disable
 		// must stay disabled, including builds without uTLS.
-		const tls_utls_value = node.tls_utls;
+		const tls_utls_value = (node.type in ['hysteria', 'hysteria2', 'tuic']) ? null : node.tls_utls;
 		const use_reality = node.type in ['anytls', 'vless'] && node.tls_reality === '1';
 		if (use_reality && (isEmpty(tls_utls_value) || tls_utls_value in ['none', 'disable', 'disabled']))
 			die('REALITY requires a uTLS fingerprint.');

@@ -738,7 +738,9 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	s.handleNodeLatencyTests = async function(section_ids, onProgress) {
 		if (this.map.readonly || features.with_clash_api === false || !this.map.root?.isConnected)
 			return;
-		section_ids = Array.from(new Set(section_ids || [])).filter((sid) => !!sid);
+		// A row test may already be in flight when a bulk run starts.
+		section_ids = Array.from(new Set(section_ids || [])).filter((sid) =>
+			sid && this.getNodeLatencyRowState(sid).state !== NODE_LATENCY_ROW_STATES.TESTING);
 		for (let sid of section_ids) {
 			this.setNodeLatencyRowState(sid, NODE_LATENCY_ROW_STATES.TESTING, null);
 			this.refreshNodeLatencyRow(sid);
@@ -1473,11 +1475,11 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	o.validate = function(section_id, _value) {
 		if (section_id) {
 			let type = this.map.lookupOption('type', section_id)[0].formvalue(section_id);
-			let transport_options = this.map.lookupOption('transport', section_id);
-			let transport = transport_options?.[0]?.formvalue(section_id);
+			const quic = ['trojan', 'vless', 'vmess'].includes(type) &&
+				this.section.formvalue(section_id, 'transport') === 'quic';
 			let tls = this.map.findElement('id', 'cbid.homeproxy.%s.tls'.format(section_id)).firstElementChild;
 
-			if (['anytls', 'hysteria', 'hysteria2', 'shadowtls', 'tuic'].includes(type) || transport === 'quic') {
+			if (['anytls', 'hysteria', 'hysteria2', 'shadowtls', 'tuic'].includes(type) || quic) {
 				tls.checked = true;
 				tls.disabled = true;
 			} else {

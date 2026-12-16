@@ -231,6 +231,35 @@ const w = j.window;
    assert.equal(mods.uci.get('fan','settings','mode'),'auto');
    assert.equal(mods.uci.get('fan','settings','curve_preset'),'balanced');
   });
+  // A failed UCI set leaves the parsed pair in LuCI's change cache. A later
+  // unrelated Save must not submit a manual mode discarded by Reset.
+  const callSet=mods.uci.callSet;
+  mods.uci.callSet=async()=>{throw new Error('set failed');};
+  map.lookupOption('mode','settings')[0].getUIElement('settings').setValue('manual');
+  map.lookupOption('manual_pwm','settings')[0].getUIElement('settings').setValue('0');
+  await assert.rejects(map.save(),/set failed/);
+  assert.match(modal().textContent,/set failed[\s\S]*Reset to reload/);
+  mods.ui.hideModal();
+  mods.uci.callSet=callSet;
+  const callLoad=mods.uci.callLoad;
+  mods.uci.callLoad=async()=>{throw new Error('read failed');};
+  await assert.rejects(map.reset(),/read failed/);
+  await assert.rejects(map.save(null,true),/Reset/);
+  mods.uci.callLoad=callLoad;
+  await map.reset();
+  assert.equal(map.lookupOption('mode','settings')[0].formvalue('settings'),'auto');
+  map.lookupOption('curve_preset','settings')[0].getUIElement('settings').setValue('custom');
+  await map.save();
+  assert.equal(values.settings.mode,'auto','Reset must not leak failed manual settings into the next Save');
+  assert.equal(values.settings.manual_pwm,'128');
+  assert.equal(values.settings.curve_preset,'custom');
+  // A response lost after staging must reload the actual server-side pair.
+  mods.uci.callSet=async(...args)=>{await callSet(...args);throw new Error('reply lost');};
+  map.lookupOption('curve_preset','settings')[0].getUIElement('settings').setValue('balanced');
+  await assert.rejects(map.save(null,true),/reply lost/);
+  mods.uci.callSet=callSet;
+  await app.handleReset();
+  assert.equal(map.lookupOption('curve_preset','settings')[0].formvalue('settings'),'balanced');
   let applies=0;
   mods.ui.changes.apply=()=>{applies++;};
   await app.handleSaveApply(null,'0');

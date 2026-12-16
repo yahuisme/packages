@@ -634,12 +634,31 @@ class Backend(unittest.TestCase):
         self.assertFalse(self.policy.exists())
         self.assertFalse((self.root / 'etc/airoha-npu/pending.json').exists())
 
+    def test_cpu_info_skips_firmware_tools(self):
+        dt = self.root / 'proc/device-tree/soc/npu@1e900000'
+        dt.mkdir(parents=True)
+        (dt / 'firmware-name').write_bytes(b'airoha/rv32.bin\0')
+        tools = self.root / 'bin'
+        for name in ('tr', 'awk', 'strings'):
+            tool = tools / name
+            tool.write_text(f'#!/bin/sh\ntouch "$NPU_ROOT/scanned"\nexec "{shutil.which(name)}" "$@"\n')
+            tool.chmod(0o755)
+        self.env['PATH'] = str(tools) + ':' + self.env['PATH']
+        info = self.call('getInfo')
+        scanned = self.root / 'scanned'
+        self.assertEqual(info['firmware_file'], '/lib/firmware/airoha/rv32.bin')
+        self.assertTrue(scanned.exists())
+        scanned.unlink()
+        self.assertEqual(self.call('getCpuInfo'), {k: info[k] for k in ('governors', 'frequencies')})
+        self.assertFalse(scanned.exists())
+
     def test_info_cpufreq_text(self):
         for key in ('governors', 'frequencies'):
             path = self.policy / ('scaling_available_' + key)
             for text in ('500000 800000 1000000 \n', 'a\tb\nsecond "line"\n\n', 'performance schedutil', ''):
                 path.write_text(text)
-                self.assertEqual(self.call('getInfo')[key], text.rstrip('\n'))
+                for method in ('getInfo', 'getCpuInfo'):
+                    self.assertEqual(self.call(method)[key], text.rstrip('\n'))
 
     def test_info_and_missing(self):
         dt = self.root / 'proc/device-tree'
@@ -850,7 +869,7 @@ class Backend(unittest.TestCase):
         for forbidden in ('devmem', 'setOverclock', 'getPpeEntries', 'modprobe', 'bridge-nf-', '_run_with_deadline'):
             self.assertNotIn(forbidden, source)
         methods = json.loads(subprocess.check_output(['sh', str(BACKEND), 'list']))
-        self.assertEqual(set(methods), {'getStatus', 'getInfo', 'getFlowOffload', 'getPpeStatus', 'getSettings', 'saveSettings', 'applySettings'})
+        self.assertEqual(set(methods), {'getStatus', 'getInfo', 'getCpuInfo', 'getFlowOffload', 'getPpeStatus', 'getSettings', 'saveSettings', 'applySettings'})
 
 if __name__ == '__main__':
     unittest.main()

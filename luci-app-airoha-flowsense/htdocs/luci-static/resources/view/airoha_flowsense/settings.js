@@ -160,6 +160,13 @@ return view.extend({
 				// Preserve its drafts, but not after an unverified Save/Apply.
 				if (!settingsReady || !ready) { monitorDirty = {}; accelerationDirty = {}; }
 				settingsReady = ready;
+				// Native addFooter snapshots Map.readonly, including a failed initial read.
+				var readonly = !ready || !L.hasViewPermission();
+				if (m.readonly !== readonly) {
+					m.readonly = readonly;
+					var footer = root.nextElementSibling;
+					if (footer && footer.classList.contains('cbi-page-actions')) footer.replaceWith(self.addFooter());
+				}
 				baseline = ready ? remaining(data[0].pending) : null;
 				paint(data[0]); paintAcceleration(data[1], false);
 				if (!ready || !monitorState || !accelerationReadable())

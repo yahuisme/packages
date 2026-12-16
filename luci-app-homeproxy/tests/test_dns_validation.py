@@ -6,7 +6,8 @@ from client_generator_fixture import APP, ClientGenerator
 class DnsValidation(unittest.TestCase):
     def test_persisted_dns_urls_fail_closed_before_publication(self):
         for field in ('dns_server', 'china_dns_server'):
-            for value in ('ftp://dns.example.com', 'https://user:secret@dns.example.com/dns-query',
+            for value in ('udp://1.1.1.1:0', 'https://dns.example.com:000/dns-query',
+                          'ftp://dns.example.com', 'https://user:secret@dns.example.com/dns-query',
                           'udp://@1.1.1.1', 'https://dns.example.com/dns-query#fragment',
                           'tcp://1.1.1.1/path', 'tls://dns.example.com?ignored=yes'):
                 with self.subTest(field=field, value=value), ClientGenerator() as f:

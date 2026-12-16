@@ -200,7 +200,7 @@ get_status() {
 }
 
 get_info() {
-	local compat fw='' version='' path rel status_text
+	local compat fw='' version='' path rel
 	compat=$(tr '\000' '\n' 2>/dev/null < "$ROOT/proc/device-tree/compatible" | awk 'NF { printf "%s%s", sep,$0; sep=", " }')
 	# Report the DT-selected file, not a claim about running firmware.
 	for path in "$ROOT"/proc/device-tree/soc/npu@*/firmware-name; do
@@ -214,9 +214,15 @@ get_info() {
 	printf '{"soc_compat":'; quote "$compat"
 	printf ',"firmware_file":'; quote "$fw"
 	printf ',"firmware_file_version":'; quote "$version"
-	printf ',"governors":'; read_status_text "$POLICY/scaling_available_governors"; quote "$status_text"
-	printf ',"frequencies":'; read_status_text "$POLICY/scaling_available_frequencies"; quote "$status_text"
+	printf ','
+	cpu_info_fields
 	printf '}\n'
+}
+
+cpu_info_fields() {
+	local status_text
+	printf '"governors":'; read_status_text "$POLICY/scaling_available_governors"; quote "$status_text"
+	printf ',"frequencies":'; read_status_text "$POLICY/scaling_available_frequencies"; quote "$status_text"
 }
 
 UCI=${NPU_UCI:-uci}
@@ -279,13 +285,14 @@ get_ppe() {
 }
 case "$1" in
 	list)
-		printf '%s\n' '{"getSettings":{},"saveSettings":{"governor":"str","freq":"str"},"applySettings":{"expected":"str"},"getStatus":{},"getInfo":{},"getFlowOffload":{},"getPpeStatus":{}}';;
+		printf '%s\n' '{"getSettings":{},"saveSettings":{"governor":"str","freq":"str"},"applySettings":{"expected":"str"},"getStatus":{},"getInfo":{},"getCpuInfo":{},"getFlowOffload":{},"getPpeStatus":{}}';;
 	call)
 		case "$2" in
 			getSettings) settings_rpc "$2";;
 			saveSettings|applySettings) input=$(cat); settings_rpc "$2";;
 			getStatus) get_status;;
 			getInfo) get_info;;
+			getCpuInfo) printf '{'; cpu_info_fields; printf '}\n';;
 			getFlowOffload) get_flow;;
 			getPpeStatus) get_ppe;;
 			*) error unsupported;;

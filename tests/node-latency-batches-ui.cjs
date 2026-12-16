@@ -36,6 +36,18 @@ const {walk}=require('./homeproxy-editor-parity.cjs');
   try {
    assert.deepEqual(calls.at(-1),['n1'],'native click must send the section ID, not its MouseEvent');
    assert(button.disabled,'row action disabled while its request is pending');
+   // A bulk run started during the row test must only probe the other nodes.
+   const beforeOverlap=calls.length;
+   const held=h.mods.request.post;
+   h.mods.request.post=async(url,req)=>{
+    if(req.params[2]!=='node_latency_test')return post(url,req);
+    calls.push(Array.from(req.params[3].nodes));
+    return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,{results:[]}]}))};
+   };
+   await grid.handleNodeLatencyTests(['n1','n2','n1']);
+   h.mods.request.post=held;
+   assert.deepEqual(calls.slice(beforeOverlap),[['n2']]);
+   assert(button.disabled,'overlap cannot release the pending row');
   } finally { release(); }
   while(!row.textContent.includes('Timeout')){assert(performance.now()<deadline,'requested row receives its own result');await new Promise(r=>setTimeout(r,5));}
   assert(!button.disabled,'row action recovers after request');

@@ -41,7 +41,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
     return fault.payload || { error: fault.code };
    }
    if (spec.method === capability) throw Error('offline');
-   if (spec.method === 'getInfo') return capability === 'present' ? { governors: 'performance schedutil', frequencies: '1000000 800000' } : { governors: '', frequencies: '' };
+   if (spec.method === 'getCpuInfo') return capability === 'present' ? { governors: 'performance schedutil', frequencies: '1000000 800000' } : { governors: '', frequencies: '' };
    if (spec.method === 'getStatus') return capability === 'absent' ? { cpu_governor: '', cpu_max_freq: null } : { ...runtime };
    if (spec.method === 'getSettings') {
     if (loadFailure && calls.filter(c => c[0] === 'getSettings').length === 1) return { error: 'busy' };
@@ -72,15 +72,17 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
   const app = new C(), node = await app.render(await app.load());
   w.document.getElementById('view').append(node);
   w.document.getElementById('view').append(app.addFooter());
+  assert.equal(calls.filter(c => c[0] === 'getCpuInfo').length, 1);
+  assert(!calls.some(c => c[0] === 'getInfo'), 'settings must not scan NPU firmware');
   if (capability !== 'present') {
    assert.equal(node.querySelectorAll('.cbi-map, .cbi-value, select, input').length, 0, 'no unsupported CPU form');
    assert.equal(w.document.querySelectorAll('.cbi-page-actions button').length, 0, 'no unusable settings footer');
    assert.equal(app.settingsMap, undefined);
    assert.equal(app.handleSave, null); assert.equal(app.handleSaveApply, null); assert.equal(app.handleReset, null);
-   assert(node.textContent.includes(w._(['getInfo', 'getStatus'].includes(capability)
+   assert(node.textContent.includes(w._(['getCpuInfo', 'getStatus'].includes(capability)
     ? 'The operation failed. Refresh the page and try again.' : 'The required system interface is unavailable.')));
    assert.equal(calls.filter(c => /^(set|save|apply)/.test(c[0])).length, 0);
-   if (capability === 'getInfo') {
+   if (capability === 'getCpuInfo') {
     capability = 'present';
     const host = w.document.getElementById('view');
     host.replaceChildren(await app.render(await app.load()));
@@ -372,7 +374,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
 }
 (async () => {
  await scenario(false, false, 'absent'); await scenario(false, false, 'fixed');
- await scenario(false, false, 'getInfo'); await scenario(false, false, 'getStatus');
+ await scenario(false, false, 'getCpuInfo'); await scenario(false, false, 'getStatus');
  await scenario(false, false, 'present', { governor: 'ondemand', freq: '900000' });
  await scenario(false, false, 'present', null, true);
  await scenario(true); await scenario(false, true); await scenario();

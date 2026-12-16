@@ -149,6 +149,10 @@ class RealityProtocolGate(unittest.TestCase):
                             else:
                                 self.assertEqual(outbound['tls']['certificate_path'], str(fixture.cert))
                                 self.assertEqual('reality' in outbound['tls'], protocol in OWNERS)
+                                if protocol in ('hysteria', 'hysteria2', 'tuic'):
+                                    self.assertNotIn('utls', outbound['tls'])
+                                else:
+                                    self.assertEqual(outbound['tls']['utls']['fingerprint'], 'firefox')
                                 if protocol in OWNERS:
                                     self.assertEqual(outbound['tls']['reality']['public_key'], RETAINED['tls_reality_public_key'])
                         fixture.assert_preserved(self, before)
