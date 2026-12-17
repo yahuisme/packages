@@ -210,9 +210,11 @@ const w = j.window;
   mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
   // A retained config can lack an entire curve section. Native NamedSection
   // then renders no fields, so per-widget validation alone cannot catch it.
+  const disconnectsBeforeMissingCurve=disconnects;
   mods.uci.remove('fan','custom');
   await map.reset();
   assert(!node.querySelector('[data-section-id="custom"]'));
+  assert.equal(disconnects,disconnectsBeforeMissingCurve+1,'reset to a missing curve must stop observing its removed SVG');
   const missingBaseline=uciSnapshot();
   await assert.rejects(map.save(null,true),/missing/i);
   assert.equal(uciSnapshot(),missingBaseline);
@@ -224,6 +226,7 @@ const w = j.window;
   map.lookupOption('mode','settings')[0].getUIElement('settings').setValue('manual');
   await map.parse(); // Broken inactive presets must not block manual control.
   mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
+  assert.equal(observed.at(-1),node.querySelector('.fan-curve-preview svg'),'restored curve gets a new resize target');
   // LuCI removes values equal to an optional default during parse. These
   // settings are required by the init script, even for automatic/balanced.
   map.lookupOption('curve_preset','settings')[0].getUIElement('settings').setValue('balanced');

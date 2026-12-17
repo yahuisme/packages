@@ -168,6 +168,18 @@ source+=`(async()=>{
  injected=null;before=calls.length;readFlags.click();await settle();await settle();
  assert.deepEqual(calls.slice(before),['getSettings','getAcceleration']);
  assert(!input('hardware').disabled && !input('hardware').checked);
+ // An Apply refusal and a partial read failure can occur independently.
+ edit('refused-probe.example');overviewError=true;
+ injected={method:'applySettings',result:{success:false,error:'busy'}};
+ await mods.app.handleSaveApply();
+ assert.match(notification.textContent,/Another settings operation/);
+ assert(input('target').disabled && !input('hardware').disabled);
+ const retryPartial=notification.querySelector('button');
+ assert(retryPartial,'a refused Apply with a partial read still needs read-only recovery');
+ injected=null;overviewError=false;before=calls.length;retryPartial.click();await settle();await settle();
+ assert.deepEqual(calls.slice(before),['getSettings','getAcceleration']);
+ assert.equal(input('target').value,'refused-probe.example');
+ assert(!input('target').disabled);
  writable=false;await remount();before=calls.length;await mods.app.handleSaveApply();await mods.app.handleReset();assert.equal(calls.length,before);
  assert(input('target').disabled);assert.equal(count('getOverview') + count('getTelemetry'),0);assert.equal(polls.size,0);
  console.log('PASS Settings committed monitor reuse, RPC counts, Save/Reset/reload, Apply/partial retry, unknown/readonly and pending-error readback');w.close();

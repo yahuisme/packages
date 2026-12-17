@@ -30,6 +30,14 @@ for (const [port, expected] of [[0, null], [false, null], [true, null], ['0', nu
  const node = parse('vmess://' + Buffer.from(JSON.stringify(vmess)).toString('base64'), features);
  assert.equal(node ? node.port : null, expected, JSON.stringify(port));
 }
+for (const [type, key, accepted] of [ ['none', '', true], ['none', 'configured-key', false],
+ ['aes-128-gcm', '', false] ]) {
+ const vmess = {v: '2', add: 'example.com', port: 443, id: '11111111-1111-4111-8111-111111111111',
+  aid: 0, net: 'quic', type, path: key};
+ const link = 'vmess://' + Buffer.from(JSON.stringify(vmess)).toString('base64');
+ assert.equal(parse(link, features)?.transport ?? null, accepted ? 'quic' : null,
+  'QUIC with legacy transport encryption settings must not silently import without them');
+}
 assert.equal(parse('https://example.com:000', features), null);
 assert.deepEqual(parse('hy2://secret@example.com:0?mport=1000-2000', features).hysteria_hopping_port, ['1000:2000']);
 for (const scheme of ['tuic', 'vless']) {

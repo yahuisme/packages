@@ -129,7 +129,12 @@ class CurrentNode(unittest.TestCase):
 
     def test_generated_wireguard_main_endpoint_is_a_manual_node(self):
         with ClientGenerator() as fixture:
-            fixture.sections['node1'].update(type='wireguard')
+            fixture.sections['node1'].update(
+                type='wireguard',
+                wireguard_local_address=['10.0.0.2/32'],
+                wireguard_private_key='AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=',
+                wireguard_peer_public_key='AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=',
+            )
             config = fixture.generate()
         self.assertTrue(any(e.get('tag') == 'main-out' and e.get('type') == 'wireguard'
                             for e in config['endpoints']))

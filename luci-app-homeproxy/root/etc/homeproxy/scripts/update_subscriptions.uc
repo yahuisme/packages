@@ -1553,7 +1553,9 @@ function main() {
 						if (!isEmpty(decoded_nodes))
 							nodes = decoded_nodes;
 						else
-							nodes = nodes ? split(trim(replace(nodes, / /g, '_')), '\n') : [];
+							// Ignore blank lines without changing the legacy labels of actual links.
+							nodes = nodes ? map(split(nodes, '\n'),
+								line => length(trim(line)) ? replace(line, / /g, '_') : '') : [];
 					}
 				}
 			}

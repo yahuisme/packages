@@ -511,7 +511,8 @@ return view.extend({
 				text(dfs, state === 'cac' ? _('DFS CAC in progress') + (remaining.length && remaining.every(function(n) { return n !== null; }) ? ' · ' + _('%d seconds remaining').format(Math.max.apply(null, remaining)) : '') : state === 'active' ? _('Operating') : _('Unknown'));
 				text(notice, '');
 				if (!clientsSkipped) {
-					clientCache = { rows: rows, incomplete: anyFailed, empty: anyKnown && !anyFailed ? _('No connected clients') : _('Client data unavailable') };
+					var noInterfaces = !ifaces.length && native.ok && parsed.devicesAvailable;
+					clientCache = { rows: rows, incomplete: anyFailed, empty: noInterfaces || anyKnown && !anyFailed ? _('No connected clients') : _('Client data unavailable') };
 					if (activeTab === 3) renderClients();
 				}
 			}).catch(function() {

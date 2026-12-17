@@ -77,6 +77,26 @@ try {
                 self.assertEqual(row['after']['parses'], 1)
         self.assertEqual(results[0]['before']['parses'], 2)
 
+    def test_whitespace_only_lines_do_not_make_base64_feed_partial(self):
+        from test_subscription_reconcile import GROUP, SubscriptionReconcile
+        link = 'trojan://fixture@good.example:443#Office'
+        # A whitespace-only separator is not an invalid node. Full reconciliation
+        # may prune stale nodes only when there are no malformed nonblank siblings.
+        fixture = SubscriptionReconcile()
+        for suffix in ('', '\ninvalid'):
+            with self.subTest(suffix=suffix):
+                body = f'{link}\r\n  \t\r\n{link}{suffix}'
+                plain = fixture.run_main(body)
+                self.assertEqual(plain['reconcile_group'][GROUP], not suffix)
+                self.assertEqual(len(plain['nodes']), 1)
+                self.assertEqual(fixture.run_main(base64.b64encode(body.encode()).decode()), plain)
+        # Keep existing normalized labels stable across an upgrade.
+        for label in ('Office node', 'Office '):
+            with self.subTest(label=label):
+                uri = f'trojan://fixture@good.example:443#{label}'
+                named = fixture.run_main(base64.b64encode(uri.encode()).decode())
+                self.assertEqual(named['nodes'][0]['label'], label.replace(' ', '_'))
+
     def test_non_yaml_input_avoids_per_line_yaml_scanning(self):
         updater = (BASE / 'update_subscriptions.uc').read_text()
         parser = updater[updater.index('function yaml_split_flow'):updater.index('function connection_key')]

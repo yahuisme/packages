@@ -25,9 +25,13 @@ WHEEL = ('https://files.pythonhosted.org/packages/d9/5e/813b8aa30445ecffeeba3552
 def download(url, digest, target):
     if target.is_file() and file_sha256(target) == digest:
         return
-    urllib.request.urlretrieve(url, target)
-    if file_sha256(target) != digest:
-        raise RuntimeError('SHA256 mismatch: ' + url)
+    # Keep incomplete and unchecked bytes out of the reusable cache.
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        staged = Path(directory) / target.name
+        urllib.request.urlretrieve(url, staged)
+        if file_sha256(staged) != digest:
+            raise RuntimeError('SHA256 mismatch: ' + url)
+        staged.replace(target)
 
 
 def file_sha256(path):

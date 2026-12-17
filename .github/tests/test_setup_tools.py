@@ -43,6 +43,16 @@ class DigestPackage(unittest.TestCase):
             target.write_bytes(b'corrupt cache')
             with self.assertRaisesRegex(RuntimeError, 'SHA256 mismatch'):
                 setup.download(source.as_uri(), digest, target)
+            self.assertEqual(target.read_bytes(), b'corrupt cache')
+            target.unlink()
+            with self.assertRaisesRegex(RuntimeError, 'SHA256 mismatch'):
+                setup.download(source.as_uri(), digest, target)
+            self.assertEqual(set(Path(directory).iterdir()), {source})
+            target.write_bytes(b'corrupt cache')
+            source.write_bytes(b'expected fixture')
+            setup.download(source.as_uri(), digest, target)
+            self.assertEqual(target.read_bytes(), b'expected fixture')
+            self.assertEqual(set(Path(directory).iterdir()), {source, target})
 
 
 if __name__ == '__main__':

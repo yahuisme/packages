@@ -24,7 +24,8 @@ async function scenario(failure) {
  function Map() {
   map = this;
   this.section = () => ({ option: (_, name) => options[name] = { value() {}, formvalue() { return name === 'governor' ? 'schedutil' : '800000'; } } });
-  this.lookupOption = n => [options[n]]; this.render = async () => ({});
+  this.lookupOption = n => [options[n]];
+  this.render = async () => (this.root = { isConnected: true, querySelectorAll: () => [] });
  }
  // Compile trusted checked-out source only; RPC data is never executable.
  const view = new Function('L','view','form','rpc','ui','_','E',source)(

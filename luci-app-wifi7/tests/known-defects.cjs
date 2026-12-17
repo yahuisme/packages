@@ -62,6 +62,20 @@ async function main() {
    assert.equal(h.q('details'),null,'stale clients removed');
    mode='empty'; await h.poll(); assert.match(h.node.textContent,/No connected clients/);
    assert.doesNotMatch(h.node.textContent,/Client data unavailable/);
+   let collectorAvailable=true;
+   h.mods.request.post=async(url,req)=>{
+    const [,obj,method]=req.params;
+    let result;
+    if(obj==='luci-rpc'&&method==='getWirelessDevices') result=[0,{radio0:{up:false,interfaces:[]}}];
+    if(obj==='iwinfo'&&method==='devices') result=[0,{devices:[]}];
+    if(obj==='file'&&method==='exec') result=[0,{code:0,stdout:collectorAvailable?'@@ devices 0\n':'@@ devices 7\n'}];
+    if(!result) return post(url,req);
+    return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result}))};
+   };
+   await h.poll();assert.match(h.node.textContent,/No connected clients/,'two successful empty inventories confirm there are no clients');
+   collectorAvailable=false;
+   await h.poll();assert.match(h.node.textContent,/Client data unavailable/,'a failed iw discovery cannot confirm an empty inventory');
+   h.mods.request.post=post;
    mode='normal'; await h.poll(); assert.ok(h.q('details'),'recovery');
   } else throw Error('unknown case '+test);
   console.log('PASS '+test);

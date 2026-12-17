@@ -252,7 +252,10 @@ return view.extend({
 								_('Probe Settings') + ': ' + (result.monitor === 'applied' ? _('Applied') : result.monitor === 'unchanged' && monOK ? _('Unchanged') : _('Not verified; check current settings.')), ' ', !refreshed ? refreshAction() : ''
 							]), 'warning'); return;
 						}
-						if (result.error) fail(settingsError(result.error));
+						if (result.error) {
+							ui.addNotification(null, E('p', {}, [settingsError(result.error), !refreshed ? ' ' : '', !refreshed ? refreshAction() : '']), 'error');
+							return;
+						}
 						if (result.success && (!refreshed || !accOK || !monOK || baseline)) {
 							ui.addNotification(null, refreshWarning(data[1] && data[1].error), 'warning'); return;
 						}

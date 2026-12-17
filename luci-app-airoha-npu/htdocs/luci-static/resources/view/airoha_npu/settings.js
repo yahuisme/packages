@@ -199,7 +199,7 @@ return view.extend({
 			return inFlight;
 		};
 		m.save = function(apply) {
-			if (!L.hasViewPermission()) return Promise.resolve();
+			if (!m.root.isConnected || !L.hasViewPermission()) return Promise.resolve();
 			if (inFlight) return applying === (apply === true) ? inFlight : busyNotice();
 			if (needsRefresh) { refreshNotice(_('Settings status unknown.'), 'warning'); return Promise.resolve(); }
 			if (m.readonly) return Promise.resolve();
@@ -231,12 +231,14 @@ return view.extend({
 				if (!result.pending || result.pending.governor !== desired.governor || result.pending.freq !== desired.freq)
 					fail('unavailable');
 				needsRefresh = false;
+				if (!m.root.isConnected) return;
 				setBaseline(result);
 				if (apply !== true) return;
 				if (!L.hasViewPermission()) fail('unavailable');
 				needsRefresh = true;
 				return applySettings(JSON.stringify(desired)).then(function(result) {
 					checkWrite(result, true);
+					if (!m.root.isConnected) return;
 					// The backend already verified both writes. A later status read
 					// cannot turn that confirmed Apply into a failed transaction.
 					status = null;
@@ -249,12 +251,15 @@ return view.extend({
 					}, function() {}).then(paintSettingsState);
 				});
 			}).then(function() {
+				if (!m.root.isConnected) return;
 				if (needsRefresh)
 					refreshNotice(_('Settings applied, but the current status could not be refreshed.'), 'warning');
 				else ui.addNotification(null, E('p', {}, apply === true ? _('Settings applied.') : _('Settings saved.')), 'info');
 			}).catch(function(err) {
-				if (needsRefresh) refreshNotice(failureMessage, 'error');
-				else ui.addNotification(null, E('p', {}, [failureMessage]), 'error');
+				if (m.root.isConnected) {
+					if (needsRefresh) refreshNotice(failureMessage, 'error');
+					else ui.addNotification(null, E('p', {}, [failureMessage]), 'error');
+				}
 				throw err;
 			}).finally(function() {
 				if (needsRefresh) lockForRefresh();

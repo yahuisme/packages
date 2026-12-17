@@ -367,6 +367,23 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    await map.save();
    assert.equal(calls.filter(c => /^(set|save|apply)/.test(c[0])).length, writes,
     'permission revoked after render blocks further writes');
+   // Leaving the view while Save is in flight leaves a staged pair only.
+   L.hasViewPermission = () => true;
+   let release;
+   holdSave = new Promise(resolve => { release = resolve; });
+   const before = calls.length;
+   const live = { ...runtime };
+   const detached = app.handleSaveApply();
+   await new Promise(resolve => setImmediate(resolve));
+   assert.deepEqual(calls.slice(before).map(c => c[0]), ['saveSettings']);
+   const noticeCount = notices.length;
+   node.remove();
+   release();
+   await detached;
+   assert.deepEqual(staged, { governor: 'performance', freq: '800000' });
+   assert.deepEqual(calls.slice(before).map(c => c[0]), ['saveSettings', 'getSettings']);
+   assert.deepEqual(runtime, live, 'the detached view must not start a new Apply');
+   assert.equal(notices.length, noticeCount, 'detached view must not notify the next page');
   }
   node.remove();
   assert.equal(w.document.querySelectorAll('style').length, 0, 'view removal cleans settings styles; notifications use native theme');

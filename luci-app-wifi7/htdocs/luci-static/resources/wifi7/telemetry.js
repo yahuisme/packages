@@ -65,7 +65,7 @@ function dfs(states) {
 }
 
 function parse(raw) {
-	var out = { devices: Object.create(null), stations: Object.create(null), surveys: Object.create(null), hostapd: [] };
+	var out = { devicesAvailable: false, devices: Object.create(null), stations: Object.create(null), surveys: Object.create(null), hostapd: [] };
 	var section = '', name = '', ok = false, device = null, link = null, station = null, record = null, status = null;
 	function flush() {
 		if (record && record.inUse && record.active != null && record.busy != null)
@@ -77,6 +77,7 @@ function parse(raw) {
 		if (marker) {
 			flush(); section = marker[1]; name = marker[2] || ''; ok = marker[3] === '0';
 			device = link = station = status = null;
+			if (section === 'devices') out.devicesAvailable = ok;
 			if (section === 'stations' && ok) out.stations[name] = [];
 			if (section === 'survey' && ok) out.surveys[name] = [];
 			if (section === 'hostapd' && ok) { status = { socket: name }; out.hostapd.push(status); }

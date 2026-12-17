@@ -348,10 +348,10 @@ return view.extend({
 					});
 				});
 				var svg = node && node.querySelector('.fan-curve-preview svg');
-				if (resize && svg && resize._fanTarget !== svg) {
+				if (resize && resize._fanTarget !== svg) {
 					if (resize._fanTarget) resize.disconnect();
 					resize._fanTarget = svg;
-					resize.observe(svg);
+					if (svg) resize.observe(svg);
 				}
 				return node;
 			});
