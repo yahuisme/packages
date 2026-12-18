@@ -74,7 +74,8 @@ class CoreUpdate(unittest.TestCase):
             self.run_update(root, core_source('1.15.0'), '1.15.0', gate)
             self.assertEqual(calls, ['1.15.0'])
             self.assertIn('PKG_UPSTREAM_VERSION:=1.15.0\n', makefile.read_text())
-            self.assertEqual(readme.read_text(), '| `sing-box-tiny` | `1.15.0` | official stable |\n| `other` | `keep` | untouched |\n')
+            self.assertIn('PKG_RELEASE:=1\n', makefile.read_text())
+            self.assertEqual(readme.read_text(), '| `sing-box-tiny` | `1.15.0-r1` | official stable |\n| `other` | `keep` | untouched |\n')
             self.assertEqual(resources.joinpath('fixture').read_text(), 'new')
             self.assertFalse(list(root.rglob('*.update-*')))
 

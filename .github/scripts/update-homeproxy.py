@@ -264,14 +264,14 @@ def main():
         pairs = [(home/'resources', target/'resources')] if updates else []
         if version != current:
             documentation, count = re.subn(r'^(\| `sing-box-tiny` \| )`[^`]+`( \|.*)$',
-                                          lambda match: match[1] + f'`{version}`' + match[2],
+                                          lambda match: match[1] + f'`{version}-r1`' + match[2],
                                           readme.read_text(), flags=re.M)
             if count != 1:
                 raise ValueError('Expected exactly one sing-box README version row')
             core_compatibility(binary, version, root, temp, resources_dir=home/'resources')
             updated = re.sub(r'^PKG_UPSTREAM_VERSION:=.*$', f'PKG_UPSTREAM_VERSION:={version}', original, flags=re.M)
             updated = re.sub(r'^PKG_HASH:=.*$', f'PKG_HASH:={digest}', updated, flags=re.M)
-            updated = re.sub(r'^PKG_RELEASE:=.*$', 'PKG_RELEASE:=', updated, flags=re.M)
+            updated = re.sub(r'^PKG_RELEASE:=.*$', 'PKG_RELEASE:=1', updated, flags=re.M)
             staged = temp/'Makefile'
             staged.write_text(updated)
             staged.chmod(makefile.stat().st_mode & 0o777)
