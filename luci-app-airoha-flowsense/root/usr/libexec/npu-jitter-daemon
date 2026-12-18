@@ -5,6 +5,9 @@ TARGET=${1:-223.5.5.5}
 fs_target "$TARGET" || exit 2
 RESULT=/var/run/npu-jitter.json
 TMP="$RESULT.$$"
+# Create every sample private, including after PID reuse following a crash.
+umask 077
+rm -f "$TMP" || exit 1
 trap 'rm -f "$TMP"' EXIT
 trap 'exit 0' INT TERM
 decimal() {
@@ -33,8 +36,8 @@ while :; do
     now=$(date +%s) && fs_uint "$now" || exit 1
     # Retain only checked samples in the shell. AWK returns three numeric fields,
     # never JSON or the history to be carried into the next iteration.
-    result=$(printf '%s\n' "$values" | LC_ALL=C awk -v n="$samples" '
-    { if (NF != n) exit 1
+    result=$(LC_ALL=C awk -v n="$samples" -v window="$values" '
+    BEGIN { $0=window; if (NF != n) exit 1
       good=0;sum=0
       for(i=1;i<=NF;i++) if($i!="-"){sum+=$i;good++}
       mean=good?sum/good:0;dev=0
@@ -51,7 +54,6 @@ EOF
     [ "$received" -ne 0 ] || mad=null
     printf '{"timestamp":%s,"target":"%s","last_ping":%s,"deviation":%s,"samples":%s,"received":%s,"loss":%s}\n' \
         "$now" "$TARGET" "${rtt:-null}" "$mad" "$samples" "$received" "$loss" > "$TMP" || exit 1
-    chmod 600 "$TMP" || exit 1
     mv -f "$TMP" "$RESULT" || exit 1
     sleep 5
 done

@@ -286,6 +286,14 @@ async function tick(ms = 3000) {
   slow.replaceWith(app.render(partial)); await flush();
   assert.deepEqual(methodCalls.slice(retry).map(c => c.method).sort(), ['getFlowOffload', 'getPpeStatus']);
   app.cleanup();
+  const abandoned = app.render(partial);
+  const host = w.document.getElementById('view');
+  host.replaceChildren(abandoned);
+  abandoned.remove(); // Navigation can win before the observer's first callback.
+  await flush();
+  assert.equal(mods.poll.queue.length, 0, 'same-turn detach must release the poll');
+  assert.equal(timers.size, 0, 'same-turn detach must release the chart timer');
+  assert.equal(app.observer, null);
   console.log('PASS real LuCI DOM/RPC/poll: 3s sampling, 120s expiry, missing/invalid data gaps, stalled transport no overlap, detach/pagehide cleanup');
  } finally { w.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

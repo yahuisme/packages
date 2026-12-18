@@ -94,6 +94,8 @@ cat "$FIXTURE/result.json" >> "$FIXTURE/windows"
                     timeout=10, capture_output=True, text=True, check=True)
                 windows = [json.loads(line) for line in (d / 'windows').read_text().splitlines()]
                 self.assertEqual(len(windows), len(probes))
+                self.assertEqual((d / 'result.json').stat().st_mode & 0o777, 0o600)
+                self.assertEqual(result.stderr.count('+ chmod '), 0, 'no per-probe chmod')
                 for i, actual in enumerate(windows):
                     window = [float(v) if v is not None else None for v in probes[max(0, i - 9):i + 1]]
                     good = [v for v in window if v is not None]
@@ -115,7 +117,8 @@ cat "$FIXTURE/result.json" >> "$FIXTURE/windows"
             (d / 'bin/sleep').write_text('#!/bin/sh\nkill -TERM "$PPID"\n')
             for p in (d / 'bin').iterdir():
                 p.chmod(0o755)
-            s = isolated_source(d)
+            # A prior daemon may have died after creating its temporary file.
+            s = 'umask 022; touch "' + str(d / 'result.json') + '.$$"\n' + isolated_source(d)
             (d / 'daemon').write_text(s)
             subprocess.run(['busybox', 'ash', str(d / 'daemon'), 'example.com'],
                            env=dict(os.environ, PATH=str(d / 'bin') + ':' + os.environ['PATH']),
@@ -124,6 +127,7 @@ cat "$FIXTURE/result.json" >> "$FIXTURE/windows"
             self.assertEqual(data['deviation'], 0)
             self.assertEqual(data['loss'], 0)
             self.assertEqual(data['samples'], 1)
+            self.assertEqual((d / 'result.json').stat().st_mode & 0o777, 0o600)
             self.assertFalse(list(d.glob('result.json.*')))
 
 

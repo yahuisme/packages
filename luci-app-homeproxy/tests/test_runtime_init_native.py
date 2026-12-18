@@ -292,6 +292,7 @@ kill -0 "$launcher" && kill -0 "$daemon" && test ! -e "$HP_DNS_PREVIOUS" &&
                      'mount --bind /dev/urandom "$1/dev/urandom"; '
                      'mount -t proc proc "$1/proc"; exec chroot "$1" /bin/sh /tmp/retire-test "$3"',
                      'hp-dnsmasq-rootfs', str(self.root), parent_net, mode],
+                    env=dict(os.environ, PATH='/usr/sbin:/usr/bin:/sbin:/bin', TMPDIR='/tmp'),
                     capture_output=True, text=True, timeout=15)
                 self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
 

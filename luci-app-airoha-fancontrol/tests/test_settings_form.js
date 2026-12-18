@@ -48,6 +48,15 @@ const w = j.window;
   assert.equal(curveTable.querySelectorAll('.fan-curve-row > [role="cell"]').length,10,'each native field is a table cell');
   assert.deepEqual([...curveTable.querySelectorAll('.fan-curve-point')].map(e=>e.textContent.trim()),['Point 1','Point 2','Point 3','Point 4','Point 5']);
   assert.equal(section.querySelectorAll('[data-name^="point"] input').length,10);
+  function checkNumericInputs() {
+   const fields=node.querySelectorAll('[data-name="manual_pwm"] input, [data-name^="point"] input');
+   assert.equal(fields.length,11);
+   for(const field of fields) {
+    assert.equal(field.type,'text','preserve strict native text validation');
+    assert.equal(field.inputMode,'numeric','offer a numeric keyboard for PWM and temperature');
+   }
+  }
+  checkNumericInputs();
   assert.equal(section.parentNode.hidden,false,'custom section is visible for auto custom mode');
   assert.equal(section.parentNode.getAttribute('aria-hidden'),'false');
   const modeSelect=node.querySelector('[data-name="mode"] select');
@@ -127,6 +136,7 @@ const w = j.window;
   if(process.env.EXPORT_DOM){for(const e of node.querySelectorAll('input'))e.setAttribute('value',e.value);fs.writeFileSync(process.env.EXPORT_DOM,w.document.documentElement.outerHTML);}
   await map.reset();
   assert.equal(node.querySelectorAll(':scope > style').length,1,'reset retains responsive layout and preview styles');
+  checkNumericInputs();
   const resetSVG=node.querySelector('.fan-curve-preview svg');
   assert.notEqual(resetSVG,svg,'native reset replaces SVG');
   assert.equal(observed.at(-1),resetSVG,'observer is rebound to replacement SVG');

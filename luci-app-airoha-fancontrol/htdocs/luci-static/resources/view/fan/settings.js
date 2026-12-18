@@ -337,6 +337,9 @@ return view.extend({
 			return renderContents.apply(this, arguments).then(function(node) {
 				node.classList.add('fan-settings');
 				injectCSS(node);
+				node.querySelectorAll('[data-name="manual_pwm"] input, [data-name^="point"] input').forEach(function(input) {
+					input.inputMode = 'numeric';
+				});
 				decorateCurveTable(node);
 				syncCurveSection(node);
 				var table = node.querySelector('.fan-curve-table');

@@ -652,6 +652,29 @@ else:
         self.assertFalse(json.loads(state.read_text())['npu-jitter']['instances'])
         self.assertIsNone(self.call('getSettings')['pending'])
 
+    def test_monitor_absent_target_matches_init_and_remains_editable(self):
+        config = self.d / 'etc/config/npu-monitor'
+        config.write_text("config jitter\n")
+        rc, init = self.monitor_init_fixture()
+        self.script('fixture_ubus', '#!/bin/sh\nprintf "%s\\n" "$4"\n')
+        service = json.loads(subprocess.check_output([self.busybox, 'ash', str(rc), str(init), 'start'],
+            env=dict(self.env, IPKG_INSTROOT=str(self.d), MONITOR_UBUS=str(self.d / 'bin/fixture_ubus'))))
+        command = service['instances']['instance1']['command']
+        self.assertEqual(command, ['/usr/libexec/npu-jitter-daemon', '223.5.5.5'])
+        self.assertEqual(self.call('getSettings')['monitor'], dict(target=command[1], enabled=True))
+        self.assertEqual(config.read_text(), "config jitter\n")
+        self.run_monitor_form(dict(target=command[1], enabled=True))
+
+    def test_monitor_absent_target_rollback(self):
+        config = self.d / 'etc/config/npu-monitor'
+        config.write_text("config jitter 'main'\n option enabled '0'\n")
+        self.assertEqual(self.call('getOverview')['monitor'], dict(target='223.5.5.5', enabled=False))
+        self.script('monitor_restart', '#!/bin/sh\n[ "$(uci -q get npu-monitor.main.enabled)" = 0 ]\n')
+        self.assertEqual(self.call('setMonitor', dict(target='new.example', enabled=1)),
+                         dict(success=False, error='apply'))
+        self.assertNotIn('target', config.read_text())
+        self.assertEqual(self.call('getSettings')['monitor'], dict(target='223.5.5.5', enabled=False))
+
     def test_monitor_default_and_individual_read_failures(self):
         config = self.d / 'etc/config/npu-monitor'
         wrapper = (self.d / 'bin/uci').read_text()
@@ -789,7 +812,7 @@ else:
 
     def test_monitor_getter_read_failure_is_unknown(self):
         config = self.d / 'etc/config/npu-monitor'
-        for contents in ("config jitter\n option enabled '0'\n",
+        for contents in ("config unrelated\n option enabled '0'\n",
                          "config jitter\n option target 'bad/target'\n option enabled '0'\n",
                          "config jitter\n option target 'example.com'\n option enabled 'bad'\n",
                          "not valid uci '\n"):

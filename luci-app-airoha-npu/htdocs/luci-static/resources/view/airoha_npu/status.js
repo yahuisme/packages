@@ -319,14 +319,16 @@ return view.extend({
 		window.addEventListener('pagehide', self.onHide);
 
 		var mounted = false;
-		self.observer = new MutationObserver(function() {
+		self.observer = new MutationObserver(function(records) {
 			if (self.pollFn !== refresh) return;
 			if (page.isConnected && !mounted) {
 				mounted = true;
 				drawChart();
 				refresh();
 			}
-			else if (!page.isConnected && mounted) self.cleanup();
+			// Insertion and removal may be delivered together, before first paint.
+			else if (!page.isConnected && (mounted || records.some(r => Array.prototype.includes.call(r.removedNodes, page))))
+				self.cleanup();
 		});
 		// Only the view container is watched: a body-wide subtree observer fired
 		// on every chart text update, i.e. on this page's own telemetry writes.
