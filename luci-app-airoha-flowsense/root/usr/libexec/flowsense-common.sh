@@ -1,5 +1,7 @@
 #!/bin/sh
 # Shared validation and numeric helpers. No hardware writes.
+fs_default_target='223.5.5.5'
+
 fs_uint() {
     case "$1" in ''|*[!0-9]*|0[0-9]*|????????????????*) return 1;; esac
 }

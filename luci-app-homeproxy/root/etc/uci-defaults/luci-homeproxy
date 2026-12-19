@@ -16,6 +16,13 @@ if ! ucode "/etc/homeproxy/scripts/migrate_config.uc" firewall; then
 	exit 1
 fi
 
+# On sysupgrade, compare retained rules with this image before service startup.
+# Package-only installs without a firmware copy use their installed resources.
+if [ -d /rom/etc/homeproxy/resources ] && [ "$reload_running" -eq 0 ]; then
+	/etc/homeproxy/scripts/update_resources.sh rules bundled
+	case "$?" in 0|3) ;; *) exit 1 ;; esac
+fi
+
 rm -rf /tmp/luci-*
 rm -f /etc/homeproxy/dashboard/.etag
 [ ! -d /etc/homeproxy/dashboard ] || chmod -R a+rX /etc/homeproxy/dashboard

@@ -106,6 +106,20 @@ config node 'legacy'
  option hysteria_recv_window_conn '4096'
 """
 
+    def test_ports_follow_package_without_overwriting_overrides(self):
+        stock = '22,53,80,143,443,465,587,853,873,993,995,5222,8080,8443,9418'
+        for value in (stock, '20,21,22,25,53,80,110,119,123,143,389,443,465,514,563,587,636,853,873,989,990,993,995,1194,1883,3306,3389,5222,5432,5671,5672,5900,6379,6443,6514,8080,8443,8883,9418', '80,17443'):
+            with self.subTest(value=value):
+                result, after = self.migrate(self.legacy().replace(stock, value))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if value == '80,17443':
+                    self.assertIn("option common_port '80,17443'", after)
+                else:
+                    self.assertNotIn('option common_port', after)
+                result, repeated = self.migrate(after)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(after, repeated)
+
     def test_failed_set_preserves_committed_legacy_options(self):
         for fault in ('set', 'migrated-set'):
             with self.subTest(fault=fault):

@@ -17,13 +17,17 @@ class UpgradeDefaults(unittest.TestCase):
                     root = Path(directory)
                     run = root / 'run'
                     run.mkdir()
+                    (root / 'rom').mkdir()
                     if mode != 'none':
                         (run / ('sing-box-' + ('c' if mode == 'client' else 's') + '.json')).write_text('OLD')
                     code = (source.replace('/usr/libexec/homeproxy-runtime-init', 'runtime_init')
                             .replace('/etc/init.d/homeproxy', 'homeproxy_init').replace('/var/run/homeproxy', str(run))
+                            .replace('/rom/etc/homeproxy/resources', str(root / 'rom'))
+                            .replace('/etc/homeproxy/scripts/update_resources.sh', 'rules_init')
                             .replace('/etc/homeproxy/dashboard', str(root / 'dashboard')).replace('/tmp/luci-', str(root / 'luci-')))
                     pre = r'''
 ucode() { :; }
+rules_init() { [ "$*" = "rules bundled" ] || exit 1; printf 'bundled\n' >> "$EVENTS"; return 3; }
 runtime_init() { printf 'standalone\n' >> "$EVENTS"; return "$STATUS"; }
 homeproxy_init() { printf '%s\n' "$1" >> "$EVENTS"; return "$STATUS"; }
 '''
@@ -31,7 +35,7 @@ homeproxy_init() { printf '%s\n' "$1" >> "$EVENTS"; return "$STATUS"; }
                                             env=dict(os.environ, EVENTS=str(root / 'events'), STATUS=str(status)),
                                             capture_output=True, text=True, timeout=5)
                     self.assertEqual((root / 'events').read_text().splitlines(),
-                                     ['standalone'] if mode == 'none' else ['reload'])
+                                     (['standalone'] if status else ['standalone', 'bundled']) if mode == 'none' else ['reload'])
                     self.assertEqual(result.returncode, (1 if status else 0) if mode == 'none' else status, result.stderr)
                     if mode != 'none' and status == 2:
                         self.assertIn('runtime applied', result.stderr)

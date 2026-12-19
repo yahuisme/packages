@@ -76,6 +76,46 @@ function popen(s, mode) { push(calls,s); return {
             self.assertEqual(self.rpc_fixture('',method='resources_job_status',args={'job':job}),
                              {'result':{'state':'done','status':1},'calls':[]})
 
+    def test_bundled_rules_upgrade_without_network(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            live, rom = root/'resources', root/'rom'
+            live.mkdir(); rom.mkdir()
+            decoder = root/'decoder'
+            decoder.write_text('#!/bin/sh\ngrep -q "^SRS" "$5"\n')
+            decoder.chmod(0o755)
+            init = root/'init'
+            init.write_text('#!/bin/sh\n[ "$1" != transaction_state ] || exit 10\nexit 1\n')
+            init.chmod(0o755)
+            env = dict(os.environ, RUN_DIR=str(root/'run'), RESOURCES_DIR=str(live),
+                       HOMEPROXY_INIT=str(init), HOMEPROXY_SERVICE_LOCK=str(root/'lock'),
+                       SING_BOX=str(decoder), HOMEPROXY_BUNDLED_DIR=str(rom))
+            def put(folder, kind, year, data):
+                (folder/(kind+'.srs')).write_text(data)
+                (folder/(kind+'.ver')).write_text(str(year)+'0101000000 '+'a'*40+'\n')
+            def run(status):
+                proc = subprocess.run(['busybox','ash',str(APP/'root/etc/homeproxy/scripts/update_resources.sh'),
+                                       'rules','bundled'], env=env, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, status, proc.stderr)
+            put(rom, 'geoip_cn', 2026, 'SRS bundled')
+            put(rom, 'geosite_cn', 2026, 'SRS bundled')
+            put(live, 'geoip_cn', 2025, 'SRS old')
+            put(live, 'geosite_cn', 2027, 'SRS newer')
+            (live/'private.txt').write_text('keep')
+            run(0)
+            self.assertEqual((live/'geoip_cn.srs').read_text(), 'SRS bundled')
+            self.assertEqual((live/'geosite_cn.srs').read_text(), 'SRS newer')
+            self.assertEqual((live/'private.txt').read_text(), 'keep')
+            run(3)
+            put(live, 'geosite_cn', 2027, 'broken')
+            run(0)
+            self.assertEqual((live/'geosite_cn.srs').read_text(), 'SRS bundled')
+            put(live, 'geoip_cn', 2024, 'SRS old')
+            put(rom, 'geosite_cn', 2028, 'broken')
+            run(1)
+            self.assertEqual((live/'geoip_cn.srs').read_text(), 'SRS old')
+            self.assertEqual((live/'geosite_cn.srs').read_text(), 'SRS bundled')
+
     def test_http_scope_transactions(self):
         evidence = []
         for scope, installed in [('geoip',True),('geosite',True),('all',True),(None,True),('manual',False),('manual',True)]:

@@ -1,7 +1,7 @@
 #!/bin/sh
 # One probe per interval; publish complete windows atomically in tmpfs.
 . /usr/libexec/flowsense-common.sh
-TARGET=${1:-223.5.5.5}
+TARGET=${1:-$fs_default_target}
 fs_target "$TARGET" || exit 2
 RESULT=/var/run/npu-jitter.json
 TMP="$RESULT.$$"

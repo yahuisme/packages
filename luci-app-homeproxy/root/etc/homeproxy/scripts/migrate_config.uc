@@ -176,7 +176,7 @@ function updateHomeproxy(uci) {
 	}
 
 	const stockCommonPort = '22,53,80,143,443,465,587,853,873,993,995,5222,8080,8443,9418';
-	const updatedCommonPort = '20,21,22,25,53,80,110,119,123,143,389,443,465,514,563,587,636,853,873,989,990,993,995,1194,1883,3306,3389,5222,5432,5671,5672,5900,6379,6443,6514,8080,8443,8883,9418';
+	const previousCommonPort = '20,21,22,25,53,80,110,119,123,143,389,443,465,514,563,587,636,853,873,989,990,993,995,1194,1883,3306,3389,5222,5432,5671,5672,5900,6379,6443,6514,8080,8443,8883,9418';
 
 	function setDefault(section, option, value) {
 		if (uci.get(uciconfig, section, option) === null)
@@ -208,10 +208,9 @@ function updateHomeproxy(uci) {
 	}
 
 	const commonPort = uci.get(uciconfig, 'infra', 'common_port');
-	if (commonPort === stockCommonPort)
-		setOption(uciconfig, 'infra', 'common_port', updatedCommonPort);
-	else
-		setDefault('infra', 'common_port', updatedCommonPort);
+	// Drop only known factory snapshots. Retain custom and ambiguous legacy lists.
+	if (commonPort === stockCommonPort || commonPort === previousCommonPort)
+		deleteOption(uciconfig, 'infra', 'common_port');
 
 	/* Keep only the supported routing modes. */
 	if (!(uci.get(uciconfig, 'config', 'routing_mode') in ['bypass_mainland_china', 'global']))

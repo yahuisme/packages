@@ -665,6 +665,16 @@ else:
         self.assertEqual(config.read_text(), "config jitter\n")
         self.run_monitor_form(dict(target=command[1], enabled=True))
 
+    def test_toggle_preserves_target_ownership(self):
+        config = self.d / 'etc/config/npu-monitor'
+        for explicit in (False, True):
+            with self.subTest(explicit=explicit):
+                config.write_text("config jitter\n" + (" option target '223.5.5.5'\n" if explicit else ''))
+                result = self.call('setMonitor', dict(target='223.5.5.5', enabled=0))
+                self.assertTrue(result['success'], result)
+                self.assertEqual('option target' in config.read_text(), explicit)
+                self.assertEqual(self.call('getSettings')['monitor'], dict(target='223.5.5.5', enabled=False))
+
     def test_monitor_absent_target_rollback(self):
         config = self.d / 'etc/config/npu-monitor'
         config.write_text("config jitter 'main'\n option enabled '0'\n")
@@ -743,6 +753,7 @@ else:
         self.assertEqual(config.read_bytes(), before)
         self.assertEqual(result, dict(success=False, error='apply'))
         self.assertTrue(marker.exists())
+        self.assertFalse((self.d / 'monitor-restarts').exists())
         self.assertEqual(self.call('getOverview')['monitor'], dict(target='223.5.5.5', enabled=True))
         self.assertEqual(subprocess.check_output([str(self.d / 'bin/uci'), '-q', 'changes', 'npu-monitor'], env=self.env), b'')
         self.assertTrue(self.call('setMonitor', dict(target='new.example', enabled=0))['success'])

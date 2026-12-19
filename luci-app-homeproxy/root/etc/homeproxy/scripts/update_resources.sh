@@ -37,7 +37,7 @@ set_result() {
 MODE="${1:-rules}"
 SCOPE="${2:-all}"
 case "$MODE" in
- rules) case "$SCOPE" in all|geoip|geosite|manual) ;; *) exit 1 ;; esac ;;
+ rules) case "$SCOPE" in all|geoip|geosite|manual|bundled) ;; *) exit 1 ;; esac ;;
  dashboard-update|dashboard-remove) [ "$SCOPE" = all ] || exit 1 ;;
  *) exit 1 ;;
 esac
@@ -111,6 +111,37 @@ verify_blob() {
 	ucode -l fs -l digest -e 'let s = fs.readfile(ARGV[0]); exit(s == null || digest.sha1("blob " + length(s) + "\u0000" + s) != ARGV[1]);' "$1" "$2"
 }
 
+# The read-only firmware tree is the source of both the data and its version.
+# A valid, undated live set may be newer or user-managed; do not guess its age.
+bundled_rule() {
+	local src="$BUNDLED_DIR/$resource" live="$RESOURCES_DIR/$resource" current
+	version=$(cat "$src.ver") && valid_version "$version" &&
+		validate_rule_set "$src.srs" || return 1
+	current=$(cat "$live.ver" 2>/dev/null) || current=''
+	if validate_rule_set "$live.srs"; then
+		if [ "$current" = "$version" ]; then
+			cmp -s "$src.srs" "$live.srs" && return 3
+		elif ! valid_version "$current" || [ "${current%% *}" -ge "${version%% *}" ]; then
+			return 3
+		fi
+	fi
+	downloaded=''
+	if ! cmp -s "$src.srs" "$live.srs"; then
+		downloaded="$src.srs"
+		RULE_BYTES_CHANGED=1
+	fi
+	return 0
+}
+valid_version() {
+	ucode -e 'exit(!match(ARGV[0], /^[0-9]{14} [0-9a-f]{40}$/));' "$1"
+}
+verify_staged() {
+	if [ "$SCOPE" = bundled ]; then
+		cmp -s "$BUNDLED_DIR/$resource.srs" "$1"
+	else
+		verify_blob "$1" "$blob"
+	fi
+}
 dashboard_archive_budget() {
 	local totals
 	totals="$(LC_ALL=C unzip -Z -t "$1")" || return 1
@@ -354,33 +385,43 @@ done
 TMP_DIR="$(mktemp -d "$RUN_DIR/resources-update.XXXXXX")" || finish 1
 
 if [ "$MODE" = rules ]; then
+BUNDLED_DIR="${HOMEPROXY_BUNDLED_DIR:-/rom/etc/homeproxy/resources}"
 for kind in geoip geosite; do
-	[ "$SCOPE" = all ] || [ "$SCOPE" = manual ] || [ "$SCOPE" = "$kind" ] || continue
+	[ "$SCOPE" = bundled ] || [ "$SCOPE" = all ] || [ "$SCOPE" = manual ] || [ "$SCOPE" = "$kind" ] || continue
 	case "$kind" in
 	geoip) source="$GEOIP_SOURCE"; version_url="$GEOIP_VERSION_URL"; digest_url="$GEOIP_DIGEST_URL" ;;
 	geosite) source="$GEOSITE_SOURCE"; version_url="$GEOSITE_VERSION_URL"; digest_url="$GEOSITE_DIGEST_URL" ;;
 	esac
 	resource="${kind}_cn"
 	set_result "$resource" 1
-	if ! version="$(fetch_version "$version_url")"; then
-		mark_failed "$resource"; continue
-	fi
-	commit="${version##* }"
-	if ! blob="$(fetch_sha "$digest_url?ref=$commit")"; then
-		mark_failed "$resource"; continue
-	fi
-	downloaded=''
-	if verify_blob "$RESOURCES_DIR/$resource.srs" "$blob" && validate_rule_set "$RESOURCES_DIR/$resource.srs"; then
-		if [ "$(cat "$RESOURCES_DIR/$resource.ver" 2>/dev/null)" = "$version" ]; then
-			set_result "$resource" 3
-			continue
-		fi
-	elif download "$source/$commit/$kind-cn.srs" "$TMP_DIR/$resource.srs" &&
-	     verify_blob "$TMP_DIR/$resource.srs" "$blob" && validate_rule_set "$TMP_DIR/$resource.srs"; then
-		downloaded="$TMP_DIR/$resource.srs"
-		RULE_BYTES_CHANGED=1
+	if [ "$SCOPE" = bundled ]; then
+		bundled_rule
+		case "$?" in
+		0) ;;
+		3) set_result "$resource" 3; continue ;;
+		*) mark_failed "$resource"; continue ;;
+		esac
 	else
-		mark_failed "$resource"; continue
+		if ! version="$(fetch_version "$version_url")"; then
+			mark_failed "$resource"; continue
+		fi
+		commit="${version##* }"
+		if ! blob="$(fetch_sha "$digest_url?ref=$commit")"; then
+			mark_failed "$resource"; continue
+		fi
+		downloaded=''
+		if verify_blob "$RESOURCES_DIR/$resource.srs" "$blob" && validate_rule_set "$RESOURCES_DIR/$resource.srs"; then
+			if [ "$(cat "$RESOURCES_DIR/$resource.ver" 2>/dev/null)" = "$version" ]; then
+				set_result "$resource" 3
+				continue
+			fi
+		elif download "$source/$commit/$kind-cn.srs" "$TMP_DIR/$resource.srs" &&
+		     verify_blob "$TMP_DIR/$resource.srs" "$blob" && validate_rule_set "$TMP_DIR/$resource.srs"; then
+			downloaded="$TMP_DIR/$resource.srs"
+			RULE_BYTES_CHANGED=1
+		else
+			mark_failed "$resource"; continue
+		fi
 	fi
 	# Only allocate flash staging after a changed rule has passed validation.
 	# Keep the directory transaction. Link unchanged managed blobs, so a
@@ -394,7 +435,7 @@ for kind in geoip geosite; do
 	     cp "$downloaded" "$RESOURCE_STAGE/$resource.srs" && chmod 0644 "$RESOURCE_STAGE/$resource.srs"); } ||
 	   ! printf '%s\n' "$version" > "$RESOURCE_STAGE/$resource.ver" ||
 	   ! chmod 0644 "$RESOURCE_STAGE/$resource.ver" ||
-	   ! verify_blob "$RESOURCE_STAGE/$resource.srs" "$blob" ||
+	   ! verify_staged "$RESOURCE_STAGE/$resource.srs" ||
 	   [ "$(cat "$RESOURCE_STAGE/$resource.ver" 2>/dev/null)" != "$version" ]; then
 		mark_failed "$resource"
 		CORE_UPDATED=0 UPDATED_BRANCHES=""

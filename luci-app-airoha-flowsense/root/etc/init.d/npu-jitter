@@ -5,6 +5,7 @@ USE_PROCD=1
 
 probe_config() {
     local section options
+    target=$fs_default_target
     section=$(uci -q show npu-monitor.@jitter[0]) || return 1
     options=$(fs_uci_options "$section") || return 1
     # Only a confirmed absent option inherits the default.
@@ -15,7 +16,7 @@ probe_config() {
 }
 
 start_service() {
-    local target=223.5.5.5 enabled=1
+    local target enabled=1
     if ! { . /usr/libexec/flowsense-common.sh && probe_config; }; then
         # rc.common registers reload triggers before reporting start status.
         service_started() { return 1; }

@@ -89,7 +89,7 @@ get_jitter() {
 }
 
 get_monitor() (
-    local committed section options target=223.5.5.5 enabled=1
+    local committed section options target=$fs_default_target enabled=1
     umask 077
     committed=$(mktemp -d /tmp/flowsense-committed.XXXXXX) || { printf null; return; }
     trap 'rm -rf "$committed"' EXIT
@@ -194,7 +194,7 @@ monitor_service_restart() {
 
 # Only call while holding flowsense-settings.flock; do not reacquire it.
 set_monitor_locked() {
-    local input target enabled oldtarget=223.5.5.5 oldenabled=1 oldsection options section changes service_status failed=0 rollback=0
+    local input target enabled oldtarget=$fs_default_target oldenabled=1 explicit_target=0 oldsection options section changes service_status failed=0 rollback=0
     read -r input
     target=$(printf '%s' "$input" | jsonfilter -e '@.target' 2>/dev/null); enabled=$(printf '%s' "$input" | jsonfilter -e '@.enabled' 2>/dev/null)
     if ! fs_target "$target" || { [ "$enabled" != 0 ] && [ "$enabled" != 1 ]; }; then printf '{"success":false,"error":"invalid"}'; return; fi
@@ -204,6 +204,7 @@ set_monitor_locked() {
     oldsection=$(uci -q show npu-monitor.@jitter[0]) || { printf '{"success":false,"error":"read"}'; return; }
     options=$(fs_uci_options "$oldsection") || { printf '{"success":false,"error":"read"}'; return; }
     case " $options" in *' target '*)
+        explicit_target=1
         oldtarget=$(uci -q get npu-monitor.@jitter[0].target) || { printf '{"success":false,"error":"read"}'; return; };;
     esac
     case " $options" in *' enabled '*)
@@ -218,8 +219,27 @@ set_monitor_locked() {
         else printf '{"success":false,"error":"probe_service"}'; fi
         return
     fi
-    uci set "npu-monitor.@jitter[0].target=$target" && uci set "npu-monitor.@jitter[0].enabled=$enabled" && uci commit npu-monitor && monitor_service_restart "$target" "$enabled" || failed=1
-    [ "$(uci -q get npu-monitor.@jitter[0].target)" = "$target" ] && [ "$(uci -q get npu-monitor.@jitter[0].enabled)" = "$enabled" ] || failed=1
+    # Toggling the probe must not pin an inherited target to today's default.
+    if [ "$target" != "$oldtarget" ]; then
+        uci set "npu-monitor.@jitter[0].target=$target" || failed=1
+    fi
+    if [ "$failed" -ne 0 ] || ! uci set "npu-monitor.@jitter[0].enabled=$enabled"; then
+        # Nothing was committed. Discard our draft without rewriting the section
+        # or restarting a service whose configuration has not changed.
+        if uci -q revert npu-monitor && changes=$(uci -q changes npu-monitor) &&
+           [ -z "$changes" ] && section=$(uci -q show npu-monitor.@jitter[0]) &&
+           [ "$section" = "$oldsection" ]; then
+            printf '{"success":false,"error":"apply"}'
+        else
+            printf '{"success":false,"error":"rollback"}'
+        fi
+        return
+    fi
+    uci commit npu-monitor && monitor_service_restart "$target" "$enabled" || failed=1
+    if [ "$target" != "$oldtarget" ] || [ "$explicit_target" -eq 1 ]; then
+        [ "$(uci -q get npu-monitor.@jitter[0].target)" = "$target" ] || failed=1
+    fi
+    [ "$(uci -q get npu-monitor.@jitter[0].enabled)" = "$enabled" ] || failed=1
     if [ "$failed" -eq 1 ]; then
         uci -q revert npu-monitor || rollback=1
         # Restore absence as well as explicit values; verify the full section below.

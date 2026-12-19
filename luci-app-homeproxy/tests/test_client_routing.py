@@ -5,6 +5,20 @@ from client_generator_fixture import ClientGenerator
 
 
 class ClientRouting(unittest.TestCase):
+    def test_common_ports_follow_package_and_keep_explicit_list(self):
+        for custom in (None, '80,17443'):
+            with self.subTest(custom=custom), ClientGenerator() as fixture:
+                fixture.sections['config']['routing_port'] = 'common'
+                if custom:
+                    fixture.sections['infra']['common_port'] = custom
+                rules = fixture.generate()['route']['rules']
+                ports = next(r['port'] for r in rules if r.get('invert') and 'port' in r)
+                if custom:
+                    self.assertEqual(ports, [80, 17443])
+                else:
+                    self.assertEqual(len(ports), 39)
+                    self.assertIn(8883, ports)
+
     def test_tailscale_exit_uses_configured_routing_and_keeps_private_routes(self):
         for mode in ('global', 'bypass_mainland_china'):
             for advertise, subnets in [('0', ['192.0.2.0/24']), ('1', []),

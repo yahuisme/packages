@@ -308,7 +308,8 @@ function destination_match(ipv4_option, ipv6_option) {
 function routing_port_match() {
 	let value = uci.get(uciconfig, ucimain, 'routing_port');
 	if (value === 'common')
-		value = uci.get(uciconfig, uciinfra, 'common_port');
+		value = uci.get(uciconfig, uciinfra, 'common_port') ||
+			'20,21,22,25,53,80,110,119,123,143,389,443,465,514,563,587,636,853,873,989,990,993,995,1194,1883,3306,3389,5222,5432,5671,5672,5900,6379,6443,6514,8080,8443,8883,9418';
 	if (isEmpty(value))
 		return null;
 
