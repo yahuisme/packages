@@ -71,6 +71,27 @@ apply_settings
   result=subprocess.run(['busybox','ash',str(script),'list'],text=True,capture_output=True)
   self.assertEqual(json.loads(result.stdout), {'getStatus':{}})
 
+ def test_factory_curves_program_hwmon(self):
+  db=json.loads(self.state.read_text())
+  self.assertEqual((db['fan.settings.mode'],db['fan.settings.curve_preset']),('auto','balanced'))
+  balanced=[(35,40),(50,85),(60,135),(70,199),(80,255)]
+  curves={
+   'quiet':[(40,30),(50,60),(60,115),(70,199),(80,255)],
+   'balanced':balanced,
+   'performance':[(30,69),(45,110),(55,150),(65,199),(75,255)],
+   'custom':balanced,
+  }
+  for preset,points in curves.items():
+   with self.subTest(preset=preset):
+    self.config(**{'fan.settings.curve_preset':preset})
+    result=self.run_init()
+    self.assertEqual(result.returncode,0,result.stderr)
+    self.assertEqual((self.hw/'pwm1_enable').read_text(),'2\n')
+    for i,(temp,pwm) in enumerate(points,1):
+     self.assertEqual(int((self.hw/f'pwm1_auto_point{i}_temp').read_text()),temp*1000)
+     if i<5:
+      self.assertEqual(int((self.hw/f'pwm1_auto_point{i}_pwm').read_text()),pwm)
+    self.assertNotIn('point5_pwm',self.log.read_text())
  def test_invalid_last_point_never_writes(self):
   self.config(**{'fan.balanced.point5_pwm':'254'})
   r=self.run_init(); self.assertNotEqual(r.returncode,0); self.assertEqual(self.log.read_text(),'')
