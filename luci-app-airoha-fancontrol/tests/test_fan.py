@@ -74,11 +74,11 @@ apply_settings
  def test_factory_curves_program_hwmon(self):
   db=json.loads(self.state.read_text())
   self.assertEqual((db['fan.settings.mode'],db['fan.settings.curve_preset']),('auto','balanced'))
-  balanced=[(35,40),(50,85),(60,135),(70,199),(80,255)]
+  balanced=[(40,40),(50,65),(60,110),(70,175),(80,255)]
   curves={
-   'quiet':[(40,30),(50,60),(60,115),(70,199),(80,255)],
+   'quiet':[(40,30),(50,50),(60,95),(70,165),(80,255)],
    'balanced':balanced,
-   'performance':[(30,69),(45,110),(55,150),(65,199),(75,255)],
+   'performance':[(35,70),(45,100),(55,145),(65,205),(75,255)],
    'custom':balanced,
   }
   for preset,points in curves.items():
