@@ -24,9 +24,24 @@ valid_range() {
 
 read_curve() {
     local preset="$1" i temp pwm previous_temp=-1 previous_pwm=0
+    # Only custom belongs to UCI. Older sysupgrades may retain obsolete presets.
+    case "$preset" in
+        quiet)       set -- 40 30 50 50 60 95 70 165 80 255 ;;
+        balanced)    set -- 40 40 50 65 60 110 70 175 80 255 ;;
+        performance) set -- 35 70 45 100 55 145 65 205 75 255 ;;
+        custom)      : ;;
+        *) return 1 ;;
+    esac
+    [ "$preset" = custom ] || [ "$#" -eq 10 ] || return 1
     for i in 1 2 3 4 5; do
-        temp=$(uci -q get "fan.${preset}.point${i}_temp") || return 1
-        pwm=$(uci -q get "fan.${preset}.point${i}_pwm") || return 1
+        if [ "$preset" = custom ]; then
+            temp=$(uci -q get "fan.custom.point${i}_temp") || return 1
+            pwm=$(uci -q get "fan.custom.point${i}_pwm") || return 1
+        else
+            temp=$1
+            pwm=$2
+            shift 2
+        fi
         valid_range "$temp" 0 100 && valid_range "$pwm" 0 255 || return 1
         [ "$temp" -gt "$previous_temp" ] && [ "$pwm" -ge "$previous_pwm" ] || return 1
         [ "$i" -lt 5 ] || [ "$pwm" -eq 255 ] || return 1
@@ -75,7 +90,6 @@ apply_settings() {
             ;;
         auto)
             preset=$(uci -q get fan.settings.curve_preset) || return 1
-            case "$preset" in quiet|balanced|performance|custom) ;; *) return 1 ;; esac
             selected=$(read_curve "$preset") || return 1
             ;;
         *) return 1 ;;

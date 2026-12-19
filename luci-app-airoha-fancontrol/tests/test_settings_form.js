@@ -230,9 +230,12 @@ const w = j.window;
   assert.equal(uciSnapshot(),missingBaseline);
   map.lookupOption('curve_preset','settings')[0].getUIElement('settings').setValue('balanced');
   mods.uci.set('fan','balanced','point3_temp','42');
-  const invalidPreset=uciSnapshot();
-  await assert.rejects(map.save(null,true),/invalid/i);
-  assert.equal(uciSnapshot(),invalidPreset);
+  await map.parse(); // Legacy UCI points cannot block a packaged preset.
+  for (const preset of ['quiet','performance']) {
+   map.lookupOption('curve_preset','settings')[0].getUIElement('settings').setValue(preset);
+   await map.parse(); // Fresh installs have no UCI section for these presets.
+   assert.equal(mods.uci.get('fan','settings','curve_preset'),preset);
+  }
   map.lookupOption('mode','settings')[0].getUIElement('settings').setValue('manual');
   await map.parse(); // Broken inactive presets must not block manual control.
   mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();

@@ -93,7 +93,7 @@ apply_settings
       self.assertEqual(int((self.hw/f'pwm1_auto_point{i}_pwm').read_text()),pwm)
     self.assertNotIn('point5_pwm',self.log.read_text())
  def test_invalid_last_point_never_writes(self):
-  self.config(**{'fan.balanced.point5_pwm':'254'})
+  self.config(**{'fan.settings.curve_preset':'custom','fan.custom.point5_pwm':'254'})
   r=self.run_init(); self.assertNotEqual(r.returncode,0); self.assertEqual(self.log.read_text(),'')
 
  def test_status_uci_get_avoids_wrapper_subshells(self):
@@ -177,13 +177,14 @@ apply_settings
     self.assertFalse((self.d/'uci.log').exists())
 
  def test_all_invalid_config_has_no_io(self):
+  self.config(**{'fan.settings.curve_preset':'custom'})
   original=self.state.read_text()
-  for key,value in [('fan.settings.mode','bad'),('fan.settings.curve_preset','../x'),('fan.balanced.point1_temp','1-2'),('fan.balanced.point1_temp','000'),('fan.balanced.point3_temp','44'),('fan.balanced.point3_pwm','1'),('fan.balanced.point2_temp','999999999999999999999')]:
+  for key,value in [('fan.settings.mode','bad'),('fan.settings.curve_preset','../x'),('fan.custom.point1_temp','1-2'),('fan.custom.point1_temp','000'),('fan.custom.point3_temp','44'),('fan.custom.point3_pwm','1'),('fan.custom.point2_temp','999999999999999999999')]:
    with self.subTest(key=key,value=value):
     self.state.write_text(original); self.config(**{key:value}); self.log.write_text('')
     r=self.run_init(); self.assertNotEqual(r.returncode,0); self.assertEqual(self.log.read_text(),'')
  def test_inactive_config_does_not_block_rescue(self):
-  self.config(**{'fan.settings.mode':'manual','fan.settings.manual_pwm':'255','fan.settings.curve_preset':None,'fan.balanced.point5_pwm':'broken'})
+  self.config(**{'fan.settings.mode':'manual','fan.settings.manual_pwm':'255','fan.settings.curve_preset':None,'fan.custom.point5_pwm':'broken'})
   self.assertEqual(self.run_init().returncode,0)
   self.config(**{'fan.settings.mode':'auto','fan.settings.curve_preset':'quiet','fan.settings.manual_pwm':None})
   self.assertEqual(self.run_init().returncode,0)
@@ -230,7 +231,7 @@ ubus() { [ "$1:$2:$3" = call:service:set ] && printf '%s\n' "$4"; }
   self.assertEqual(result.returncode,0,result.stderr)
   self.assertEqual(json.loads(result.stdout)['triggers'],[trigger])
   self.assertEqual((self.hw/'pwm1_auto_point5_temp').read_text(),'80000\n')
-  self.config(**{'fan.balanced.point5_pwm':'254'})
+  self.config(**{'fan.settings.curve_preset':'custom','fan.custom.point5_pwm':'254'})
   for action in ('start','reload'):
    with self.subTest(action=action):
     result=run(action)

@@ -82,9 +82,30 @@ exec "$REAL_UCI" -c "$TESTDIR/config" -C "$TESTDIR/override" -t "$TESTDIR/delta"
   r=run(); self.assertEqual(r.returncode,0,r.stderr)
   self.assertEqual((hw/'pwm1_enable').read_text(),'2\n')
   self.assertEqual((hw/'pwm1_auto_point5_temp').read_text(),'80000\n')
+  # A preserved config may contain the old built-ins alongside user settings.
+  for i,pwm in enumerate([30,60,100,165],1):
+   self.assertEqual(self.uci('set',f'fan.custom.point{i}_pwm={pwm}').returncode,0)
+  self.assertEqual(self.uci('set','fan.settings.manual_pwm=143').returncode,0)
+  for preset,expected in [('quiet',[30,50,95,165]),('balanced',[40,65,110,175]),
+                          ('performance',[70,100,145,205]),('custom',[30,60,100,165])]:
+   with self.subTest(preset=preset):
+    if preset!='custom':
+     self.assertEqual(self.uci('set',f'fan.{preset}=curve').returncode,0)
+     self.assertEqual(self.uci('set',f'fan.{preset}.point1_pwm=54').returncode,0)
+    self.assertEqual(self.uci('set',f'fan.settings.curve_preset={preset}').returncode,0)
+    self.assertEqual(self.uci('commit','fan').returncode,0)
+    config=(self.d/'config/fan').read_bytes()
+    r=run(); self.assertEqual(r.returncode,0,r.stderr)
+    self.assertEqual([int((hw/f'pwm1_auto_point{i}_pwm').read_text()) for i in range(1,5)],expected)
+    self.assertEqual((self.d/'config/fan').read_bytes(),config)
+    self.assertEqual(self.uci('changes','fan').stdout,'')
   before={p.name:p.read_text() for p in hw.iterdir()}
-  self.uci('set','fan.balanced.point5_pwm=254'); r=run()
+  self.uci('set','fan.custom.point5_pwm=254'); r=run()
   self.assertNotEqual(r.returncode,0); self.assertEqual({p.name:p.read_text() for p in hw.iterdir()},before)
+  self.assertEqual(self.uci('set','fan.settings.mode=manual').returncode,0)
+  r=run(); self.assertEqual(r.returncode,0,r.stderr)
+  self.assertEqual(int((hw/'pwm1').read_text()),143)
+  self.assertEqual(int((hw/'pwm1_enable').read_text()),1)
  def test_real_uci_rejects_multiple_assignments(self):
   self.assertNotEqual(self.uci('set','fan.settings.mode=manual','fan.settings.manual_pwm=255').returncode,0)
 

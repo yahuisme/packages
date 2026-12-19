@@ -1,7 +1,7 @@
 {
 	"admin/status/fan": {
 		"title": "Fan Control",
-		"order": 16,
+		"order": 14,
 		"action": {
 			"type": "firstchild"
 		},

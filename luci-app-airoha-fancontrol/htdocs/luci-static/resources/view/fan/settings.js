@@ -281,13 +281,9 @@ return view.extend({
 		}
 
 		function validPreset(preset) {
-			// Read individual options: LuCI merges drafts into base values on a
-			// whole-section get. Editable custom points are checked by their widgets.
+			// The service owns built-ins. Never consult preserved UCI copies.
 			if (preset === 'custom') return !!uci.get('fan', preset, '.type');
-			return validPoints([1, 2, 3, 4, 5].map(function(i) {
-				return { temp: uci.get('fan', preset, 'point' + i + '_temp'),
-					pwm: uci.get('fan', preset, 'point' + i + '_pwm') };
-			}));
+			return preset === 'quiet' || preset === 'balanced' || preset === 'performance';
 		}
 
 		function validateCurve(sectionId, value) {
