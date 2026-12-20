@@ -267,6 +267,31 @@ exit(code);'''
         if len(states) == 2:
             self.assertEqual(states[0]['sections'], states[1]['sections'])
 
+    def test_incomplete_shadowsocks_cannot_erase_existing_credentials(self):
+        seed = self.run_main({URL: json.dumps([NODE])})
+        self.assertEqual(seed['returncode'], 0, seed['stderr'])
+        for payload in (json.dumps([dict(NODE, password=None)]),
+                        'proxies:\n  - {type: ss, name: shared, server: proxy.example, port: 443, password: secret}',
+                        'ss://' + base64.b64encode(b'aes-128-gcm:').decode() + '@proxy.example:443#shared'):
+            with self.subTest(payload=payload):
+                result = self.run_main({URL: payload}, seed['after'])
+                self.assertEqual(result['returncode'], 1, result['stderr'])
+                self.assertEqual(result['after'], seed['after'])
+                self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in result['calls']))
+        plain = self.run_main({URL: json.dumps([dict(NODE, method='none', password=None)])})
+        self.assertEqual(plain['returncode'], 0, plain['stderr'])
+        self.assertEqual(plain['sections'][0]['shadowsocks_encrypt_method'], 'none')
+
+    def test_subscription_logs_omit_private_urls(self):
+        url = URL + '/private-path?token=private-query'
+        for payload, code in ((json.dumps([NODE]), 0), (None, 1), ('bad response', 1)):
+            with self.subTest(payload=payload):
+                state = self.run_main({url: payload})
+                self.assertEqual(state['returncode'], code, state['stderr'])
+                self.assertIn(['fetch', url], state['calls'])
+                self.assertNotIn('private-', state['stderr'])
+                self.assertIn(hashlib.md5(url.encode()).hexdigest(), state['stderr'])
+
     def test_retained_scalar_filter_matches_equivalent_list(self):
         payload = json.dumps([dict(NODE, remarks='HK shared'),
                               dict(NODE, remarks='JP shared', server='jp.example')])
@@ -276,7 +301,10 @@ exit(code);'''
                     original = EMPTY + ("config homeproxy 'subscription'\n option subscription_url '%s'\n"
                                         " option filter_nodes '%s'\n %s filter_keywords '^HK'\n"
                                         % (URL, mode, syntax))
-                    state = self.run_main({URL: payload}, original, native_settings=True)
+                    source = (BASE / 'update_subscriptions.uc').read_text()
+                    traced = source.replace('const confHash = md5(', 'warn("HASH\\n"); const confHash = md5(')
+                    state = self.run_main({URL: payload}, original, native_settings=True, updater_source=traced)
+                    self.assertEqual(state['stderr'].count('HASH\n'), 1, 'only hash the accepted node')
                     self.assertEqual(state['returncode'], 0, state['stderr'])
                     self.assertEqual([n['label'] for n in state['sections']], [expected])
                     self.assertIn("%s filter_keywords '^HK'" % syntax, state['after'])

@@ -296,7 +296,7 @@ return view.extend({
 			return validPoints(points) || _('Temperatures must increase (0-100), PWM must not decrease (0-255), and point 5 is fixed at 255.');
 		}
 
-		var defaults = [[40, 54], [50, 69], [60, 95], [70, 199], [80, 255]];
+		var defaults = [[40, 40], [50, 65], [60, 110], [70, 175], [80, 255]];
 		for (var i = 1; i <= 5; i++) {
 			option = curve.option(form.Value, 'point' + i + '_temp', _('Point %d Temperature (°C)').format(i));
 			option.datatype = 'and(uinteger,range(0,100))';

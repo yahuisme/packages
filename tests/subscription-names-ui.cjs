@@ -120,6 +120,11 @@ async function fixture(options = {}) {
   await a.map.save(null, true); await a.map.load(); await a.map.reset();
   assert.equal(a.list().querySelectorAll('.item').length, 2, 'save includes a draft without pressing add');
   assert.equal(a.list().querySelectorAll('.item .hp-subscription-name')[1].value, '保存草稿');
+  for (const invalid of ['https://example.invalid/a b', ' https://example.invalid/sub', 'https://example.invalid/s\tub']) {
+   a.edit(url(), invalid);
+   await assert.rejects(a.map.save(null, true), /invalid/i, 'reject raw whitespace before curl sees the unnormalized URL');
+   assert.equal(url().value, invalid);
+  }
   a.edit(url(), 'invalid pending URL');
   a.option().triggerValidation('subscription');
   await assert.rejects(a.map.save(null, true), /invalid/i, 'invalid unadded draft must block save');

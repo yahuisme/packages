@@ -9,6 +9,7 @@ import test_acceleration as acceleration
 
 class TelemetryCostTest(unittest.TestCase):
     d: Path
+    busybox: str
     script: Callable = settings.SettingsTest.script
     knob = settings.SettingsTest.knob
     conf = settings.SettingsTest.conf
@@ -24,6 +25,15 @@ class TelemetryCostTest(unittest.TestCase):
         expected = dict(timestamp=1000, uptime=100, interfaces=[], jitter=value)
         self.assertEqual(self.call('getTelemetry'), expected)
         self.assertEqual(log.read_text().splitlines(), ['date'])
+
+    def test_telemetry_reads_sample_directly(self):
+        sample = self.d / 'var/run/npu-jitter.json'
+        value = dict(timestamp=1000, target='223.5.5.5', last_ping=0, deviation=0, samples=1, received=1, loss=0)
+        sample.write_text(json.dumps(value))
+        self.script('date', '#!/bin/sh\necho 1000\n')
+        self.script('cat', f'#!/bin/sh\necho "$@" >> "{self.d}/reads"\nexec "{self.busybox}" cat "$@"\n')
+        self.assertEqual(self.call('getTelemetry')['jitter'], value)
+        self.assertFalse((self.d / 'reads').exists(), 'jshn can open the sample without cat')
 
     def test_clock_failure_keeps_port_sample(self):
         for command in ('exit 1', 'echo invalid', 'echo 1000; exit 1'):

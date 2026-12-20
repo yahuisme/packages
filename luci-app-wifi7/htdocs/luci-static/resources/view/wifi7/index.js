@@ -40,7 +40,7 @@ function radioWidth(mode) {
 function standard(value) {
 	var label = '—', width = null, bw;
 	if (typeof value === 'string') {
-		label = /EHT/.test(value) ? 'Wi-Fi 7' : /HE/.test(value) ? 'Wi-Fi 6' : /VHT/.test(value) ? 'Wi-Fi 5' : /HT/.test(value) ? 'Wi-Fi 4' : _('Legacy');
+		label = /EHT/.test(value) ? 'Wi-Fi 7' : /HE/.test(value) ? 'Wi-Fi 6' : /VHT/.test(value) ? 'Wi-Fi 5' : /HT|\bMCS\s+\d/.test(value) ? 'Wi-Fi 4' : _('Legacy');
 		bw = value.match(/(\d+)\s*MHz/);
 		if (bw) width = Number(bw[1]);
 	} else if (value) {

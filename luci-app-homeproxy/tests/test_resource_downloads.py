@@ -21,6 +21,36 @@ UPDATER = APP / 'root/etc/homeproxy/scripts/update_resources.sh'
 
 
 class ResourceDownloads(unittest.TestCase):
+    def test_dashboard_requires_regular_index_before_publication(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'version').write_text(json.dumps({'sha': 'a' * 40, 'commit': {
+                'committer': {'date': '2024-02-03T04:05:06Z'}}}))
+            source = UPDATER.read_text()
+            script = root / 'update.sh'
+            script.write_text(source[:source.index('download() {')] +
+                              'download() { cp "$1" "$2"; }\n' + source[source.index('fetch_sha() {'):])
+            init = root / 'init'
+            init.write_text('#!/bin/sh\nexit 10\n')
+            init.chmod(0o700)
+            env = dict(os.environ, RESOURCES_DIR=str(root / 'resources'),
+                       RUN_DIR=str(root / 'run'), HOMEPROXY_INIT=str(init), SING_BOX=str(root / 'unused'),
+                       HOMEPROXY_SERVICE_LOCK=str(root / 'lock'), DASHBOARD_SOURCE=temp,
+                       DASHBOARD_VERSION_URL=str(root / 'version'))
+            for entry, code in [('site/index.html/child', 1), ('site/index.html', 0)]:
+                with self.subTest(entry=entry):
+                    dashboard = root / f'dashboard-{code}'
+                    env['DASHBOARD_DIR'] = str(dashboard)
+                    dashboard.mkdir()
+                    (dashboard / 'index.html').write_text('previous')
+                    with zipfile.ZipFile(root / ('a' * 40), 'w') as archive:
+                        archive.writestr(entry, 'new')
+                    result = subprocess.run(['busybox', 'ash', str(script), 'dashboard-update'],
+                                            env=env, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertEqual((dashboard / 'index.html').read_text(), 'previous' if code else 'new')
+                    self.assertIn(f'dashboard={code}\n', (root / 'run/dashboard.result').read_text())
+
     def test_dashboard_limits_unpacked_size_and_entry_count(self):
         source = UPDATER.read_text().split('dashboard_archive_budget() {', 1)[1].split('\n}\n', 1)[0]
         with tempfile.TemporaryDirectory() as directory:

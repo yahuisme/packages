@@ -304,7 +304,8 @@ function parseShareLink(uri, features) {
 						userinfo = [userinfo[0], userinfo.slice(1).join(':')]
 				}
 
-				if (!hp.shadowsocks_encrypt_methods.includes(userinfo[0]))
+				if (!hp.shadowsocks_encrypt_methods.includes(userinfo[0]) ||
+				    (userinfo[0] !== 'none' && !userinfo[1]))
 					return null;
 
 				let plugin, plugin_opts;
@@ -1953,8 +1954,9 @@ return view.extend({
 		o.validate = function(section_id, value) {
 			if (section_id && value) {
 				try {
-					let url = new URL(value);
-					if (!url.hostname)
+					// The updater fetches the original bytes, not URL's normalized href.
+					const raw = value.split('#', 1)[0];
+					if (/[\x00-\x20\x7f]/.test(raw) || !new URL(raw).hostname)
 						return _('Expecting: %s').format(_('valid URL'));
 				}
 				catch(e) {

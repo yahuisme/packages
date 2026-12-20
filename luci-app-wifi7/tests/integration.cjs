@@ -178,6 +178,18 @@ async function main(){if(OUT)fs.mkdirSync(OUT,{recursive:true});const results=[]
   assert(clientCalls().includes('assoclist'),'returning to clients resumes per-interface requests');
   assert.equal(h.q('details'),detail,'a successful fresh poll reuses the client');assert(detail.open);
  });
+ await test('iw reports HT as plain MCS, not Legacy',async h=>{
+  const post=h.mods.request.post;
+  const stdout=`@@ devices 0\nInterface ap-mld\n@@ stations ap-mld 0\nStation aa:bb:cc:dd:ee:01\n tx bitrate: 150.0 MBit/s MCS 7 40MHz short GI\nStation aa:bb:cc:dd:ee:02\n tx bitrate: 54.0 MBit/s\nStation aa:bb:cc:dd:ee:03\n tx bitrate: 433.3 MBit/s VHT-MCS 9 80MHz\n`;
+  h.mods.request.post=async(url,req)=>req.params[3].command==='/usr/libexec/wifi7-status'
+   ? {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,{code:0,stdout}]}))}
+   : post(url,req);
+  await h.tab(3);await h.poll();
+  const labels=[...h.node.querySelectorAll('.wifi7-client-summary')].map(n=>n.textContent);
+  assert.match(labels[0],/Wi-Fi 4 \/ 40 MHz/);
+  assert.match(labels[1],/Legacy/);
+  assert.match(labels[2],/Wi-Fi 5 \/ 80 MHz/);
+ });
  await test('MLO summary uses the widest measured direction and its protocol',async h=>{
   const post=h.mods.request.post;
   const payload=`@@ devices 0\nInterface ap-mld\n - link ID 7\n channel 36 (5180 MHz), width: 80 MHz\n - link ID 9\n channel 2 (5935 MHz), width: 160 MHz\n@@ stations ap-mld 0\nStation aa:bb:cc:dd:ee:01\n Link 7:\n tx bitrate: 1200.0 MBit/s EHT-MCS 11\n rx bitrate: 1200.0 MBit/s 80MHz EHT-MCS 11\n Link 9:\n tx bitrate: 2400.0 MBit/s 40MHz EHT-MCS 11\n rx bitrate: 2000.54 MBit/s 160MHz HE-MCS 11\nStation aa:bb:cc:dd:ee:02\n Link 7:\n tx bitrate: 1200.0 MBit/s EHT-MCS 11\n Link 9:\n tx bitrate: 2400.0 MBit/s EHT-MCS 11\n`;

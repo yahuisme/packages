@@ -65,7 +65,7 @@ get_jitter() {
     [ "$now" != null ] && [ -r "$file" ] || { printf null; return; }
     . /usr/share/libubox/jshn.sh
     # One parse of one published sample, never a mix of successive windows.
-    json_load "$(cat "$file" 2>/dev/null)" >/dev/null 2>&1 || { printf null; return; }
+    json_load_file "$file" >/dev/null 2>&1 || { printf null; return; }
     for key in timestamp target last_ping deviation samples received loss; do
         json_get_type type "$key"
         case "$type" in string|int|double) ;; *) json_add_null "$key";; esac

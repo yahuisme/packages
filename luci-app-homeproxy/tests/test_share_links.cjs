@@ -64,6 +64,10 @@ for (const scheme of ['https', 'hy2', 'hysteria2']) {
     assert.equal(n.label, 'test');
   }
 }
+for (const [credentials, accepted] of [['none:', true], ['aes-128-gcm:', false], ['aes-128-gcm:p:a', true]]) {
+ const link = 'ss://' + Buffer.from(credentials).toString('base64') + '@example.com:443';
+ assert.equal(!!parse(link, features), accepted, credentials);
+}
 for (const [plugin, expected, options] of [
  ['simple-obfs', 'obfs-local', 'obfs=http;obfs-host=cdn.example'],
  ['obfs-local', 'obfs-local', 'obfs=tls;obfs-host=cdn.example'],

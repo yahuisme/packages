@@ -71,6 +71,26 @@ class ClientDefaults(unittest.TestCase):
                             self.assertTrue(cache['enabled'])
                             self.assertFalse(cache['store_dns'])
 
+    def test_dashboard_watcher_requires_nonempty_regular_index(self):
+        source = INIT.read_text()
+        start = source.index('if [ "$dashboard_enabled" = "1" ]; then')
+        check = source[start:source.index('\n\tfi\n', start)] + '\nfi\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp) / 'index.html'
+            for kind in ('directory', 'empty', 'regular'):
+                with self.subTest(kind=kind):
+                    if kind == 'directory':
+                        index.mkdir()
+                    else:
+                        index.write_text('html' if kind == 'regular' else '')
+                    result = subprocess.run(['busybox', 'ash', '-c', check + 'printf %s "$dashboard_ready"'],
+                                            env=dict(os.environ, DASHBOARD_DIR=tmp, dashboard_enabled='1',
+                                                     dashboard_ready='0', outbound_node='nil'),
+                                            capture_output=True, text=True, check=True)
+                    if kind == 'directory':
+                        index.rmdir()
+                    self.assertEqual(result.stdout, '1' if kind == 'regular' else '0')
+
     def test_real_ash_submission_keeps_watchers_and_server_jail(self):
         source = INIT.read_text()
         blocks = []

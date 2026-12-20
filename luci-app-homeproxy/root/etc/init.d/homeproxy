@@ -872,7 +872,7 @@ EOF
 	config_get_bool dashboard_enabled "config" "dashboard_enabled" "0"
 	if [ "$dashboard_enabled" = "1" ]; then
 		rm -f "$DASHBOARD_DIR/.etag"
-		if [ -s "$DASHBOARD_DIR/index.html" ]; then
+		if [ -f "$DASHBOARD_DIR/index.html" ] && [ -s "$DASHBOARD_DIR/index.html" ]; then
 			dashboard_ready=1
 		elif [ "$outbound_node" != "nil" ]; then
 			log "Client dashboard files are unavailable; download the dashboard in Status > Resource Management before opening it."

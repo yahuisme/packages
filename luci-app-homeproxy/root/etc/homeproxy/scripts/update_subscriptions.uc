@@ -1305,6 +1305,10 @@ function parse_uri(uri) {
 			log(sprintf('Skipping unsupported %s transport: %s (%s).', config.type, config.transport, config.label || config.address));
 			return null;
 		}
+		if (config.type === 'shadowsocks' &&
+		    (!config.shadowsocks_encrypt_method ||
+		     (config.shadowsocks_encrypt_method !== 'none' && (config.password === null || config.password === ''))))
+			return null;
 		if (config.type in ['trojan', 'anytls', 'hysteria2'] && isEmpty(config.password))
 			return null;
 
@@ -1516,11 +1520,12 @@ function main() {
 	for (let configured_url in subscription_urls) {
 		const url = replace(configured_url, /#.*$/, '');
 		if (seen_urls[url]) {
-			log(sprintf('Skipping duplicate subscription URL: %s.', url));
+			log(sprintf('Skipping duplicate subscription group %s.', seen_urls[url]));
 			continue;
 		}
-		seen_urls[url] = true;
+		// Subscription URLs can contain credentials in the path or query.
 		const groupHash = md5(url);
+		seen_urls[url] = groupHash;
 		node_cache[groupHash] = {};
 		node_config_cache[groupHash] = {};
 		reconcile_group[groupHash] = false;
@@ -1528,7 +1533,7 @@ function main() {
 		try {
 			const res = wGET(url, user_agent, update_proxy);
 			if (isEmpty(res)) {
-				log(sprintf('Failed to fetch resources from %s.', url));
+				log(sprintf('Failed to fetch resources from group %s.', groupHash));
 				failed_subscriptions++;
 				continue;
 			}
@@ -1574,13 +1579,15 @@ function main() {
 					}
 
 					const label = config.label;
+					if (filter_check(label)) {
+						log(sprintf('Skipping blacklist node: %s.', label));
+						continue;
+					}
 					config.label = null;
 					const confHash = md5(sprintf('%J', config));
 					config.label = label;
 
-					if (filter_check(config.label))
-						log(sprintf('Skipping blacklist node: %s.', config.label));
-					else if (node_config_cache[groupHash][confHash])
+					if (node_config_cache[groupHash][confHash])
 						log(sprintf('Skipping duplicate node: %s.', config.label));
 					else {
 						if (config.tls === '1' && allow_insecure === '1')
@@ -1610,7 +1617,7 @@ function main() {
 					}
 				} catch (e) {
 					parse_complete = false;
-					log_error(sprintf('Skipping an invalid node from %s', url), e);
+					log_error(sprintf('Skipping an invalid node from group %s', groupHash), e);
 				}
 			}
 			reconcile_group[groupHash] = parse_complete;
@@ -1618,14 +1625,14 @@ function main() {
 				failed_subscriptions++;
 
 			if (count == 0)
-				log(sprintf('No valid node found in %s.', url));
+				log(sprintf('No valid node found in group %s.', groupHash));
 			else
-				log(sprintf('Successfully fetched %s nodes of total %s from %s.', count, length(nodes), url));
+				log(sprintf('Successfully fetched %s nodes of total %s from group %s.', count, length(nodes), groupHash));
 			if (!parse_complete)
-				log(sprintf('Preserving unmatched existing nodes from %s because part of the response could not be parsed.', url));
+				log(sprintf('Preserving unmatched existing nodes from group %s because part of the response could not be parsed.', groupHash));
 		} catch (e) {
 			failed_subscriptions++;
-			log_error(sprintf('Failed to process subscription %s', url), e);
+			log_error(sprintf('Failed to process subscription group %s', groupHash), e);
 		}
 	}
 

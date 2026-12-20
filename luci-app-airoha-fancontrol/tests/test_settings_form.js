@@ -218,6 +218,15 @@ const w = j.window;
   await assert.rejects(map.save(null,true),/missing/i);
   assert.equal(uciSnapshot(),missingSettings,'missing settings must not stage an unusable configuration');
   mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
+  // Retained custom curves can be incomplete. Fill only missing points from the shipped defaults.
+  const factory=fs.readFileSync(path.join(__dirname,'../root/etc/config/fan'),'utf8');
+  const retained=values.custom;
+  values.custom={'.name':'custom','.type':'curve',point1_temp:'39'};
+  mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
+  for(const [,key,value] of factory.matchAll(/option (point\d+_\w+) '(\d+)'/g))
+   assert.equal(map.lookupOption(key,'custom')[0].formvalue('custom'),values.custom[key] ?? value,key);
+  values.custom=retained;
+  mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
   // A retained config can lack an entire curve section. Native NamedSection
   // then renders no fields, so per-widget validation alone cannot catch it.
   const disconnectsBeforeMissingCurve=disconnects;

@@ -142,6 +142,9 @@ verify_staged() {
 		verify_blob "$1" "$blob"
 	fi
 }
+dashboard_index_ready() {
+	[ -f "$1" ] && [ -s "$1" ]
+}
 dashboard_archive_budget() {
 	local totals
 	totals="$(LC_ALL=C unzip -Z -t "$1")" || return 1
@@ -450,10 +453,10 @@ if [ "$MODE" = dashboard-remove ]; then
 	[ "$DASHBOARD_EXISTED" -eq 1 ] || finish 3
 	DASHBOARD_UPDATED=1
 	mark_updated dashboard
-elif [ "$MODE" = dashboard-update ] || { [ "$SCOPE" = manual ] && [ -s "$DASHBOARD_DIR/index.html" ]; }; then
+elif [ "$MODE" = dashboard-update ] || { [ "$SCOPE" = manual ] && dashboard_index_ready "$DASHBOARD_DIR/index.html"; }; then
 	DASHBOARD_RESULT=1
 	version="$(fetch_version "$DASHBOARD_VERSION_URL")" || { mark_failed dashboard; finish 1; }
-	if [ "$(cat "$DASHBOARD_DIR/dashboard.ver" 2>/dev/null)" = "$version" ] && [ -s "$DASHBOARD_DIR/index.html" ]; then
+	if [ "$(cat "$DASHBOARD_DIR/dashboard.ver" 2>/dev/null)" = "$version" ] && dashboard_index_ready "$DASHBOARD_DIR/index.html"; then
 		DASHBOARD_RESULT=3 # Keep any staged rule updates.
 	else
 		commit="${version##* }"
@@ -481,7 +484,7 @@ elif [ "$MODE" = dashboard-update ] || { [ "$SCOPE" = manual ] && [ -s "$DASHBOA
 			mark_failed dashboard; finish 1
 		fi
 		for index in "$TMP_DIR"/dashboard/*/index.html; do
-			[ -s "$index" ] || continue
+			dashboard_index_ready "$index" || continue
 			if cp -a "${index%/index.html}" "$DASHBOARD_STAGE" &&
 			   printf '%s\n' "$version" > "$DASHBOARD_STAGE/dashboard.ver" && chmod -R a+rX "$DASHBOARD_STAGE"; then
 				DASHBOARD_UPDATED=1
