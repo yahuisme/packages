@@ -87,7 +87,7 @@ exec "$REAL_UCI" -c "$TESTDIR/config" -C "$TESTDIR/override" -t "$TESTDIR/delta"
    self.assertEqual(self.uci('set',f'fan.custom.point{i}_pwm={pwm}').returncode,0)
   self.assertEqual(self.uci('set','fan.settings.manual_pwm=143').returncode,0)
   for preset,expected in [('quiet',[30,50,95,165]),('balanced',[40,65,110,175]),
-                          ('performance',[70,100,145,205]),('custom',[30,60,100,165])]:
+                          ('performance',[60,90,135,195]),('custom',[30,60,100,165])]:
    with self.subTest(preset=preset):
     if preset!='custom':
      self.assertEqual(self.uci('set',f'fan.{preset}=curve').returncode,0)

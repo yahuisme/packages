@@ -78,7 +78,7 @@ apply_settings
   curves={
    'quiet':[(40,30),(50,50),(60,95),(70,165),(80,255)],
    'balanced':balanced,
-   'performance':[(35,70),(45,100),(55,145),(65,205),(75,255)],
+   'performance':[(35,60),(45,90),(55,135),(65,195),(75,255)],
    'custom':balanced,
   }
   for preset,points in curves.items():

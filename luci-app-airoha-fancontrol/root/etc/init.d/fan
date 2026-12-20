@@ -28,7 +28,7 @@ read_curve() {
     case "$preset" in
         quiet)       set -- 40 30 50 50 60 95 70 165 80 255 ;;
         balanced)    set -- 40 40 50 65 60 110 70 175 80 255 ;;
-        performance) set -- 35 70 45 100 55 145 65 205 75 255 ;;
+        performance) set -- 35 60 45 90 55 135 65 195 75 255 ;;
         custom)      : ;;
         *) return 1 ;;
     esac
