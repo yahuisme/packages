@@ -61,7 +61,10 @@ async function tick(ms = 3000) {
   const loading = app.load().then(data => { initial = data; });
   await flush();
   if (!initial) { ppeHeld = false; if (releasePpe) releasePpe(); await loading; assert.fail('initial CPU data must not await the PPE scan'); }
-  let node = app.render(initial); w.document.getElementById('view').append(node); await flush();
+  let node = app.render(initial);
+  assert.equal(node.querySelectorAll('.npu-chart-grid').length, 0, 'do not build a throwaway grid before mount');
+  w.document.getElementById('view').append(node); await flush();
+  assert(node.querySelector('.npu-chart-grid'), 'mounted chart needs an axis');
   assert.equal(node.querySelector('#npu-summary-freq .npu-card-value').textContent, '500 MHz');
   assert.match(node.querySelector('#npu-summary-flow .npu-card-sub').textContent, new RegExp(w._('Unknown') + '$'));
   assert.equal(methodCalls.filter(c => c.method === 'getPpeStatus').length, 1);

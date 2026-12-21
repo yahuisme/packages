@@ -43,7 +43,7 @@ printf 'Survey data from ap-mld\\n frequency: 5180 MHz [in use]\\n channel activ
    let value;
    if (object === 'luci-rpc' && method === 'getWirelessDevices') value = runtime;
    else if (object === 'iwinfo' && method === 'info') value = reading;
-   else if (object === 'file' && method === 'exec' && p.command === '/usr/libexec/wifi7-status-summary') value = { code: 0, stdout: summary };
+   else if (object === 'file' && method === 'exec' && ['/usr/libexec/wifi7-status-summary','/usr/libexec/wifi7-status'].includes(p.command)) value = { code: 0, stdout: summary };
    else return original(url, req);
    return { ok: true, status: 200, json: () => h.w.JSON.parse(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: [0, value] })) };
   };
@@ -79,6 +79,13 @@ printf 'Survey data from ap-mld\\n frequency: 5180 MHz [in use]\\n channel activ
   summary = collect('');
   await h.poll();
   assert.deepEqual(values(), [['—', '—'], ['—', '—'], ['—', '—']], 'missing radios and readings must clear prior metrics');
+  summary = collect('Interface ap-mld\n channel 36 (5180 MHz), width: 80 MHz\n');
+  reading = { frequency: 2462, channel: 11, htmode: 'HE20', txpower: 25 };
+  await h.tab(3); await h.poll();
+  assert.deepEqual(values()[1], ['36 / 80 MHz','—'], 'do not borrow power from a different frequency');
+  reading = { frequency: 5180, channel: 36, txpower: 0 };
+  await h.poll();
+  assert.deepEqual(values()[1], ['36 / 80 MHz','0 dBm'], 'matching interface power remains usable');
   assert.equal(h.writes().length, 0);
   console.log('PASS production summary contract: radio attribution, MLO precedence, fallback, zero power and missing frequency');
  } finally {

@@ -49,7 +49,6 @@ const update_proxy = (via_proxy === '1') ? `http://127.0.0.1:${mixed_port}` : nu
 
 /* Common var start */
 const node_cache = {},
-      node_config_cache = {},
       node_result = [],
       reconcile_group = {};
 
@@ -1305,6 +1304,10 @@ function parse_uri(uri) {
 			log(sprintf('Skipping unsupported %s transport: %s (%s).', config.type, config.transport, config.label || config.address));
 			return null;
 		}
+		// An incomplete same-label replacement would delete the stored UUID.
+		if (config.type in ['tuic', 'vless', 'vmess'] &&
+		    (type(config.uuid) !== 'string' || !trim(config.uuid)))
+			return null;
 		if (config.type === 'shadowsocks' &&
 		    (!config.shadowsocks_encrypt_method ||
 		     (config.shadowsocks_encrypt_method !== 'none' && (config.password === null || config.password === ''))))
@@ -1527,7 +1530,6 @@ function main() {
 		const groupHash = md5(url);
 		seen_urls[url] = groupHash;
 		node_cache[groupHash] = {};
-		node_config_cache[groupHash] = {};
 		reconcile_group[groupHash] = false;
 
 		try {
@@ -1557,16 +1559,20 @@ function main() {
 						const decoded_nodes = parse_mihomo_yaml(nodes);
 						if (!isEmpty(decoded_nodes))
 							nodes = decoded_nodes;
-						else
-							// Ignore blank lines without changing the legacy labels of actual links.
-							nodes = nodes ? map(split(nodes, '\n'),
-								line => length(trim(line)) ? replace(line, / /g, '_') : '') : [];
+						else {
+							// An all-blank feed is empty; keep legacy labels on real links.
+							const lines = split(nodes || '', '\n');
+							nodes = [];
+							for (let line in lines)
+								if (length(trim(line)))
+									push(nodes, replace(line, / /g, '_'));
+						}
 					}
 				}
 			}
 
 			let count = 0, parse_complete = true;
-			const first_by_label = {}, connections_by_label = {};
+			const seen_configs = {}, first_by_label = {}, connections_by_label = {};
 			for (let node in nodes) {
 				try {
 					// Only blank lines are ignorable, not malformed records or UCI sentinels.
@@ -1587,7 +1593,7 @@ function main() {
 					const confHash = md5(sprintf('%J', config));
 					config.label = label;
 
-					if (node_config_cache[groupHash][confHash])
+					if (seen_configs[confHash])
 						log(sprintf('Skipping duplicate node: %s.', config.label));
 					else {
 						if (config.tls === '1' && allow_insecure === '1')
@@ -1611,7 +1617,7 @@ function main() {
 						} else
 							first_by_label[label] = config;
 						push(node_result, config);
-						node_config_cache[groupHash][confHash] = true;
+						seen_configs[confHash] = true;
 
 						count++;
 					}
@@ -1834,14 +1840,11 @@ function main() {
 			remap(cfg['.name'], 'urltest_nodes', cfg.urltest_nodes);
 		});
 	}
-	const incoming_sections = {};
-	for (let node in node_result)
-		incoming_sections[node.__section_id] = true;
 	const label_state = synchronizeNodeLabels(writer, uciconfig, (cfg) => {
 		const cached_group = cfg.grouphash ? node_cache[cfg.grouphash] : null;
 		const preserving_node = !cfg.grouphash || (cached_group &&
 			(length(cached_group) === 0 || reconcile_group[cfg.grouphash] !== true));
-		const incoming_subscription_node = cfg.grouphash && incoming_sections[cfg['.name']];
+		const incoming_subscription_node = cfg.grouphash && claimed[cfg['.name']];
 		return preserving_node && !incoming_subscription_node;
 	});
 	const next_label_suffix = {};

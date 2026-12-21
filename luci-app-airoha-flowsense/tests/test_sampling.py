@@ -42,6 +42,16 @@ class SamplingTest(unittest.TestCase):
         self.assertNotIn('awk', FUNCTIONS[FUNCTIONS.index('json_decimal()'):FUNCTIONS.index('interface_read()')],
                          'published decimals must not spawn awk')
 
+    def test_default_probe_avoids_external_validation(self):
+        script = '''
+awk() { echo awk >&2; }
+fs_target 223.5.5.5 && printf valid
+'''
+        self.assertEqual(self.run_shell(script), 'valid')
+        for target in ('223.5.5.500', '223.05.5.5', '-bad', 'a..b', 'a' * 64):
+            self.assertEqual(self.run_shell('fs_target "$1" || printf invalid', [target]), 'invalid')
+        self.assertEqual(self.run_shell('fs_target example.com && printf valid'), 'valid')
+
     def test_overview_contract(self):
         script = FUNCTIONS + """
 uci() { printf '1'; }

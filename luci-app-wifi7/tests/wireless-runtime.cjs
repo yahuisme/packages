@@ -5,8 +5,24 @@ const tick=()=>new Promise(r=>setTimeout(r,10));
 async function until(fn){for(let i=0;i<500&&!fn();i++)await tick();assert(fn());}
 const mode=process.argv[2]||'availability';
 (async()=>{
+ if (mode==='cost') {
+  let now=0;
+  const partial=await boot({setup(w) { w.performance.now=()=>now; }, reply(object,method,p) {
+   if (method==='info' && p.device==='radio1') return [6];
+  }});
+  try {
+   const reads=()=>partial.calls.filter(c=>c.method==='info').map(c=>c.params.device);
+   assert.deepEqual(reads(),['radio0','radio1','radio2','radio1'],'retry only failed samples');
+   const data=await partial.mods.app.load();
+   now=5000;
+   partial.node.replaceWith(partial.mods.app.render(data)); await tick();
+   assert.deepEqual(reads().slice(7),['radio0','radio1','radio2'],'refresh stale samples at mount');
+  } finally { partial.w.close(); }
+ }
  const h=await boot();
  try {
+  const infoDevices=()=>h.calls.filter(c=>c.method==='info').map(c=>c.params.device);
+  assert.deepEqual(infoDevices(),['radio0','radio1','radio2'],'reuse fresh radio info for first paint');
   let status={radio0:{up:true,interfaces:[]},radio1:{up:true,interfaces:[{section:'mlo0',ifname:'ap-mld',mld:true,config:{ssid:'Live SSID'}}]},radio2:{up:false,interfaces:[]}};
   let failure=false,hold=false,release;
   const calls=[],post=h.mods.request.post;

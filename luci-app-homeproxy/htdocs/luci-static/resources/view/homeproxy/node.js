@@ -379,10 +379,6 @@ function parseShareLink(uri, features) {
 			url = new URL('http://' + uri[1]);
 			params = url.searchParams;
 
-			/* Check if uuid exists */
-			if (!url.username)
-				return null;
-
 			config = {
 				label: url.hash ? decodeURIComponent(url.hash.slice(1)) : null,
 				type: 'tuic',
@@ -409,10 +405,6 @@ function parseShareLink(uri, features) {
 				return null;
 			else if (params.get('type') === 'quic' && ((params.get('quicSecurity') && params.get('quicSecurity') !== 'none') || !features.with_quic))
 				return null;
-			/* Check if uuid exists; omitted transport means TCP. */
-			if (!url.username)
-				return null;
-
 			config = {
 				label: url.hash ? decodeURIComponent(url.hash.slice(1)) : null,
 				type: 'vless',
@@ -521,6 +513,9 @@ function parseShareLink(uri, features) {
 	}
 
 	if (config) {
+		if (['tuic', 'vless', 'vmess'].includes(config.type) &&
+		    (typeof config.uuid !== 'string' || !config.uuid.trim()))
+			return null;
 		// Only consume a leading numeric early-data hint, not the rest of the query.
 		const early = config.ws_path && /^([^?]*)\?ed=([0-9]+)(&.*)?$/.exec(config.ws_path);
 		if (early) {

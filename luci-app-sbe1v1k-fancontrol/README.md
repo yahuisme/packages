@@ -1,6 +1,6 @@
 # SBE1V1K 风扇控制
 
-`luci-app-sbe1v1k-fancontrol` · `20261221-r2` · 状态 → 风扇控制
+`luci-app-sbe1v1k-fancontrol` · `20261221-r3` · 状态 → 风扇控制
 
 | 模式 | 原生温控档 0 / 1 / 2 / 3 对应的 PWM（满量程 255） |
 | --- | --- |

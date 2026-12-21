@@ -11,6 +11,7 @@ fs_counter_read() {
     case "$value" in ''|*[!0-9]*|0[0-9]*|?????????????????????*) printf null;; *) printf '%s' "$value";; esac
 }
 fs_target() {
+    [ "$1" = "$fs_default_target" ] && return 0
     [ -n "$1" ] && [ "${#1}" -le 253 ] || return 1
     case "$1" in *[!a-zA-Z0-9.-]*) return 1;; esac
     printf '%s\n' "$1" | awk '

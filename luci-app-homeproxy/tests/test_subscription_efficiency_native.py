@@ -65,7 +65,7 @@ function invoke(op,args){
 const uci={foreach:(...a)=>native.foreach(...a),get:(...a)=>invoke('get',a),
 get_first:(...a)=>invoke('get_first',a),set:(...a)=>invoke('set',a),
 delete:(...a)=>invoke('delete',a),changes:(...a)=>invoke('changes',a),commit:(...a)=>invoke('commit',a)};
-const node_cache={},node_config_cache={},node_result=[],reconcile_group={};
+const node_cache={},node_result=[],reconcile_group={};
 const update_proxy=null;
 const uciconfig='homeproxy',ucinode='node',ucimain='config',ucisubscription='subscription';
 function wGET(url){push(calls,['fetch',url]);if(concurrent)writefile(config_path,"config homeproxy 'config'\\n option main_node 'foreign'\\n");return payloads[url];}
@@ -267,6 +267,31 @@ exit(code);'''
         if len(states) == 2:
             self.assertEqual(states[0]['sections'], states[1]['sections'])
 
+    def test_incomplete_uuid_nodes_cannot_replace_selected_node(self):
+        uuid = '11111111-1111-4111-8111-111111111111'
+        selected = section_id(URL, 'shared')
+        original = EMPTY.replace("'nil'", f"'{selected}'") + f" list main_urltest_nodes '{selected}'\n"
+        vmess = dict(v='2', ps='shared', add='proxy.example', port=443, net='tcp')
+
+        def link(**fields):
+            return 'vmess://' + base64.b64encode(json.dumps(dict(vmess, **fields)).encode()).decode()
+
+        for kind in ('vmess', 'vless', 'tuic'):
+            valid = link(id=uuid) if kind == 'vmess' else f'{kind}://{uuid}@proxy.example:443#shared'
+            seed = self.run_main({URL: valid}, original)
+            self.assertEqual(seed['returncode'], 0, seed['stderr'])
+            self.assertEqual(seed['sections'][0]['uuid'], uuid)
+            self.assertEqual(seed['config']['main_node'], selected)
+            invalid = [link(), link(id='  '), link(id=[uuid])] if kind == 'vmess' else [valid.replace(uuid + '@', '')]
+            invalid.append(f'proxies:\n  - {{type: {kind}, name: shared, server: proxy.example, port: 443}}')
+            for payload in invalid:
+                with self.subTest(kind=kind, payload=payload):
+                    state = self.run_main({URL: payload}, seed['after'])
+                    self.assertEqual(state['after'], seed['after'])
+                    self.assertEqual(state['returncode'], 1, state['stderr'])
+                    self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in state['calls']))
+                    self.assertNotIn('RELOAD\n', state['stderr'])
+
     def test_incomplete_shadowsocks_cannot_erase_existing_credentials(self):
         seed = self.run_main({URL: json.dumps([NODE])})
         self.assertEqual(seed['returncode'], 0, seed['stderr'])
@@ -431,6 +456,7 @@ exit(code);'''
         seed = self.run_main({URL: complete, FAILED: complete})
         self.assertEqual(seed['returncode'], 0, seed['stderr'])
         for failed_payload in (None, 'not a subscription', '"not a node list"', '42', '{}',
+                               base64.b64encode(b' \r\n\t\n').decode(), json.dumps(['', '  ']),
                                json.dumps([dict(NODE, server_port=0)])):
             for reverse in (False, True):
                 with self.subTest(payload=failed_payload, reverse=reverse):

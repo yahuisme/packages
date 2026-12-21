@@ -23,6 +23,12 @@ for (const [tls, flags, expected] of [
  assert.equal(node.port, '443');
  assert.equal(node.vmess_alterid, '0');
 }
+for (const id of [undefined, null, '', '  ', false, ['11111111-1111-4111-8111-111111111111']]) {
+ const vmess = {v: '2', add: 'example.com', port: 443, id, net: 'tcp'};
+ assert.equal(parse('vmess://' + Buffer.from(JSON.stringify(vmess)).toString('base64'), features), null);
+}
+for (const scheme of ['tuic', 'vless'])
+ assert.equal(parse(`${scheme}://example.com:443`, features), null);
 for (const [port, expected] of [[0, null], [false, null], [true, null], ['0', null],
  [65536, null], [1.5, null], [['443'], null], ['443x', null], [1, '1'], ['65535', '65535']]) {
  const vmess = {v: '2', add: 'example.com', port, id: '11111111-1111-4111-8111-111111111111',

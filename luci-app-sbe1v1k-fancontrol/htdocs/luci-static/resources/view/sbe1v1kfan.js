@@ -33,14 +33,18 @@ function dashboard(initial, sampled, recover) {
 		if (main.textContent !== value) main.textContent = value;
 		if (hint.textContent !== sub) hint.textContent = sub;
 	}
+	let lastColor;
 	function draw(s) {
 		const t = Number.isInteger(s.temp) && s.temp >= -40000 && s.temp <= 150000 ? s.temp / 1000 : null;
 		const pwm = Number.isInteger(s.pwm) && s.pwm >= 0 && s.pwm <= 255 ? s.pwm : null;
 		const rpm = Number.isInteger(s.rpm) && s.rpm >= 0 && s.rpm <= 1350000 ? s.rpm : null;
 		const mode = Object.hasOwn(modes, s.mode) ? modes[s.mode] : null;
 		set(0, t == null ? '—' : degrees.format(t) + '°C', 'top-glue-thermal');
-		const temp = cards[0].children[1];
-		if (temp.style.color !== color(t)) temp.style.color = color(t);
+		const nextColor = color(t);
+		if (nextColor !== lastColor) {
+			cards[0].children[1].style.color = nextColor;
+			lastColor = nextColor;
+		}
 		set(1, rpm == null ? '—' : rpm + ' RPM', rpm === 0 ? _('Check the fan') : 'pwm-fan');
 		set(2, pwm == null ? '—' : pwm + ' / 255', pwm == null ? '—' : Math.round(pwm * 100 / 255) + '%');
 		let hint = !mode ? _('Read failed') : !s.profile_supported && s.mode !== 'auto' ? _('Requires native kernel support') :
@@ -91,7 +95,8 @@ return view.extend({
 		try {
 			if (kind === 'reset') return await map.reset();
 			await map.save();
-			if (kind === 'apply') ui.changes.apply(checked);
+			if (kind === 'apply' && this.map === map && map.root.isConnected && !map.readonly && L.hasViewPermission())
+				ui.changes.apply(checked);
 		} finally {
 			this.busy = false;
 		}

@@ -126,7 +126,12 @@ return view.extend({
 	load: function() {
 		return Promise.all([uci.load('wireless').then(function() {
 			return Promise.all(uci.sections('wireless', 'wifi-device').map(function(r) {
-				return Promise.all([settled(frequencies(r['.name'])), settled(info(r['.name']))]).then(function(result) {
+				var channels = settled(telemetry.guard(frequencies(r['.name'])));
+				var capabilities = settled(telemetry.guard(info(r['.name']))).then(function(reply) {
+					reply.sampled = performance.now();
+					return reply;
+				});
+				return Promise.all([channels, capabilities]).then(function(result) {
 					return { id: r['.name'], radio: r, result: result[0], capabilities: result[1] };
 				});
 			}));
@@ -443,7 +448,7 @@ return view.extend({
 				if (c.radar && (!preserveDrafts || c.radar.checked === (old.background_radar === '1'))) c.radar.checked = original.background_radar === '1';
 				if (!changedCountry) return;
 				var limits = channelLists[c.id]?.limits;
-				return settled(frequencies(c.id)).then(function(result) {
+				return settled(telemetry.guard(frequencies(c.id))).then(function(result) {
 					return resolveChannels(result, original, limits, requests);
 				}).then(function(result) {
 					var choices = channelChoices(result, original, limits);
@@ -492,7 +497,11 @@ return view.extend({
 					}));
 				})).finally(function() { clientReadFinished = true; })) : Promise.resolve({ ok: true, value: [] }),
 				settled(telemetry.guard(probe(includeClients ? '/usr/libexec/wifi7-status' : '/usr/libexec/wifi7-status-summary', []))),
-				Promise.all(radios.map(function(r) { return settled(telemetry.guard(info(r['.name']))); }))
+				Promise.all(radios.map(function(r) {
+					var id = r['.name'], cached = initial && channelLists[id]?.capabilities;
+					return cached?.ok && cached.value?.frequency && performance.now() - cached.sampled < 5000
+						? cached : settled(telemetry.guard(info(id)));
+				}))
 			]).then(function(result) {
 				if (!root || !root.isConnected) return;
 				wirelessSnapshot = result[0];
@@ -543,6 +552,7 @@ return view.extend({
 						};
 						if (!matches(ni)) ni = matches(ifaceInfo[iface]) ? ifaceInfo[iface] : {};
 					}
+					else if (dev.frequency && ni.frequency !== dev.frequency) ni = {};
 					var frequency = dev.frequency || ni.frequency;
 					function measurement(value, fallback) {
 						var r = radioFor(iface, value.frequency);

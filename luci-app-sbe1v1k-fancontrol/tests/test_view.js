@@ -150,10 +150,19 @@ async function exercise(writable, available, offline = false) {
 		assert.match(view.textContent,/请检查风扇/);
 		assert.match(view.textContent,/请检查散热状态/);
 		assert.equal(view.querySelector('strong').style.color, 'rgb(249, 115, 22)');
+		let changes = 0;
+		const observer = new w.MutationObserver(records => { changes += records.length; });
+		observer.observe(view.querySelector('.sbe-fan'), { attributes:true, childList:true, subtree:true });
+		await tick(); assert.equal(changes + observer.takeRecords().length, 0, 'unchanged readings must not rewrite styles');
+		observer.disconnect();
 		reply = null; await tick(); assert.deepEqual(values(), ['—','—','—','—']);
+		assert.equal(view.querySelector('strong').style.color, '');
 		reply = {temp:0, rpm:false, pwm:'', mode:'invalid'}; await tick(); assert.deepEqual(values(), ['0°C','—','—','—']);
 		Object.defineProperty(doc, 'hidden', {value:true}); const before = reads; await tick(); assert.equal(reads,before);
-		view.remove(); await tick(); assert.equal(removed,1);
+		const saving = app.handleSaveApply(null, '0');
+		view.remove(); await saving;
+		assert.equal(applies,1,'leaving while Save is pending must not apply all staged changes');
+		await tick(); assert.equal(removed,1);
 	} finally { w.close(); }
 }
 (async () => { await exercise(true, false); await exercise(true, true, true); await exercise(true, true); await exercise(false, true); console.log('LuCI loader, form, ACL, polling, native LMO:',Object.keys(table).length); })()

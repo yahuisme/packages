@@ -34,6 +34,11 @@ function baselineSources(root) {
    // refreshed with the driver options. The old option-building cost stays.
    let text = source.toString();
    for (const [before, after] of [
+    // These fixtures always return fresh, successful radio information.
+    // Replay first-paint reuse, preserving every subsequent poll and its order.
+    ['function update(includeClients) {', 'function update(includeClients, initial) {'],
+    ['update(false);', 'update(false, true);'],
+    ["return settled(info(r['.name']));", "return initial ? channelLists[r['.name']].capabilities : settled(info(r['.name']));"],
     ['first.standard', "entries.slice().sort(function(a, b) { return (String(b.standard).match(/([0-9]+)\\s*MHz/) || [0, 0])[1] - (String(a.standard).match(/([0-9]+)\\s*MHz/) || [0, 0])[1]; })[0].standard"],
     ["_('%d client associations').format(keys.length)", "(keys.length === 1 ? _('1 client') : _('%d clients').format(keys.length))"],
     ['if (activeTab === 2) mloView.resume();', 'if (activeTab === 2) mloView.resume(true);'],

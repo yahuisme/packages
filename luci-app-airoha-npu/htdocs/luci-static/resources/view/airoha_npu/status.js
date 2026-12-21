@@ -91,7 +91,7 @@ return view.extend({
 			if (text != null) node.textContent = text;
 			return node;
 		}
-		// The detached fallback viewBox must fill the viewport, not letterbox.
+		// Build the grid at the mounted width, not at a detached fallback size.
 		var chart = svgNode('svg', { role: 'img', 'aria-label': _('CPU Frequency Changes'), preserveAspectRatio: 'none' });
 		var areaNode = svgNode('path', { 'class': 'npu-chart-area' });
 		var lineNode = svgNode('path', { 'class': 'npu-chart-line', 'vector-effect': 'non-scaling-stroke' });
@@ -185,7 +185,7 @@ return view.extend({
 				ceiling = s.cpu_max_freq / 1000;
 			samples.push({ time: time, value: value });
 			setText(chartValue, value == null ? _('Unknown') : value + ' MHz');
-			drawChart();
+			if (chart.isConnected) drawChart();
 		}
 
 		var detailNodes = {

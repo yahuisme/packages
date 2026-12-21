@@ -225,6 +225,9 @@ const w = j.window;
   mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
   for(const [,key,value] of factory.matchAll(/option (point\d+_\w+) '(\d+)'/g))
    assert.equal(map.lookupOption(key,'custom')[0].formvalue('custom'),values.custom[key] ?? value,key);
+  await map.save(null,true);
+  for(const [,key,value] of factory.matchAll(/option (point\d+_\w+) '(\d+)'/g))
+   assert.equal(values.custom[key],key==='point1_temp'?'39':value,'service needs persisted '+key);
   values.custom=retained;
   mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
   // A retained config can lack an entire curve section. Native NamedSection
