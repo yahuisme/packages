@@ -38,7 +38,7 @@ function translations() {
 }
 const table = translations();
 
-async function exercise(writable, available) {
+async function exercise(writable, available, offline = false) {
 	const { window: w } = new JSDOM('<!doctype html><div id="maincontent"><div id="view"></div></div>',
 		{url:'http://localhost/cgi-bin/luci/admin/status/sbe1v1kfan',runScripts:'outside-only',pretendToBeVisual:true});
 	try {
@@ -73,21 +73,48 @@ async function exercise(writable, available) {
 			if (spec.method === 'get') return w.JSON.parse(JSON.stringify({settings:{'.name':'settings','.type':'fan',mode:staged}}));
 			if (spec.method === 'set') {
 				assert.equal(config, 'sbe1v1kfan'); assert.equal(section, 'settings');
-				assert(writable); if (fail) throw Error('set failed'); staged = opts.mode;
+				assert(writable); if (fail === true) throw Error('set failed'); staged = opts.mode;
+				if (fail === 'lost') throw Error('reply lost');
 			}
 			return {};
 		}};
 		const app = await L.require('view.sbe1v1kfan');
+		const initial = reply;
+		if (offline) reply = null;
 		view.append(await app.render(await app.load()));
 		const select = () => view.querySelector('select');
+		if (offline) {
+			assert(select().disabled, 'an RPC outage must not offer an implicit switch to auto');
+			reply = initial; frame(); await new Promise(setImmediate);
+			assert.equal(reads,2); assert(!select().disabled); assert.equal(select().value,'boost');
+			assert.equal(select().options.length,4);
+			return;
+		}
 		assert.equal(select().disabled, !writable);
 		assert.deepEqual(Array.from(select().options, e => e.value), available ? ['auto','quiet','boost','full'] : ['auto']);
 		assert.match(view.textContent,available ? /静音.*54.*增强.*128/ : /仅支持系统自动/);
 		assert.equal(view.querySelector('h2').textContent, 'SBE1V1K 风扇控制');
-		frame(); await new Promise(setImmediate); assert.equal(reads,2);
+		frame(); await new Promise(setImmediate); assert.equal(reads,1,'reuse a fresh status across the synchronous first poll');
 		const values = () => Array.from(view.querySelectorAll('strong'), e => e.textContent);
 		assert.deepEqual(values(), ['44.3°C','1230 RPM','36 / 255','系统自动']);
 		if (!writable) return;
+		if (available) {
+			view.append(app.addFooter());
+			const map = m.dom.findClassInstance(view.querySelector('.cbi-map'));
+			const render = map.renderChildren;
+			let release;
+			map.renderChildren = function(...args) {
+				map.renderChildren = render;
+				return new Promise(resolve => { release = () => resolve(render.apply(this,args)); });
+			};
+			select().value = 'full';
+			view.querySelector('.cbi-button-reset').click(); await new Promise(setImmediate); assert(release);
+			m.ui.changes.apply = () => applies++;
+			view.querySelector('.cbi-button-apply').click(); await new Promise(setImmediate);
+			assert.match(doc.body.textContent,/有其他操作正在进行/);
+			release(); await new Promise(setImmediate);
+			assert.equal(staged,'boost','pending Reset must not save the old widget'); assert.equal(applies,0);
+		}
 		if (process.env.SBE_DOM) fs.writeFileSync(process.env.SBE_DOM, view.innerHTML);
 		reply = {mode:'boost', supported:true, pwm:128, temp:44250, rpm:1230}; await tick();
 		assert.equal(values()[3], '增强');
@@ -97,6 +124,14 @@ async function exercise(writable, available) {
 			assert.match(view.textContent,/模式已生效/);
 			reply = {...reply, pending:true}; await tick();
 			assert.match(view.textContent,/模式未确认生效/);
+			const map = m.dom.findClassInstance(view.querySelector('.cbi-map'));
+			select().value = 'full'; fail = true;
+			await assert.rejects(map.save(null,true),/set failed/);
+			fail = false; select().value = 'boost'; await app.handleSave();
+			assert.equal(staged,'boost','abandoned failed Save must not leak into a later Save');
+			select().value = 'full'; fail = 'lost';
+			await assert.rejects(map.save(null,true),/reply lost/); assert.equal(staged,'full');
+			fail = false; select().value = 'boost'; await app.handleSave(); assert.equal(staged,'boost');
 			select().value = 'quiet'; await app.handleSave(); assert.equal(staged,'quiet');
 			reply = {...reply, mode:'quiet', pwm:54, pending:false}; await tick();
 			assert.deepEqual(values().slice(2), ['54 / 255', '静音']);
@@ -121,5 +156,5 @@ async function exercise(writable, available) {
 		view.remove(); await tick(); assert.equal(removed,1);
 	} finally { w.close(); }
 }
-(async () => { await exercise(true, false); await exercise(true, true); await exercise(false, true); console.log('LuCI loader, form, ACL, polling, native LMO:',Object.keys(table).length); })()
+(async () => { await exercise(true, false); await exercise(true, true, true); await exercise(true, true); await exercise(false, true); console.log('LuCI loader, form, ACL, polling, native LMO:',Object.keys(table).length); })()
 	.catch(e => { console.error(e); process.exitCode = 1; });

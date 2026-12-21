@@ -13,6 +13,9 @@ msgstr ""
 msgid "Only system automatic is available without the matching kernel driver."
 msgstr "缺少配套内核驱动，仅支持系统自动。"
 
+msgid "Another operation is in progress. Retry later."
+msgstr "有其他操作正在进行，请稍后重试。"
+
 msgid "Check cooling"
 msgstr "请检查散热状态"
 

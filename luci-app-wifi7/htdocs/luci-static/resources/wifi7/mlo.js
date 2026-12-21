@@ -85,15 +85,18 @@ function flattenRuntime(status, hasMloLinks) {
 				continue;
 
 			let section = runtime.sections[iface.section] ||= { up: false };
-			let up = radio.up === true && iface.up !== false;
+			let up = radio.up === true && iface.up !== false && !iface.error;
 			section.up ||= up;
 			let ifname = iface.ifname || (iface.iwinfo || {}).ifname;
 			if (!up || !ifname) continue;
 
-			let mldDetected = iface.mld === true || (hasMloLinks && hasMloLinks(ifname)) ||
+			let linked = hasMloLinks && hasMloLinks(ifname);
+			let mldDetected = iface.mld === true || linked ||
 				(Array.isArray(iface.mld_links) && iface.mld_links.length > 1) ||
 				(Array.isArray(iface.links) && iface.links.length > 1);
 
+			if (!mldDetected && linked === null && iface.config?.mlo_bands)
+				runtime.linksUnknown = true;
 			if (mldDetected && !runtime.activeMldIfnames.includes(ifname))
 				runtime.activeMldIfnames.push(ifname);
 		}
@@ -126,8 +129,9 @@ function summary(runtime, radios, node) {
 	let sections = mloSections();
 	let radioNames = new Set(radios.map(radio => radio['.name']));
 	let invalid = sections.filter(section => uniqueValues(section.device).filter(name => radioNames.has(name)).length < 2).length;
-	let state = runtime.unknown ? _('Unavailable') : runtime.activeMldIfnames.length ? _('Active') : _('Inactive');
-	let detail = runtime.unknown ? _('Runtime status unavailable') :
+	let unknown = runtime.unknown || (runtime.linksUnknown && !runtime.activeMldIfnames.length);
+	let state = unknown ? _('Unavailable') : runtime.activeMldIfnames.length ? _('Active') : _('Inactive');
+	let detail = unknown ? _('Runtime status unavailable') :
 		runtime.activeMldIfnames.length ? runtime.activeMldIfnames.join(', ') : _('No active MLD interface');
 	let incomplete = sections.length ? _('%d incomplete').format(invalid) : _('Pending addition');
 	let bands = uniqueValues(radios.map(radio => radio.band).filter(Boolean)).join(' / ') || _('Unknown');
@@ -194,7 +198,12 @@ function overview(sectionId, radiosByName, runtime) {
 
 return baseclass.extend({
 	load: function(operation) {
-		return Promise.all([ uci.load('wireless'), uci.load('network'), fetchRuntime(operation) ]);
+		// LuCI caches even a rejected loadPackage promise. Allow the next tab click to retry.
+		let network = uci.load('network').catch(error => {
+			uci.unload('network');
+			throw error;
+		});
+		return Promise.all([ uci.load('wireless'), network, fetchRuntime(operation) ]);
 	},
 
 	pause: function() {

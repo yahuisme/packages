@@ -13,6 +13,9 @@ msgstr ""
 msgid "Only system automatic is available without the matching kernel driver."
 msgstr ""
 
+msgid "Another operation is in progress. Retry later."
+msgstr ""
+
 msgid "Check cooling"
 msgstr ""
 

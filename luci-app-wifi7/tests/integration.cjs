@@ -78,6 +78,46 @@ async function boot({readonly=false,missing=false,frequencyFailure=false,zeroPow
 module.exports={boot};
 async function main(){if(OUT)fs.mkdirSync(OUT,{recursive:true});const results=[];
  async function test(name,fn,opts){let h;try{h=await boot(opts);await fn(h);results.push({name,pass:true});}catch(e){results.push({name,pass:false,error:e.stack});}finally{if(h){if(OUT)fs.writeFileSync(path.join(OUT,name+'.rpc.json'),JSON.stringify(h.calls,null,2));h.j.window.close();}}console.log((results.at(-1).pass?'PASS ':'FAIL ')+name);}
+ await test('retry after radio staging readback failure uses the latest edits',async h=>{
+  const post=h.mods.request.post; let fail=true;
+  h.mods.request.post=async(url,req)=>{
+   if(fail && req.params[1]==='uci' && req.params[2]==='get') {fail=false;throw Error('readback failed');}
+   return post(url,req);
+  };
+  h.field('radio0','power').value='24';await h.clickSave();
+  assert.equal(h.db().staged.radio0.txpower,'24');assert.equal(h.db().committed.radio0.txpower,undefined);
+  h.field('radio0','power').value='20';await h.clickSave();
+  assert.equal(h.db().committed.radio0.txpower,'20');
+ });
+ await test('lost radio set reply then clear the new override',async h=>{
+  const post=h.mods.request.post;
+  h.mods.request.post=async(url,req)=>{
+   const result=await post(url,req);
+   if(req.params[1]==='uci' && req.params[2]==='set') throw Error('reply lost');
+   return result;
+  };
+  h.field('radio0','power').value='24';await h.clickSave();
+  assert.equal(h.db().staged.radio0.txpower,'24');assert.equal(h.db().committed.radio0.txpower,undefined);
+  h.mods.request.post=post;h.field('radio0','power').value='';await h.clickSave();
+  assert.equal(h.db().committed.radio0.txpower,undefined);
+ });
+ await test('persistent staging readback failure blocks both Apply buttons',async h=>{
+  await h.tab(2);
+  const post=h.mods.request.post;
+  h.mods.request.post=async(url,req)=>{
+   if(req.params[1]==='uci' && req.params[2]==='get') throw Error('offline');
+   return post(url,req);
+  };
+  h.field('radio0','power').value='24';h.save.click();await tick();
+  assert.match(h.notifications.at(-1).text,/Reload this page/);
+  assert(h.save.disabled && h.q('[data-mlo-action="apply"]').disabled);
+  assert.deepEqual(h.writes().map(c=>c.method),['set']);
+ });
+ let networkFailed=0;
+ await test('failed MLO network load retries on the same page',async h=>{
+  await h.tab(2);assert.match(h.node.textContent,/MLO configuration is unavailable/);
+  await h.tab(2);assert(h.q('.mlo-map'));assert.equal(h.polls.size,2);
+ },{reply:(o,m,p)=>o==='uci' && m==='get' && p.config==='network' && !networkFailed++ ? [7] : undefined});
  await test('post-apply refresh failure does not report failed commit',async h=>{h.field('radio0','power').value='24';const load=h.mods.uci.load;let failReload=false;const apply=h.mods.uci.apply;h.mods.uci.apply=function(){return apply.call(this).then(value=>{failReload=true;return value;});};h.mods.uci.load=function(...args){return failReload?Promise.reject(new Error('fixture refresh failure')):load.apply(this,args);};await h.clickSave();assert(h.calls.some(c=>c.object==='uci'&&c.method==='apply'));assert.equal(h.notifications.at(-1).text,'Configuration applied, but runtime status refresh failed. Operation failed. Please retry.');});
  await test('confirmed radio apply retries readback only',async h=>{
   const post=h.mods.request.post;let confirmed=false,failures=2;

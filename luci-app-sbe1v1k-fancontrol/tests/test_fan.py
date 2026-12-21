@@ -181,6 +181,7 @@ class Fan(unittest.TestCase):
         apply('apply', 0)
         put(profile, 'bad')
         self.call('apply', rc=1)
+        self.assertTrue(self.status()['fault'], 'unreadable profile is not stock automatic')
         self.mode('boost')
         self.call('apply', rc=1)
 

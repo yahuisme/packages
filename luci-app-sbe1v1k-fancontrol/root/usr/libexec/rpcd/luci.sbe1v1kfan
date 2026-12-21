@@ -128,7 +128,7 @@ if (ARGV[0] === 'list') {
 	s.profile = profile_value(profile_path(hw));
 	s.profile_supported = s.supported && s.profile != null;
 	s.pending = s.mode == null || (s.profile ?? 0) !== profiles[s.mode];
-	s.fault = !s.supported || fault(hw, s);
+	s.fault = !s.supported || (s.profile == null && !!fs.lstat(profile_path(hw))) || fault(hw, s);
 	printf('%J\n', s);
 } else if (ARGV[0] === 'apply' || ARGV[0] === 'stop') {
 	exit(apply(ARGV[0] === 'stop' ? 'auto' : configured()) ? 0 : 1);

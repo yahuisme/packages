@@ -168,7 +168,9 @@ return view.extend({
 			// netifd's ucode status carries mlo_bands in config, not an
 			// active MLD flag. Require actual iw links on that interface.
 			hasMloLinks: function(ifname) {
-				return data.ath12k && Object.keys(linkDevices?.[ifname]?.links || {}).length > 1;
+				if (!data.ath12k) return false;
+				var dev = linkDevices?.[ifname];
+				return dev ? Object.keys(dev.links).length > 1 : null;
 			},
 			isConnected: function() { return root && root.isConnected; },
 			readWireless: function() {
@@ -380,13 +382,25 @@ return view.extend({
 				else uci.unset('wireless', change.id, change.key);
 			});
 			lockControls();
-			return uci.save().then(function() { return uci.apply(); }).then(function() {
+			return uci.save().catch(async function(err) {
+				// A lost set reply can hide a staged override; a failed readback
+				// leaves no base at all. Retry edits against the session's actual values.
+				uci.unload('wireless');
+				try { await uci.load('wireless'); }
+				catch (readError) {
+					operation.stagingReadbackFailed = true;
+					throw readError;
+				}
+				throw err;
+			}).then(function() { return uci.apply(); }).then(function() {
 				// After confirmation, a retry must only reread, never save or apply.
 				controls.forEach(function(c) { c.pending = null; });
 				operation.refreshApplied = refreshApplied;
 				return refreshApplied();
 			}).catch(function(err) {
-				if (operation.refreshApplied) warnApplied(err);
+				if (operation.stagingReadbackFailed)
+					ui.addNotification(null, E('p', {}, [_('Reload this page and review pending changes before applying.')]), 'warning');
+				else if (operation.refreshApplied) warnApplied(err);
 				else ui.addNotification(null, E('p', {}, [_('Failed to apply configuration: %s').format(telemetry.errorText(err))]), 'error');
 			}).finally(function() { operation.release(); });
 		} }, _('Save & Apply'));
@@ -499,7 +513,7 @@ return view.extend({
 							var mld = iface.mld === true || (iface.mld_links || []).length > 1 || (iface.links || []).length > 1 ||
 								(iface.config || {}).mlo === '1' || uci.get('wireless', iface.section, 'mlo') === '1';
 							ifaceRadio[ifname] = mld || (ifname in ifaceRadio && ifaceRadio[ifname] !== id) ? null : id;
-							if (data.ath12k && radio.up && iface.up !== false && iface.iwinfo)
+							if (data.ath12k && radio.up && iface.up !== false && !iface.error && iface.iwinfo)
 								ifaceInfo[ifname] = iface.iwinfo;
 							ssids[ifname] = (iface.config || {}).ssid || uci.get('wireless', iface.section, 'ssid') || '';
 						});
@@ -530,11 +544,12 @@ return view.extend({
 						if (!matches(ni)) ni = matches(ifaceInfo[iface]) ? ifaceInfo[iface] : {};
 					}
 					var frequency = dev.frequency || ni.frequency;
-					function measurement(data) {
-						var r = radioFor(iface, data.frequency);
-						if (r && data.frequency) stats[r].current = data;
+					function measurement(value, fallback) {
+						var r = radioFor(iface, value.frequency);
+						if (r && value.frequency && (!fallback || !stats[r].current)) stats[r].current = value;
 					}
-					measurement(Object.assign({}, ni, { width: radioWidth(ni.htmode) }, dev));
+					// A later iwinfo-only BSS must not overwrite an iw link on the same band.
+					measurement(Object.assign({}, ni, { width: radioWidth(ni.htmode) }, dev), data.ath12k && !dev.frequency);
 					Object.keys(dev.links || {}).forEach(function(lid) { measurement(dev.links[lid]); });
 					(parsed.surveys[iface] || []).forEach(function(s) {
 						var r = radioFor(iface, s.frequency);

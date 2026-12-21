@@ -4,6 +4,7 @@
 'require uci';
 'require rpc';
 'require poll';
+'require ui';
 
 const config = 'sbe1v1kfan';
 const status = rpc.declare({ object: 'luci.sbe1v1kfan', method: 'status', reject: true });
@@ -18,7 +19,7 @@ function color(t) {
 	return 'var(--danger,var(--error-color-high,#b91c1c))';
 }
 
-function dashboard(initial) {
+function dashboard(initial, sampled, recover) {
 	const cards = [_('SoC temperature'), _('Fan speed'), _('PWM output'), _('Committed mode')].map(title =>
 		E('div', {}, [ E('span', {}, title), E('strong'), E('span') ]));
 	const box = E('div', { 'class': 'sbe-fan' }, cards);
@@ -48,14 +49,19 @@ function dashboard(initial) {
 		if (mode && (!s.supported || s.fault)) hint += ' · ' + _('Check cooling');
 		set(3, mode || '—', hint);
 	}
-	let busy = false;
+	let busy = false, mounting = true;
 	async function update() {
 		if (!box.isConnected) return poll.remove(update);
-		if (busy || document.hidden) return;
+		if (busy || document.hidden || (mounting && initial && performance.now() - sampled < 5000)) return;
 		busy = true;
 		try {
 			const reply = await status().catch(() => null);
-			if (box.isConnected) draw(reply || {});
+			if (!box.isConnected) return;
+			draw(reply || {});
+			if (reply && recover) {
+				await recover(reply);
+				recover = null;
+			}
 		} finally {
 			busy = false;
 		}
@@ -65,36 +71,82 @@ function dashboard(initial) {
 		if (!box.isConnected) return;
 		update();
 		poll.add(update, 5);
+		mounting = false;
 	});
 	return [style, box];
 }
 
 return view.extend({
 	async load() {
-		return status().catch(() => null);
+		const initial = await status().catch(() => null);
+		return { initial, sampled: performance.now() };
 	},
-	render(initial) {
+	// Native footer buttons disable only themselves. Never apply a skipped Save.
+	async action(kind, checked) {
+		const map = this.map;
+		if (map.readonly || !map.root.isConnected || !L.hasViewPermission()) return;
+		if (this.busy || !this.ready)
+			return ui.addNotification(null, E('p', {}, this.busy ? _('Another operation is in progress. Retry later.') : _('Read failed')), 'warning');
+		this.busy = true;
+		try {
+			if (kind === 'reset') return await map.reset();
+			await map.save();
+			if (kind === 'apply') ui.changes.apply(checked);
+		} finally {
+			this.busy = false;
+		}
+	},
+	handleSave() { return this.action('save'); },
+	handleSaveApply(ev, mode) { return this.action('apply', mode == '0'); },
+	handleReset() { return this.action('reset'); },
+	render({ initial, sampled }) {
 		const map = new form.Map(config);
+		this.map = map;
 		const section = map.section(form.NamedSection, 'settings', 'fan', _('Fan settings'));
-		const available = initial?.profile_supported === true;
-		const mode = section.option(form.ListValue, 'mode', _('Control mode'), available ?
-			_('Quiet reduces the second PWM step from 72 to 54. Enhanced keeps PWM at or above 128; full speed uses 255. High-temperature protection stays active.') :
-			_('Only system automatic is available without the matching kernel driver.'));
+		const mode = section.option(form.ListValue, 'mode', _('Control mode'));
 		mode.rmempty = false;
 		mode.value('auto', modes.auto);
-		if (available) {
-			mode.value('quiet', modes.quiet);
-			mode.value('boost', modes.boost);
-			mode.value('full', modes.full);
+		function configure(reply) {
+			mode.readonly = reply ? null : true;
+			const available = reply?.profile_supported === true;
+			mode.description = !reply ? _('Read failed') : available ?
+				_('Quiet reduces the second PWM step from 72 to 54. Enhanced keeps PWM at or above 128; full speed uses 255. High-temperature protection stays active.') :
+				_('Only system automatic is available without the matching kernel driver.');
+			if (available) {
+				mode.value('quiet', modes.quiet);
+				mode.value('boost', modes.boost);
+				mode.value('full', modes.full);
+			}
+			mode.validate = (sid, value) => (value === 'auto' || (available && Object.hasOwn(modes, value))) || _('Invalid mode');
 		}
-		mode.validate = (sid, value) => (value === 'auto' || (available && Object.hasOwn(modes, value))) || _('Invalid mode');
-		// A failed set may have reached rpcd. Reset from this session only.
-		map.reset = function() {
+		configure(initial);
+		this.ready = !!initial;
+		// A failed set may have reached rpcd. Reload this session's baseline
+		// before comparing the next selection, without discarding the widget.
+		let reload = false;
+		map.reset = async function() {
+			reload = true;
 			uci.unload(config);
-			return this.load().then(() => this.renderContents());
+			await this.load();
+			await this.renderContents();
+			reload = false;
+		};
+		map.save = async function(...args) {
+			if (reload) {
+				uci.unload(config);
+				await this.load();
+			}
+			reload = true;
+			await form.Map.prototype.save.apply(this, args);
+			reload = false;
+		};
+		const recover = async reply => {
+			configure(reply);
+			await map.renderContents();
+			this.ready = true;
 		};
 		return map.render().then(node => E('div', {}, [
-			E('h2', {}, _('SBE1V1K Fan Control')), ...dashboard(initial), node
+			E('h2', {}, _('SBE1V1K Fan Control')), ...dashboard(initial, sampled, initial ? null : recover), node
 		]));
 	}
 });

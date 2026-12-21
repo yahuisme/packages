@@ -74,6 +74,11 @@ const opts = (h, id, key) => Array.from(h.field(id,key).options, o => o.value);
   const values = () => Array.from(h.node.querySelectorAll('.wifi7-card'), card =>
    Array.from(card.querySelectorAll('.wifi7-value'), node => node.textContent));
   assert.deepEqual(values(),[['—','—','—'],['1 / —','0 dBm','—'],['36 / 160 MHz','21.5 dBm','0%']]);
+  // A second BSS on the same channel can supply only a partial iwinfo snapshot.
+  runtime.mid.interfaces.push({section:'other',ifname:'ap5',iwinfo:{frequency:5180,channel:36,txpower:21}});
+  await h.poll();
+  assert.deepEqual(values()[2],['36 / 160 MHz','21.5 dBm','0%'],'do not replace iw link data with iwinfo');
+  runtime.mid.interfaces.pop();
   raw = '@@ devices 1\n';
   await h.poll();
   assert.deepEqual(values()[2],['36 / 40 MHz','26 dBm','—']);
@@ -100,7 +105,16 @@ const opts = (h, id, key) => Array.from(h.field(id,key).options, o => o.value);
   raw = '@@ devices 1\n';
   await h.poll();
   assert.doesNotMatch(h.q('.mlo-summary').textContent,/shared/);
+  assert.match(h.q('.mlo-summary').textContent,/Unavailable/,'netifd mlo_bands alone cannot determine active links');
+  raw = '@@ devices 0\nInterface shared\n channel 36 (5180 MHz), width: 160 MHz\n';
+  await h.poll();
+  assert.match(h.q('.mlo-summary').textContent,/Inactive/);
   raw = snapshot;
+  mld.error = 'setup failed';
+  await h.poll();
+  assert.match(h.q('.mlo-overview').textContent,/Down/,'netifd interface error overrides parent up');
+  assert.doesNotMatch(h.q('.mlo-summary').textContent,/shared/);
+  delete mld.error;
   await h.tab(3); await h.poll();
   assert.match(h.q('details').textContent,/Multi.*MLO 9.*5 GHz/);
   assert.equal(h.calls.filter(c=>c.method==='getBoardJSON').length,1);
