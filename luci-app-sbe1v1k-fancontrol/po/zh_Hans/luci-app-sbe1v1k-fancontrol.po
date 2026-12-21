@@ -1,0 +1,80 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-sbe1v1k-fancontrol\n"
+"PO-Revision-Date: 2026-12-21 00:00+0000\n"
+"Last-Translator: yahuisme\n"
+"Language-Team: Chinese (Simplified)\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Only system automatic is available without the matching kernel driver."
+msgstr "缺少配套内核驱动，仅支持系统自动。"
+
+msgid "Check cooling"
+msgstr "请检查散热状态"
+
+msgid "Check the fan"
+msgstr "请检查风扇"
+
+msgid "Committed mode"
+msgstr "已提交模式"
+
+msgid "Control mode"
+msgstr "控制模式"
+
+msgid "Quiet"
+msgstr "静音"
+
+msgid "Enhanced"
+msgstr "增强"
+
+msgid "Fan Control"
+msgstr "风扇控制"
+
+msgid "Fan settings"
+msgstr "风扇设置"
+
+msgid "Fan speed"
+msgstr "风扇转速"
+
+msgid "Full speed"
+msgstr "全速"
+
+msgid "Grant access to SBE1V1K fan control"
+msgstr "授予访问 SBE1V1K 风扇控制的权限"
+
+msgid "Invalid mode"
+msgstr "模式无效"
+
+msgid "Requires native kernel support"
+msgstr "需要内核原生支持"
+
+msgid "No override requested"
+msgstr "未请求额外调速"
+
+msgid "PWM output"
+msgstr "PWM 输出"
+
+msgid "Read failed"
+msgstr "读取失败"
+
+msgid "SBE1V1K Fan Control"
+msgstr "SBE1V1K 风扇控制"
+
+msgid "SoC temperature"
+msgstr "SoC 温度"
+
+msgid "System automatic"
+msgstr "系统自动"
+
+msgid "Quiet reduces the second PWM step from 72 to 54. Enhanced keeps PWM at or above 128; full speed uses 255. High-temperature protection stays active."
+msgstr "静音仅将第二档 PWM 从 72 降至 54，增强不低于 128，全速为 255。高温保护始终启用。"
+
+msgid "Mode not confirmed"
+msgstr "模式未确认生效"
+
+msgid "Mode active"
+msgstr "模式已生效"

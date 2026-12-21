@@ -3,6 +3,26 @@
 [ "$#" -eq 0 ] || exit 2
 [ -n "$PATH" ] || PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
+# Identify the board independently of the log buffer and the wiphy name.
+board=
+if [ -r /tmp/sysinfo/board_name ]; then
+    read -r board < /tmp/sysinfo/board_name
+fi
+if [ "$board" = askey,sbe1v1k ]; then
+    printf '@@ ath12k\n'
+    # qmi.c reports each PCI function independently, including after restarts.
+    dmesg 2>/dev/null | awk '
+        /ath12k(_wifi7)?_pci [[:xdigit:]]+:[[:xdigit:]]+:[[:xdigit:]]+\.[0-7]: fw_version 0x[[:xdigit:]]+/ {
+            sub(/^.*ath12k(_wifi7)?_pci /, "")
+            if (!($1 in fw)) {
+                if (n >= 3) next
+                dev[++n]=$1
+            }
+            fw[$1]=substr($0,1,512)
+        }
+        END {for (i=1;i<=n;i++) print fw[dev[i]]}'
+    exit 0
+fi
 dmesg 2>/dev/null | awk '
     tolower($0) ~ /mt7996.*firmware.*version/ {
         sub(/^.*mt7996[^:]*:[[:space:]]*/, "")

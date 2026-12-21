@@ -6,7 +6,7 @@
             "ubus": {
                 "file": [ "exec" ],
                 "iwinfo": [ "devices", "info", "assoclist", "freqlist" ],
-                "luci-rpc": [ "getWirelessDevices" ]
+                "luci-rpc": [ "getWirelessDevices", "getBoardJSON" ]
             },
             "uci": [ "wireless", "network" ]
         },

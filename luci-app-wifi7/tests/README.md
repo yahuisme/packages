@@ -36,6 +36,7 @@ node tests/survey-dom.cjs
 node tests/telemetry.test.js
 node tests/special-interface-names.cjs
 node tests/radio-attribution.cjs
+node tests/sbe1v1k.cjs
 node tests/same-band-radio-attribution.cjs
 for mode in radio mlo-runtime mlo-summary; do node tests/render-reuse.cjs "$mode"; done
 node tests/radio-refresh.cjs
@@ -58,6 +59,8 @@ Requires BusyBox and gettext `msgfmt`; localization additionally requires LuCI `
 Error reasons follow LuCI `rpc.getStatusText()` and `uci.apply()`: numeric ubus status and the native `RPCError` ubus envelope are recognized; JSON-RPC/HTTP error numbers and arbitrary exception text are not ubus codes. Unknown failures use a translated fallback, without raw transport details. `wifi7/telemetry.js` owns the small shared reason helper; both configuration action surfaces use it.
 
 `radio-attribution.cjs` runs the production summary collector under BusyBox with temporary `iw`/`hostapd_cli` fixtures, then feeds its unmodified output through real LuCI RPC and DOM. It covers single-wiphy MLO/ordinary-interface frequency attribution, fallback, zero power, failed/empty enumeration and overview recovery, while asserting one `iw dev` enumeration and no station scans.
+
+`sbe1v1k.cjs` uses the native LuCI RPC/UCI transport fixture with reordered, named radios sharing one nonzero wiphy. It checks band modes and kHz ranges from `wifi-detect.uc`, a shared freqlist fallback, interface and MLO attribution, read-only degradation, country refresh and exact applied radio changes including untouched hidden options. The W1700K control retains its firmware label and radar. `probes.test.py` exercises the BusyBox board/log boundaries with private fixtures; `mlo-localization.cjs` also checks the SBE1V1K strings. These are not hardware captures.
 
 `same-band-radio-attribution.cjs` runs the production parent and telemetry through native LuCI RPC/DOM/UCI with two independent 5 GHz radios. It covers ordinary `ifname`/`iwinfo.ifname` readings and survey deltas, exact verified hostapd socket mapping, band checks, shared/MLO ambiguity, unique-band precedence, and failure/empty cleanup with fresh-delta recovery. Unknown sockets and guessed MLO link suffixes stay unknown; no wireless writes or hardware are involved.
 

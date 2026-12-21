@@ -14,7 +14,7 @@ logs() {
     shift
     "$@" 2>/dev/null | awk '
         tolower($0) ~ /password|passphrase|psk|pmk|ptk|gtk|secret|key[ =:]/ {next}
-        tolower($0) ~ /mt76|mt7996|80211|hostapd|wpa_supplicant|radar|netifd.*wireless/ {
+        tolower($0) ~ /mt76|mt7996|ath12k|qcn9274|80211|hostapd|wpa_supplicant|radar|netifd.*wireless/ {
             a[n%100]=substr($0,1,512); n++
         }
         END {s=n>100?n-100:0; for(i=s;i<n;i++) print a[i%100]}'

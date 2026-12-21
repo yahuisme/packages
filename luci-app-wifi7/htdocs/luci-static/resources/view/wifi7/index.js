@@ -7,6 +7,7 @@
 'require wifi7.telemetry as telemetry';
 'require wifi7.mlo as mloView';
 
+var boardJSON = rpc.declare({ object: 'luci-rpc', method: 'getBoardJSON', reject: true });
 var wireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', reject: true });
 var devices = rpc.declare({ object: 'iwinfo', method: 'devices', reject: true });
 var assoc = rpc.declare({ object: 'iwinfo', method: 'assoclist', params: ['device'], reject: true });
@@ -67,10 +68,41 @@ function restoreSelectValue(input, value) {
 		input.value = value;
 	}
 }
-function channelChoices(result, radio) {
+// wifi-detect.uc: modes belong to a wiphy band; ranges belong to the
+// hardware radio index (not the wifi-device suffix or array position).
+function radioLimits(wlan, radio) {
+	var band = typeof radio.band === 'string' && radio.band.toUpperCase();
+	var matches = Object.keys(wlan || {}).filter(function(name) {
+		var path = wlan[name]?.path;
+		return radio.path ? (Array.isArray(path) ? path.includes(radio.path) : path === radio.path) : name === radio.phy;
+	});
+	if (matches.length !== 1) return null;
+	var phy = wlan[matches[0]]?.info;
+	if (!phy) return null;
+	var ranges;
+	if (Array.isArray(phy.radios) && phy.radios.length) {
+		var parts = phy.radios.filter(function(part) {
+			return part?.bands?.[band] && (radio.radio == null || String(part.index) === radio.radio);
+		});
+		if (parts.length !== 1) return { modes: [], ranges: [] };
+		ranges = parts[0].freq_ranges;
+	}
+	return { name: matches[0], modes: phy.bands?.[band]?.modes, ranges: ranges };
+}
+function channelChoices(result, radio, limits) {
 	return result && result.ok ? result.value.filter(function(f) {
+		if (Array.isArray(limits?.ranges) && !limits.ranges.some(function(range) {
+			return Array.isArray(range) && range[0] <= f.mhz * 1000 && f.mhz * 1000 <= range[1];
+		})) return false;
 		return telemetry.band(f.mhz) === radio.band && !(f.restricted && (!f.flags || f.flags.indexOf('no_ir') !== -1));
 	}) : [];
+}
+// A disabled radio or a custom UCI section name may not resolve in
+// iwinfo. Share one fallback per matched wiphy, never across refreshes.
+function resolveChannels(result, radio, limits, requests) {
+	if (!limits?.name || (result.ok && result.value.some(function(f) { return telemetry.band(f?.mhz) === radio.band; })))
+		return Promise.resolve(result);
+	return requests[limits.name] ||= settled(telemetry.guard(frequencies(limits.name)));
 }
 function channelDescription(choices) {
 	return choices.length ? _('Channels reported by the driver; current configuration is preserved.') : _('Channel discovery unavailable; only the current setting is preserved.');
@@ -95,10 +127,29 @@ return view.extend({
 		return Promise.all([uci.load('wireless').then(function() {
 			return Promise.all(uci.sections('wireless', 'wifi-device').map(function(r) {
 				return Promise.all([settled(frequencies(r['.name'])), settled(info(r['.name']))]).then(function(result) {
-					return { id: r['.name'], result: result[0], capabilities: result[1] };
+					return { id: r['.name'], radio: r, result: result[0], capabilities: result[1] };
 				});
 			}));
-		}), settled(telemetry.guard(probe('/usr/libexec/wifi7-firmware', [])))]);
+		}), settled(telemetry.guard(probe('/usr/libexec/wifi7-firmware', [])))]).then(function(data) {
+			var firmware = data[1];
+			// rpcd omits stdout for an empty probe. A failed probe must not
+			// make an SBE1V1K look like an MT7996.
+			var version = firmware.ok && firmware.value?.code === 0 && typeof firmware.value.stdout === 'string' ? firmware.value.stdout.trim() : '';
+			var ath12k = /^@@ ath12k(?:\n|$)/.test(version);
+			var result = { radios: data[0], ath12k: ath12k, version: version.replace(/^@@ ath12k(?:\n|$)/, '') };
+			if (!ath12k && version) return result;
+			return settled(telemetry.guard(boardJSON())).then(function(board) {
+				result.ath12k ||= board.value?.model?.id === 'askey,sbe1v1k';
+				if (!result.ath12k) return result;
+				var requests = Object.create(null);
+				return Promise.all(result.radios.map(function(item) {
+					item.limits = radioLimits(board.value?.wlan, item.radio);
+					return resolveChannels(item.result, item.radio, item.limits, requests).then(function(reply) {
+						item.result = reply;
+					});
+				})).then(function() { return result; });
+			});
+		});
 	},
 	render: function(data) {
 		var radios = uci.sections('wireless', 'wifi-device');
@@ -110,10 +161,15 @@ return view.extend({
 				uniqueByBand[band] = band in uniqueByBand ? null : id;
 		});
 		var cells = Object.create(null), controls = [], previous = Object.create(null), busy = false, channelLists = Object.create(null), clientNodes = {};
-		var wirelessSnapshot;
+		var wirelessSnapshot, linkDevices;
 		var activeTab = 0, clientCache = { rows: [], empty: _('Client data unavailable') };
 		var operation = {
 			pending: false,
+			// netifd's ucode status carries mlo_bands in config, not an
+			// active MLD flag. Require actual iw links on that interface.
+			hasMloLinks: function(ifname) {
+				return data.ath12k && Object.keys(linkDevices?.[ifname]?.links || {}).length > 1;
+			},
 			isConnected: function() { return root && root.isConnected; },
 			readWireless: function() {
 				return update(activeTab === 3).then(function() {
@@ -130,10 +186,11 @@ return view.extend({
 			wirelessApplied: function() { return syncRadioConfiguration(true); },
 			release: function() { operation.pending = false; operation.changed(); }
 		};
-		(data[0] || []).forEach(function(item) { channelLists[item.id] = item; });
+		data.radios.forEach(function(item) { channelLists[item.id] = item; });
 		var notice = E('div', { 'class': 'wifi7-notice', role: 'status' });
 		var grid = E('div', { 'class': 'wifi7-grid' });
 		var settings = E('div', { 'class': 'cbi-section' });
+		if (data.ath12k) settings.appendChild(E('p', { 'class': 'cbi-section-descr' }, _('These radios share one wiphy. Country and TX power settings may affect all bands. The driver and regulatory limits determine actual power.')));
 		if (!L.hasViewPermission()) settings.appendChild(E('p', { 'class': 'cbi-section-descr' }, _('Read-only access: configuration is visible but cannot be changed.')));
 		radios.forEach(function(r) {
 			var id = r['.name'], band = r.band, prefix = 'wifi7-' + id + '-';
@@ -160,11 +217,20 @@ return view.extend({
 			var enabled = E('input', { type: 'checkbox', id: prefix + 'enabled', name: prefix + 'enabled' });
 			enabled.checked = r.disabled !== '1';
 			var discovery = channelLists[id], channelResult = discovery && discovery.result;
-			var choices = channelChoices(channelResult, r);
+			var limits = discovery?.limits;
+			var choices = channelChoices(channelResult, r, limits);
 			var channel = channelSelect(prefix + 'channel', choices, r);
 			// iwinfo.info reports supported htmodes (network.WifiDevice.getHTModes).
 			var capabilities = discovery && discovery.capabilities;
-			var modes = capabilities && capabilities.ok && Array.isArray(capabilities.value.htmodes) ? capabilities.value.htmodes.filter(function(mode) {
+			var reported = Array.isArray(limits?.modes) ? limits.modes : capabilities?.value?.htmodes;
+			var modes = Array.isArray(reported) ? reported.filter(function(mode) {
+				if (typeof mode !== 'string') return false;
+				if (data.ath12k) {
+					// iwinfo may return the union of modes for the entire wiphy.
+					if (band === '2g') return /^(NOHT|(HT|HE|EHT)(20|40))$/.test(mode);
+					if (band === '6g') return /^(HE|EHT)(20|40|80|160)$/.test(mode) || mode === 'EHT320';
+					return band === '5g' && /^(NOHT|HT(20|40)|(VHT|HE|EHT)(20|40|80|160))$/.test(mode);
+				}
 				var width = Number((mode.match(/(\d+)$/) || [])[1]);
 				return (band !== '2g' || width <= 40) && (band === '6g' || width !== 320);
 			}) : [];
@@ -179,25 +245,26 @@ return view.extend({
 			var powerNotice = E('p', { 'class': 'cbi-section-descr', hidden: true });
 			box.appendChild(powerNotice);
 			var radar = null;
-			if (band === '5g') {
+			if (band === '5g' && !data.ath12k) {
 				radar = E('input', { type: 'checkbox', id: prefix + 'radar', name: prefix + 'radar' });
 				radar.checked = r.background_radar === '1';
 				box.appendChild(field(_('Background Radar'), radar, _('Requires driver support; channel availability checks may still be required.')));
 			}
 			var control = { original: Object.assign({}, r), id: id, enabled: enabled, channel: channel, width: width, power: power, country: country, radar: radar, powerNotice: powerNotice };
 			country.addEventListener('change', function() {
-				if (countryChanged(control)) restoreSelectValue(channel, control.original.channel || 'auto');
+				if (countryChanged(control)) {
+					var affected = data.ath12k ? controls : [control];
+					affected.forEach(function(c) { restoreSelectValue(c.channel, c.original.channel || 'auto'); });
+				}
 				lockControls();
 			});
 			controls.push(control);
 			settings.appendChild(box);
 		});
-		var firmware = data[1];
-		// rpcd omits stdout when the probe emits nothing.
-		var version = firmware.ok && firmware.value.code === 0 && typeof firmware.value.stdout === 'string' ? firmware.value.stdout.trim() : '';
-		var fw = E('span', {}, [version || _('Unavailable')]), dfs = E('span', {}, _('Unknown'));
+		var fw = E('span', {}, [data.version || _('Unavailable')]), dfs = E('span', {}, _('Unknown'));
+		if (data.ath12k) fw.style.whiteSpace = 'pre-line';
 		var overview = E('div', {}, [notice, grid, E('div', { 'class': 'cbi-section-node wifi7-system-info' }, [
-			E('div', { 'class': 'wifi7-info-row' }, [ E('span', { 'class': 'wifi7-info-label' }, _('MT76 Firmware')), E('span', { 'class': 'wifi7-info-value' }, fw) ]),
+			E('div', { 'class': 'wifi7-info-row' }, [ E('span', { 'class': 'wifi7-info-label' }, data.ath12k ? _('ath12k Firmware') : _('MT76 Firmware')), E('span', { 'class': 'wifi7-info-value' }, fw) ]),
 			E('div', { 'class': 'wifi7-info-row' }, [ E('span', { 'class': 'wifi7-info-label' }, _('5GHz DFS Status')), E('span', { 'class': 'wifi7-info-value' }, dfs) ]) ]) ]);
 		var clients = E('div', { 'class': 'cbi-section' });
 		var mlo = E('div', { 'class': 'cbi-section', 'data-wifi7-pane': 'mlo' }, E('div', { 'class': 'cbi-section-descr' }, _('Loading MLO configuration…')));
@@ -341,11 +408,16 @@ return view.extend({
 		}
 		function syncRadioConfiguration(preserveDrafts) {
 			var fresh = uci.sections('wireless', 'wifi-device');
+			var requests = Object.create(null);
+			var sharedChange = data.ath12k && controls.some(function(c) {
+				var next = fresh.find(function(r) { return r['.name'] === c.id; });
+				return next && countryCode(c.original.country) !== countryCode(next.country);
+			});
 			return Promise.all(controls.map(function(c) {
 				var original = fresh.find(function(r) { return r['.name'] === c.id; });
 				c.missing = !original;
 				if (!original) return;
-				var old = c.original, changedCountry = countryCode(old.country) !== countryCode(original.country);
+				var old = c.original, changedCountry = sharedChange || countryCode(old.country) !== countryCode(original.country);
 				var channelDraft = preserveDrafts && c.channel.value !== (old.channel || 'auto') ? c.channel.value : null;
 				c.original = Object.assign({}, original);
 				c.pending = null;
@@ -356,18 +428,22 @@ return view.extend({
 				if (!preserveDrafts || c.country.value === (old.country || '')) c.country.value = original.country || '';
 				if (c.radar && (!preserveDrafts || c.radar.checked === (old.background_radar === '1'))) c.radar.checked = original.background_radar === '1';
 				if (!changedCountry) return;
+				var limits = channelLists[c.id]?.limits;
 				return settled(frequencies(c.id)).then(function(result) {
-					var choices = channelChoices(result, original);
+					return resolveChannels(result, original, limits, requests);
+				}).then(function(result) {
+					var choices = channelChoices(result, original, limits);
 					var replacement = channelSelect(c.channel.id, choices, original);
 					c.channel.replaceChildren.apply(c.channel, Array.from(replacement.options));
 					text(c.channel.nextElementSibling, channelDescription(choices));
 					// A country change invalidates choices from the old regulatory list.
-				c.channel.value = channelDraft && Array.from(c.channel.options).some(function(o) { return o.value === channelDraft; }) ? channelDraft : original.channel || 'auto';
+					c.channel.value = channelDraft && Array.from(c.channel.options).some(function(o) { return o.value === channelDraft; }) ? channelDraft : original.channel || 'auto';
 				});
 			}));
 		}
 		function lockControls() {
 			var readonly = !L.hasViewPermission();
+			var sharedChange = data.ath12k && controls.some(countryChanged);
 			var editingLocked = operation.pending || operation.refreshApplied || operation.stagingReadbackFailed || readonly;
 			save.disabled = !!(operation.pending || operation.stagingReadbackFailed || readonly || (operation.hasUnfinishedAdd && operation.hasUnfinishedAdd()));
 			text(save, operation.refreshApplied ? _('Refresh applied configuration') : _('Save & Apply'));
@@ -376,7 +452,7 @@ return view.extend({
 				var legacyPower = integer(c.original.txpower) && Number(c.original.txpower) > POWER_MAX;
 				c.powerNotice.hidden = !legacyPower;
 				c.powerNotice.textContent = legacyPower ? _('Existing power outside 0–30 dBm is retained unchanged. Use Wireless to manage it, or enter a new value within this range.') : '';
-				c.channel.disabled = editingLocked || c.missing || countryChanged(c);
+				c.channel.disabled = editingLocked || c.missing || sharedChange || countryChanged(c);
 			});
 		}
 
@@ -408,6 +484,8 @@ return view.extend({
 				wirelessSnapshot = result[0];
 				var runtime = result[0], native = result[1], shell = result[2], radioInfo = result[3];
 				var parsed = telemetry.parse(shell.ok && shell.value.code === 0 ? shell.value.stdout : '');
+				linkDevices = parsed.devices;
+				var ifaceInfo = Object.create(null);
 				var ssids = Object.create(null), ifaceRadio = Object.create(null), runtimeRadios = Object.create(null), nativeByName = Object.create(null), stats = Object.create(null), rows = [], nextPrevious = Object.create(null);
 				if (runtime.ok && runtime.value && typeof runtime.value === 'object' && !Array.isArray(runtime.value)) {
 					Object.keys(runtime.value).forEach(function(id) {
@@ -421,6 +499,8 @@ return view.extend({
 							var mld = iface.mld === true || (iface.mld_links || []).length > 1 || (iface.links || []).length > 1 ||
 								(iface.config || {}).mlo === '1' || uci.get('wireless', iface.section, 'mlo') === '1';
 							ifaceRadio[ifname] = mld || (ifname in ifaceRadio && ifaceRadio[ifname] !== id) ? null : id;
+							if (data.ath12k && radio.up && iface.up !== false && iface.iwinfo)
+								ifaceInfo[ifname] = iface.iwinfo;
 							ssids[ifname] = (iface.config || {}).ssid || uci.get('wireless', iface.section, 'ssid') || '';
 						});
 					});
@@ -439,6 +519,16 @@ return view.extend({
 				var anyKnown = false, anyFailed = false;
 				ifaces.forEach(function(iface) {
 					var n = nativeByName[iface], dev = parsed.devices[iface] || {}, ni = n && n.info.ok ? n.info.value : {};
+					// iwinfo can repeat the first wiphy interface under another
+					// radio. Never graft its width or power onto a different link.
+					if (data.ath12k) {
+						var owner = radiosById[ifaceRadio[iface]];
+						var matches = function(value) {
+							return owner && telemetry.band(value?.frequency) === owner.band &&
+								(!dev.frequency || value.frequency === dev.frequency) && !Object.keys(dev.links || {}).length;
+						};
+						if (!matches(ni)) ni = matches(ifaceInfo[iface]) ? ifaceInfo[iface] : {};
+					}
 					var frequency = dev.frequency || ni.frequency;
 					function measurement(data) {
 						var r = radioFor(iface, data.frequency);
@@ -497,6 +587,7 @@ return view.extend({
 					var id = radios[index]['.name'];
 					// Single-wiphy drivers may repeat another band's data for every radio.
 					// Keep frequency-attributed interface/MLO readings ahead of this fallback.
+					if (data.ath12k && (runtimeRadios[id]?.up === false || uniqueByBand[radios[index].band] !== id)) return;
 					if (!stats[id].current && telemetry.band(value.frequency) === radios[index].band)
 						stats[id].current = Object.assign({}, value, { width: radioWidth(value.htmode) });
 				});
@@ -518,6 +609,7 @@ return view.extend({
 			}).catch(function() {
 				if (!root || !root.isConnected) return;
 				previous = Object.create(null);
+				linkDevices = null;
 				text(notice, _('Telemetry update failed'));
 				Object.keys(cells).forEach(function(id) { paintRadio(cells[id], null); });
 				text(dfs, _('Unknown'));

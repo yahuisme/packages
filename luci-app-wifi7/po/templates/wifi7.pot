@@ -195,6 +195,12 @@ msgstr ""
 msgid "MLO requires at least two radio devices"
 msgstr ""
 
+msgid "ath12k Firmware"
+msgstr ""
+
+msgid "These radios share one wiphy. Country and TX power settings may affect all bands. The driver and regulatory limits determine actual power."
+msgstr ""
+
 msgid "MT76 Firmware"
 msgstr ""
 

@@ -21,6 +21,12 @@ const source=fs.readFileSync(path.join(app,'htdocs/luci-static/resources/wifi7/m
   process.env.WIFI7_TRANSLATIONS=path.join(tmp,'catalog.json');
   process.env.WIFI7_LMO=process.env.MLO_LMO;
   try {
+   const sbe=await require('./integration.cjs').boot({firmware:{code:0,stdout:'@@ ath12k\n'}});
+   try {
+    assert.equal(sbe.q('.wifi7-info-label').textContent,'ath12k 驱动固件');
+    assert.match(sbe.node.textContent,/共用一个 wiphy。国家码和发射功率设置可能影响所有频段/);
+    assert.equal(sbe.field('radio1','radar'), null);
+   } finally {sbe.w.close();}
    const parent=await require('./integration.cjs').boot();
    try {
     const title=parent.q(':scope > h2'),description=parent.q(':scope > .cbi-map-descr');

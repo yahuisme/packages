@@ -1,0 +1,11 @@
+{
+	"admin/status/sbe1v1kfan": {
+		"title": "Fan Control",
+		"order": 14,
+		"action": { "type": "view", "path": "sbe1v1kfan" },
+		"depends": {
+			"acl": [ "luci-app-sbe1v1k-fancontrol" ],
+			"uci": { "sbe1v1kfan": true }
+		}
+	}
+}

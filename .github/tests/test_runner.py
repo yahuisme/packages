@@ -36,6 +36,7 @@ class RunnerTest(unittest.TestCase):
     def test_shared_suite_runs_once_and_lifecycle_entrypoints_are_discovered(self):
         names = [self.fixture(n) for n in (
             'tests/test_shared.cjs',
+            'luci-app-sbe1v1k-fancontrol/tests/status.js',
             'tests/helpers/test_page_lifecycle.cjs',
             'tests/helpers/test_connection_lifecycle.cjs')]
         result = self.run_runner()

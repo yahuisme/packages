@@ -1,0 +1,138 @@
+#!/usr/bin/ucode -S
+'use strict';
+const fs = require('fs');
+const uci = require('uci');
+const sys = '/sys/class';
+const config = '/etc/config';
+
+function configured() {
+	let u = uci.cursor(config, '/dev/null', '');
+	// An absolute load bypasses libuci's accumulated delta paths.
+	let s = u && u.load(config + '/sbe1v1kfan') && u.get_all('sbe1v1kfan', 'settings');
+	return s && s['.type'] === 'fan' && type(s.mode) === 'string' && index(['auto', 'quiet', 'boost', 'full'], s.mode) >= 0 ? s.mode : null;
+}
+
+const levels = [36, 72, 128, 255];
+
+function read(path) {
+	let text = fs.readfile(path, 64);
+	return text != null ? rtrim(text, '\n') : null;
+}
+
+function number(path, lo, hi) {
+	let s = read(path);
+	if (s == null || !match(s, /^(0|-?[1-9][0-9]{0,6})$/))
+		return null;
+	let n = int(s, 10);
+	return n >= lo && n <= hi ? n : null;
+}
+
+function unique(pattern, attr, name) {
+	let found = filter(fs.glob(sys + pattern), p => read(p + attr) === name);
+	return length(found) === 1 ? found[0] : null;
+}
+
+function hardware() {
+	if (read('/tmp/sysinfo/board_name') !== 'askey,sbe1v1k')
+		return {};
+	let fan = unique('/hwmon/hwmon*', '/name', 'pwmfan');
+	let zone = unique('/thermal/thermal_zone*', '/type', 'top-glue-thermal');
+	let cooler = unique('/thermal/cooling_device*', '/type', 'pwm-fan');
+	return { fan, zone, cooler };
+}
+
+// Identify the stock thermal topology. Trip indices
+// are not stable: ipq9574.dtsi contributes an additional critical trip.
+function supported(hw) {
+	if (!hw.fan || !hw.zone || !hw.cooler ||
+	    read(hw.fan + '/pwm1_enable') !== '1' || read(hw.cooler + '/max_state') !== '3' ||
+	    read(hw.zone + '/mode') !== 'enabled' || read(hw.zone + '/policy') !== 'step_wise' ||
+	    fs.readfile(hw.fan + '/device/of_node/cooling-levels', 17) !==
+	        chr(0,0,0,36, 0,0,0,72, 0,0,0,128, 0,0,0,255))
+		return false;
+
+	let device = fs.realpath(hw.cooler);
+	if (!device)
+		return false;
+	let trips = [40000, 50000, 65000, 80000];
+	for (let file in fs.glob(hw.zone + '/cdev*_trip_point')) {
+		if (fs.realpath(replace(file, /_trip_point$/, '')) !== device)
+			continue;
+		let id = number(file, 0, 255);
+		let path = hw.zone + '/trip_point_' + id;
+		let i = index(trips, number(path + '_temp', 1, 150000));
+		if (id == null || i < 0 || read(path + '_type') !== 'active' || read(path + '_hyst') !== '1000')
+			return false;
+		splice(trips, i, 1);
+	}
+	return !length(trips);
+}
+
+function sample(hw) {
+	let state = hw.cooler ? number(hw.cooler + '/cur_state', 0, 3) : null;
+	let pwm = hw.fan ? number(hw.fan + '/pwm1', 0, 255) : null;
+	let rpm = hw.fan ? number(hw.fan + '/fan1_input', 0, 1350000) : null;
+	let temp = hw.zone ? number(hw.zone + '/temp', -40000, 150000) : null;
+	return { temp, pwm, rpm, state };
+}
+
+const profiles = { auto: 0, quiet: 1, boost: 2, full: 3 };
+
+function profile_path(hw) {
+	return hw.fan ? hw.fan + '/device/cooling_profile' : null;
+}
+
+function profile_value(path) {
+	return path ? number(path, 0, 3) : null;
+}
+
+function fault(hw, s) {
+	let expected = s.profile === 1 ? (s.state === 1 ? 54 : levels[s.state]) : levels[max(s.state, s.profile ?? 0)];
+	return s.temp == null || s.rpm === 0 || (s.rpm == null && hw.fan && !!fs.access(hw.fan + '/fan1_input')) ||
+	    s.state == null || s.pwm !== expected;
+}
+
+// Only the driver's atomic profile ABI may change cooling. Never write
+// cur_state, pwm1 or pwm1_enable from userspace.
+function apply(mode) {
+	if (mode == null || !exists(profiles, mode))
+		return false;
+	let hw = hardware(), path = profile_path(hw);
+	let current = profile_value(path), wanted = profiles[mode];
+	// A stock kernel has no override to clear. A malformed/unreadable
+	// existing attribute is not equivalent to an absent one.
+	if (!wanted && path && (!fs.lstat(path) || (current === 0 && number(hw.fan + '/pwm1', 1, 255) != null)))
+		return true;
+	if (current == null || !supported(hw)) {
+		warn('Fan override requires native kernel profile support\n');
+		return false;
+	}
+	// Reapply even an identical nonzero request: the driver checks
+	// for a failed PWM operation and retries if needed.
+	// Check the actual write(2) result: buffered ucode fs.writefile
+	// can return a byte count even when closing the stream fails.
+	if (system(['/bin/sh', '-c', 'printf "%s\\n" "$1" > "$2"', 'fan', '' + wanted, path]) !== 0 ||
+	    profile_value(path) !== wanted) {
+		warn('Failed to apply cooling profile\n');
+		return false;
+	}
+	return true;
+}
+
+if (ARGV[0] === 'list') {
+	print('{"status":{}}\n');
+} else if (ARGV[0] === 'call' && ARGV[1] === 'status') {
+	let hw = hardware(), s = sample(hw);
+	s.mode = configured();
+	s.supported = supported(hw);
+	s.profile = profile_value(profile_path(hw));
+	s.profile_supported = s.supported && s.profile != null;
+	s.pending = s.mode == null || (s.profile ?? 0) !== profiles[s.mode];
+	s.fault = !s.supported || fault(hw, s);
+	printf('%J\n', s);
+} else if (ARGV[0] === 'apply' || ARGV[0] === 'stop') {
+	exit(apply(ARGV[0] === 'stop' ? 'auto' : configured()) ? 0 : 1);
+} else {
+	// No other entry points.
+	exit(1);
+}

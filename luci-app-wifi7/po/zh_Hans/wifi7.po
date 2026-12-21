@@ -196,6 +196,12 @@ msgstr "MLO 接口"
 msgid "MLO requires at least two radio devices"
 msgstr "MLO 至少需要两个射频设备"
 
+msgid "ath12k Firmware"
+msgstr "ath12k 驱动固件"
+
+msgid "These radios share one wiphy. Country and TX power settings may affect all bands. The driver and regulatory limits determine actual power."
+msgstr "这些射频共用一个 wiphy。国家码和发射功率设置可能影响所有频段，实际功率受驱动和监管规定限制。"
+
 msgid "MT76 Firmware"
 msgstr "MT76 驱动固件"
 

@@ -114,7 +114,7 @@ sys.exit(0 if result.wasSuccessful() and result.testsRun else 1)
 if [ "$#" -eq 0 ]; then
 	set --
 	for pkg in luci-app-airoha-fancontrol luci-app-airoha-npu luci-app-airoha-flowsense \
-	           luci-app-wifi7 luci-app-homeproxy sing-box-tiny; do
+	           luci-app-wifi7 luci-app-sbe1v1k-fancontrol luci-app-homeproxy sing-box-tiny; do
 		for file in "$pkg"/tests/*.js "$pkg"/tests/*.cjs "$pkg"/tests/*.py; do
 			[ ! -f "$file" ] || set -- "$@" "$file"
 		done

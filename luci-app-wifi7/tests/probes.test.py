@@ -44,6 +44,44 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(brief.returncode, 0)
         self.assertEqual(brief.stdout, full.stdout)
 
+    def test_ath12k_firmware_and_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            board = root/'board_name'
+            board.write_text('askey,sbe1v1k\n')
+            env = dict(os.environ, PATH=directory+':/usr/bin:/bin')
+            for command, content in {
+                'dmesg': 'mt7996: firmware version other\nath12k_pci 0001:01:00.0: fw_version 0x111 fw_build_id old\n'
+                         'ath12k_pci 0002:01:00.0: fw_version 0x222 fw_build_id second\n'
+                         '[   12.000] ath12k_wifi7_pci 0001:01:00.0: fw_version 0x333 fw_build_timestamp now fw_build_id new\n'
+                         'ath12k_pci 0003:01:00.0: fw_version 0x444 fw_build_id third\n'
+                         'ath12k_pci: password=secret\n',
+                'logread': 'QCN9274 hw2.0\nath12k key=private\n',
+                'wifi7-status': '@@ devices 0\n'
+            }.items():
+                (root/command).write_text('#!/bin/sh\nprintf \'%s\' \''+content+"'\n")
+                (root/command).chmod(0o755)
+
+            def run(name):
+                source = (APP/'root/usr/libexec'/name).read_text()
+                source = source.replace('/tmp/sysinfo/board_name', str(board))
+                source = source.replace('export PATH=/usr/sbin:/usr/bin:/sbin:/bin', 'export PATH')
+                source = source.replace('/usr/libexec/wifi7-status', 'wifi7-status')
+                return subprocess.check_output(['busybox','ash','-c',source], env=env, text=True)
+
+            version = run('wifi7-firmware')
+            self.assertEqual(version.splitlines()[0], '@@ ath12k')
+            self.assertEqual(version.count('fw_version'), 3)
+            for word in ('second', 'new', 'third'):
+                self.assertIn(word, version)
+            self.assertNotRegex(version, 'old|other|secret')
+            output = run('wifi7-diagnostics')
+            self.assertIn('ath12k_pci', output)
+            self.assertIn('QCN9274 hw2.0', output)
+            self.assertNotRegex(output, 'private|secret')
+            (root/'dmesg').write_text('#!/bin/sh\nexit 1\n')
+            self.assertEqual(run('wifi7-firmware'), '@@ ath12k\n')
+
     def test_firmware_is_bounded_and_argument_rejecting(self):
         script = APP/'root/usr/libexec/wifi7-firmware'
         self.assertTrue(script.exists())

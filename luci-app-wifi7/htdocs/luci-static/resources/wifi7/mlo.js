@@ -71,7 +71,7 @@ function radioMap(radios) {
 	return result;
 }
 
-function flattenRuntime(status) {
+function flattenRuntime(status, hasMloLinks) {
 	let runtime = { sections: Object.create(null), activeMldIfnames: [] };
 
 	for (let radioName in status) {
@@ -90,7 +90,7 @@ function flattenRuntime(status) {
 			let ifname = iface.ifname || (iface.iwinfo || {}).ifname;
 			if (!up || !ifname) continue;
 
-			let mldDetected = iface.mld === true ||
+			let mldDetected = iface.mld === true || (hasMloLinks && hasMloLinks(ifname)) ||
 				(Array.isArray(iface.mld_links) && iface.mld_links.length > 1) ||
 				(Array.isArray(iface.links) && iface.links.length > 1);
 
@@ -104,14 +104,15 @@ function flattenRuntime(status) {
 	return runtime;
 }
 
-function fetchRuntime(readWireless) {
+function fetchRuntime(operation) {
+	let readWireless = operation && operation.readWireless;
 	// The parent bounds its own refresh; a direct call needs the same guard.
 	return (readWireless ? readWireless() : telemetry.guard(callWirelessDevices())).then(function(status) {
 		if (!status || typeof status != 'object' || Array.isArray(status) || !Object.keys(status).length ||
 			Object.values(status).some(radio => !radio || typeof radio.up != 'boolean' ||
 				(radio.up && !Array.isArray(radio.interfaces))))
 			throw new Error('Invalid wireless status');
-		return flattenRuntime(status);
+		return flattenRuntime(status, operation && operation.hasMloLinks);
 	}).catch(function() {
 		return { unknown: true, sections: Object.create(null), activeMldIfnames: [] };
 	});
@@ -193,7 +194,7 @@ function overview(sectionId, radiosByName, runtime) {
 
 return baseclass.extend({
 	load: function(operation) {
-		return Promise.all([ uci.load('wireless'), uci.load('network'), fetchRuntime(operation && operation.readWireless) ]);
+		return Promise.all([ uci.load('wireless'), uci.load('network'), fetchRuntime(operation) ]);
 	},
 
 	pause: function() {
@@ -603,7 +604,7 @@ return baseclass.extend({
 					return Promise.resolve();
 				if (inflight)
 					return inflight;
-				inflight = fetchRuntime(operation.readWireless).then(function(nextRuntime) {
+				inflight = fetchRuntime(operation).then(function(nextRuntime) {
 					if (!nodes.isConnected)
 						return;
 					runtime = nextRuntime;

@@ -1,0 +1,80 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-sbe1v1k-fancontrol\n"
+"PO-Revision-Date: 2026-12-21 00:00+0000\n"
+"Last-Translator: yahuisme\n"
+"Language-Team: Chinese (Simplified)\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Only system automatic is available without the matching kernel driver."
+msgstr ""
+
+msgid "Check cooling"
+msgstr ""
+
+msgid "Check the fan"
+msgstr ""
+
+msgid "Committed mode"
+msgstr ""
+
+msgid "Control mode"
+msgstr ""
+
+msgid "Quiet"
+msgstr ""
+
+msgid "Enhanced"
+msgstr ""
+
+msgid "Fan Control"
+msgstr ""
+
+msgid "Fan settings"
+msgstr ""
+
+msgid "Fan speed"
+msgstr ""
+
+msgid "Full speed"
+msgstr ""
+
+msgid "Grant access to SBE1V1K fan control"
+msgstr ""
+
+msgid "Invalid mode"
+msgstr ""
+
+msgid "Requires native kernel support"
+msgstr ""
+
+msgid "No override requested"
+msgstr ""
+
+msgid "PWM output"
+msgstr ""
+
+msgid "Read failed"
+msgstr ""
+
+msgid "SBE1V1K Fan Control"
+msgstr ""
+
+msgid "SoC temperature"
+msgstr ""
+
+msgid "System automatic"
+msgstr ""
+
+msgid "Quiet reduces the second PWM step from 72 to 54. Enhanced keeps PWM at or above 128; full speed uses 255. High-temperature protection stays active."
+msgstr ""
+
+msgid "Mode not confirmed"
+msgstr ""
+
+msgid "Mode active"
+msgstr ""

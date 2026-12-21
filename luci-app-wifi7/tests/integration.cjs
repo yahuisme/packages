@@ -7,7 +7,7 @@ const OUT=process.env.AUDIT_OUT;
 const SOURCE=fs.readFileSync(APP,'utf8'), TELEMETRY=fs.readFileSync(path.join(path.dirname(APP),'../../wifi7/telemetry.js'),'utf8'), MLO=fs.readFileSync(path.join(path.dirname(APP),'../../wifi7/mlo.js'),'utf8');
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const tick=()=>new Promise(r=>setImmediate(r));
-async function boot({readonly=false,missing=false,frequencyFailure=false,zeroPower=false,hidden=false,setup,freqlist,
+async function boot({readonly=false,missing=false,frequencyFailure=false,zeroPower=false,hidden=false,setup,freqlist,config,reply,
  firmware={code:0,stdout:'firmware version fixture'}}={}) {
  const j=new JSDOM('<!doctype html><html><head><meta charset="utf-8"></head><body><div id="maincontent"><div id="view"></div></div></body></html>',{url:'http://localhost/cgi-bin/luci/admin/network/wifi7',runScripts:'outside-only',pretendToBeVisual:true}),w=j.window;
  if(setup)setup(w);
@@ -30,12 +30,14 @@ async function boot({readonly=false,missing=false,frequencyFailure=false,zeroPow
  const initial={radio0:{'.name':'radio0','.type':'wifi-device','.index':0,band:'2g',channel:'13',country:'00',htmode:'HE20'},radio1:{'.name':'radio1','.type':'wifi-device','.index':1,band:'5g',channel:'104',country:'AU',htmode:'VENDOR_UNKNOWN'},radio2:{'.name':'radio2','.type':'wifi-device','.index':2,band:'6g',channel:'37',country:'AU',htmode:'EHT160'}};
  if(missing)delete initial.radio0.htmode;
  if(zeroPower)initial.radio0.txpower='0';
- let staged=clone(initial),committed=clone(initial);const calls=[],notifications=[],errors=[];
+ let staged=clone(config||initial),committed=clone(config||initial);const calls=[],notifications=[],errors=[];
  w.addEventListener('error',e=>errors.push(String(e.error||e.message)));
  const state={applyCode:0,generation:0,frequencyFailure};
  function stdout(){return `@@ devices 0\nInterface ap-mld\n - link ID 7 link addr aa:bb:cc:dd:ee:03\n channel 36 (5180 MHz), width: 80 MHz\n - link ID 9 link addr aa:bb:cc:dd:ee:04\n channel 37 (6135 MHz), width: 160 MHz\n@@ stations ap-mld 0\nStation aa:bb:cc:dd:ee:01 (on ap-mld)\n connected time: ${100+state.generation}\n Link 7:\n signal: -42 [-43, -44] dBm\n tx bitrate: 1200.0 MBit/s 80MHz EHT-MCS 11\n Link 9:\n tx bitrate: 2400.0 MBit/s 160MHz EHT-MCS 11\n@@ hostapd ap-mld_link7 0\nstate=DFS\nfreq=5260\nchan_util_avg=128\ncac_time_left_seconds=37\n`;}
  mods.request.post=async(url,req)=>{
   assert.equal(req.method,'call');const [,object,method,p]=req.params;calls.push({object,method,params:JSON.parse(JSON.stringify(p))});let result;
+  if(reply)result=reply(object,method,p);
+  if(result!==undefined)return {ok:true,status:200,json:()=>clone({jsonrpc:'2.0',id:req.id,result})};
   if(object==='uci') {
    if(method==='get')result=[0,{values:staged}];
    else if(method==='changes')result=[0,{changes:{}}];
