@@ -6,6 +6,7 @@
 
 'use strict';
 'require baseclass';
+'require dom';
 'require form';
 'require rpc';
 'require uci';
@@ -91,6 +92,85 @@ return baseclass.extend({
 		}
 	}),
 
+	// GridSection normally saves the shared UCI cache and resets every parent
+	// widget. Give each save its own native cursor and refresh just this grid.
+	configureGrid(grid, modalClass, setup) {
+		grid.renderMoreOptionsModal = async function(...args) {
+			await form.GridSection.prototype.renderMoreOptionsModal.apply(this, args);
+			const modal = this.getActiveModalMap()?.closest('.modal');
+			if (modal) {
+				modal.classList.add(modalClass);
+				modal.appendChild(E('style', {}, [ '#modal_overlay > .' + modalClass + ' { max-width: 100%; }' ]));
+			}
+		};
+		grid.addModalOptions = function(section, id) {
+			const map = section.map, config = map.config;
+			const save = map.save;
+			const label = section.getOption('label');
+			if (label && !uci.get(config, id, 'label')) label.forcewrite = true;
+			map.save = async function(...args) {
+				// LuCI parses siblings even if one fails validation. A fresh cursor
+				// also prevents a failed attempt from contaminating a later retry.
+				const data = new uci.constructor();
+				const row = uci.get(config, id);
+				data.state.values[config] = {};
+				if (uci.state.creates[config]?.[id])
+					data.state.creates[config] = { [id]: { ...row } };
+				else
+					data.state.values[config][id] = { ...row };
+				this.data = data;
+				try {
+					const result = await save.apply(this, args);
+					const saved = data.get(config, id);
+					if (!saved) throw new Error(_('Unable to verify the saved entry. Reload the page before retrying.'));
+					// Merge only the saved row, keeping any local parent edits/order.
+					if (uci.state.reorder[config]) saved['.index'] = row['.index'];
+					uci.state.values[config][id] = saved;
+					delete uci.state.creates[config]?.[id];
+					return result;
+				} finally {
+					this.data = uci;
+				}
+			};
+			setup?.(map, id);
+		};
+		grid.handleModalSave = async function(_modal, ev) {
+			const modal = dom.findClassInstance(this.getActiveModalMap());
+			if (!modal || modal.readonly) return;
+			try {
+				await modal.save(null, true);
+			} catch (err) {
+				// Diversion validation already reports its cross-list errors.
+				if (!setup) ui.addNotification(null, E('p', {}, [err.message]), 'error');
+				return;
+			}
+			// Keep the native row renderer, without rebuilding sibling rows or
+			// replacing their editable flags. Only the saved row needs reloading.
+			const id = modal.section;
+			const values = await this.loadChildren(id);
+			values.forEach((value, i) => this.children[i].cfgvalue(id, value));
+			const current = this.map.root.querySelector('.cbi-tblsection[id="cbi-%s-%s"]'.format(this.map.config, this.sectiontype));
+			if (!current?.isConnected || this.getActiveModalMap() !== modal.root) return;
+			const old = current.querySelector('tr[data-sid="%s"]'.format(id));
+			const table = form.GridSection.prototype.renderContents.call(this, [id], [await this.renderUCISection(id)]);
+			const row = table.querySelector('tr[data-sid]');
+			if (old) {
+				row.className = old.className;
+				dom.content(old, null);
+				old.replaceWith(row);
+			} else {
+				current.querySelector('tr.placeholder')?.remove();
+				const body = current.querySelector('tbody');
+				if (body.rows.length % 2) row.classList.replace('cbi-rowstyle-1', 'cbi-rowstyle-2');
+				body.appendChild(row);
+				current.querySelector('.cbi-section-create')?.replaceWith(table.querySelector('.cbi-section-create'));
+			}
+			dom.content(table, null);
+			dom.data(table, null);
+			return this.handleModalCancel(modal, ev, true);
+		};
+	},
+
 	// Native GridSection tabs apply only to the modal, preserving table columns.
 	configureEditor(section) {
 		section.tab('basic', _('Basic'));
@@ -106,6 +186,102 @@ return baseclass.extend({
 			option.retain = true;
 			section.tabs[tab].children.push(option);
 		}
+	},
+
+	buildProtocolOption(section, features) {
+		const node = section.sectiontype === 'node';
+		const option = section.option(form.ListValue, 'type', _('Type'));
+		const disabled = {};
+		function choice(type, label, available) {
+			if (available) option.value(type, label);
+			else disabled[type] = label;
+		}
+		if (node) option.value('direct', _('Direct'));
+		option.value('anytls', _('AnyTLS'));
+		option.value('http', _('HTTP'));
+		choice('hysteria', _('Hysteria'), features?.with_quic);
+		choice('hysteria2', _('Hysteria2'), features?.with_quic);
+		if (!node) {
+			choice('naive', _('NaïveProxy'), features?.with_quic);
+			option.value('mixed', _('Mixed'));
+		}
+		option.value('shadowsocks', _('Shadowsocks'));
+		if (node) option.value('shadowtls', _('ShadowTLS'));
+		option.value('socks', _('SOCKS'));
+		if (node) option.value('ssh', _('SSH'));
+		option.value('trojan', _('Trojan'));
+		choice('tuic', _('TUIC'), features?.with_quic);
+		if (node) choice('wireguard', _('WireGuard'), features?.with_wireguard && features.with_gvisor);
+		option.value('vless', _('VLESS'));
+		option.value('vmess', _('VMess'));
+		option.rmempty = false;
+		this.retainUnavailableChoice(option, disabled, !!features);
+	},
+
+	buildHysteriaRates(section) {
+		for (const [name, title, description] of [
+			['hysteria_down_mbps', _('Max download speed'), _('Max download speed in Mbps.')],
+			['hysteria_up_mbps', _('Max upload speed'), _('Max upload speed in Mbps.')]
+		]) {
+			const option = section.option(form.Value, name, title, description);
+			option.datatype = 'uinteger';
+			option.depends('type', 'hysteria');
+			option.depends('type', 'hysteria2');
+			option.validate = function(id, value) {
+				if (id && !value && this.section.formvalue(id, 'type') === 'hysteria')
+					return _('Expecting: %s').format(_('non-empty value'));
+				return true;
+			};
+			option.modalonly = true;
+		}
+	},
+
+	buildTuicSessionOptions(s) {
+		let o = s.option(form.Flag, 'tuic_enable_zero_rtt', _('Enable 0-RTT handshake'),
+			_('Enable 0-RTT QUIC connection handshake on the client side. This is not impacting much on the performance, as the protocol is fully multiplexed.<br/>' +
+				'Disabling this is highly recommended, as it is vulnerable to replay attacks.'));
+		o.depends('type', 'tuic');
+		o.modalonly = true;
+
+		o = s.option(form.Value, 'tuic_heartbeat', _('Heartbeat interval'),
+			_('Interval for sending heartbeat packets for keeping the connection alive (in seconds).'));
+		o.datatype = 'uinteger';
+		o.default = '10';
+		o.depends('type', 'tuic');
+		o.modalonly = true;
+	},
+
+	buildVlessVMessOptions(s) {
+		let o = s.option(form.ListValue, 'vless_flow', _('Flow'));
+		o.value('', _('None'));
+		o.value('xtls-rprx-vision');
+		o.depends('type', 'vless');
+		o.modalonly = true;
+
+		o = s.option(form.Value, 'vmess_alterid', _('Alter ID'),
+			_('Legacy protocol support (VMess MD5 Authentication) is provided for compatibility purposes only, use of alterId > 1 is not recommended.'));
+		o.datatype = 'uinteger';
+		o.depends('type', 'vmess');
+		o.modalonly = true;
+	},
+
+	buildBrutalOptions(s) {
+		let o = s.option(form.Flag, 'multiplex_brutal', _('Enable TCP Brutal'),
+			_('Enable TCP Brutal congestion control algorithm.'));
+		o.depends('multiplex', '1');
+		o.modalonly = true;
+
+		o = s.option(form.Value, 'multiplex_brutal_down', _('Download bandwidth'),
+			_('Download bandwidth in Mbps.'));
+		o.datatype = 'uinteger';
+		o.depends('multiplex_brutal', '1');
+		o.modalonly = true;
+
+		o = s.option(form.Value, 'multiplex_brutal_up', _('Upload bandwidth'),
+			_('Upload bandwidth in Mbps.'));
+		o.datatype = 'uinteger';
+		o.depends('multiplex_brutal', '1');
+		o.modalonly = true;
 	},
 
 	buildTLSVersionOptions(section) {
@@ -393,13 +569,7 @@ return baseclass.extend({
 	},
 
 	loadDefaultLabel(uciconfig, ucisection) {
-		let label = uci.get(uciconfig, ucisection, 'label');
-		if (label) {
-			return label;
-		} else {
-			uci.set(uciconfig, ucisection, 'label', ucisection);
-			return ucisection;
-		}
+		return uci.get(uciconfig, ucisection, 'label') || ucisection;
 	},
 
 	loadModalTitle(title, addtitle, uciconfig, ucisection) {
@@ -417,7 +587,7 @@ return baseclass.extend({
 			if (!v) {
 				button.disabled = true;
 				return true;
-			} else if (uci.get(uciconfig, v)) {
+			} else if ((section.sectiontype === 'node' && ['nil', 'urltest'].includes(v)) || uci.get(uciconfig, v)) {
 				button.disabled = true;
 				return _('Expecting: %s').format(_('unique UCI identifier'));
 			} else {

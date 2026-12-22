@@ -221,7 +221,7 @@ return baseclass.extend({
 		let radiosByName = radioMap(radios);
 		let inflight;
 		let refresh;
-		let map = new form.Map('wireless', null, _('Configure Wi-Fi 7 Multi-Link Operation interfaces.'));
+		let map = new form.Map('wireless', null, _('Configured MLO interfaces may be inactive. Active MLD shows running interfaces. See Connected Clients for actual client links.'));
 		map.chain('network');
 		let actionRoot;
 		operation ||= {
@@ -614,7 +614,7 @@ return baseclass.extend({
 				if (inflight)
 					return inflight;
 				inflight = fetchRuntime(operation).then(function(nextRuntime) {
-					if (!nodes.isConnected)
+					if (!nodes.isConnected || !mloActive || document.visibilityState === 'hidden')
 						return;
 					runtime = nextRuntime;
 					let oldSummary = nodes.querySelector('[data-mlo-summary-status]');

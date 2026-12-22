@@ -60,6 +60,7 @@ async function exercise(writable, available, offline = false) {
 		let frame, tick, reads = 0, removed = 0, applies = 0, fail = false;
 		// Committed state and staged selection are independent.
 		let staged = 'boost';
+		const writes = [];
 		w.requestAnimationFrame = fn => { frame = fn; };
 		m.poll.add = (fn, n) => { assert.equal(n,5); tick = fn; fn(); };
 		m.poll.remove = fn => { assert.equal(fn,tick); removed++; };
@@ -72,6 +73,7 @@ async function exercise(writable, available, offline = false) {
 			}
 			if (spec.method === 'get') return w.JSON.parse(JSON.stringify({settings:{'.name':'settings','.type':'fan',mode:staged}}));
 			if (spec.method === 'set') {
+				writes.push({...opts});
 				assert.equal(config, 'sbe1v1kfan'); assert.equal(section, 'settings');
 				assert(writable); if (fail === true) throw Error('set failed'); staged = opts.mode;
 				if (fail === 'lost') throw Error('reply lost');
@@ -83,6 +85,9 @@ async function exercise(writable, available, offline = false) {
 		if (offline) reply = null;
 		view.append(await app.render(await app.load()));
 		const select = () => view.querySelector('select');
+		const choices = () => Array.from(select().options).filter(o => !o.disabled).map(o => o.value);
+		const all = ['auto','quiet','boost','full'];
+		assert.equal(select().value,'boost','never replace a staged mode with the first option');
 		if (offline) {
 			assert(select().disabled, 'an RPC outage must not offer an implicit switch to auto');
 			reply = initial; frame(); await new Promise(setImmediate);
@@ -91,22 +96,43 @@ async function exercise(writable, available, offline = false) {
 			return;
 		}
 		assert.equal(select().disabled, !writable);
-		assert.deepEqual(Array.from(select().options, e => e.value), available ? ['auto','quiet','boost','full'] : ['auto']);
+		assert.deepEqual(choices(), available ? all : ['auto']);
 		assert.match(view.textContent,available ? /静音.*54.*增强.*128/ : /仅支持系统自动/);
 		assert.equal(view.querySelector('h2').textContent, 'SBE1V1K 风扇控制');
 		frame(); await new Promise(setImmediate); assert.equal(reads,1,'reuse a fresh status across the synchronous first poll');
 		const values = () => Array.from(view.querySelectorAll('strong'), e => e.textContent);
 		assert.deepEqual(values(), ['44.3°C','1230 RPM','36 / 255','系统自动']);
+		if (!available) {
+			m.ui.changes.apply = () => applies++;
+			await app.handleSaveApply(null,'0'); assert.equal(applies,0);
+			reply = {...initial,profile_supported:true}; await tick();
+			assert.equal(select().disabled,!writable);
+			assert.deepEqual(choices(),all); assert.equal(select().value,'boost');
+			assert.match(view.textContent,/系统自动.*静音.*54.*增强.*128.*高温保护/);
+			assert.doesNotMatch(view.textContent,/仅支持系统自动/);
+			await app.handleSave(); assert.equal(staged,'boost'); assert.deepEqual(writes,[]);
+		}
 		if (!writable) return;
+		select().value = 'full';
+		for (const capability of [null, false, undefined, true]) {
+			reply = capability === undefined ? null : {...initial,profile_supported:capability};
+			await tick(); assert.equal(select().value,'full');
+			assert.equal(select().disabled, capability == null);
+			if (capability == null) assert.doesNotMatch(view.textContent,/仅支持系统自动/);
+			if (capability !== true) { await app.handleSave(); assert.deepEqual(writes,[]); }
+		}
+		await app.handleSave(); assert.deepEqual(writes,[{mode:'full'}]);
+		select().value = 'boost'; await app.handleSave(); assert.equal(staged,'boost');
 		if (available) {
 			view.append(app.addFooter());
 			const map = m.dom.findClassInstance(view.querySelector('.cbi-map'));
 			const render = map.renderChildren;
 			let release;
-			map.renderChildren = function(...args) {
+			function holdRender(...args) {
 				map.renderChildren = render;
 				return new Promise(resolve => { release = () => resolve(render.apply(this,args)); });
-			};
+			}
+			map.renderChildren = holdRender;
 			select().value = 'full';
 			view.querySelector('.cbi-button-reset').click(); await new Promise(setImmediate); assert(release);
 			m.ui.changes.apply = () => applies++;
@@ -114,9 +140,17 @@ async function exercise(writable, available, offline = false) {
 			assert.match(doc.body.textContent,/有其他操作正在进行/);
 			release(); await new Promise(setImmediate);
 			assert.equal(staged,'boost','pending Reset must not save the old widget'); assert.equal(applies,0);
+			map.renderChildren = holdRender;
+			release = null;
+			const applying = app.handleSaveApply(null,'0'); await new Promise(setImmediate); assert(release);
+			reply = null; await tick(); release(); await applying;
+			assert.equal(applies,0,'do not apply when support becomes unknown during Save');
+			reply = initial; await tick(); assert.equal(select().value,'boost');
 		}
 		if (process.env.SBE_DOM) fs.writeFileSync(process.env.SBE_DOM, view.innerHTML);
 		reply = {mode:'boost', supported:true, pwm:128, temp:44250, rpm:1230}; await tick();
+		assert.doesNotMatch(view.textContent,/需要内核原生支持|模式已生效/);
+		reply = {...reply, profile_supported:false}; await tick();
 		assert.equal(values()[3], '增强');
 		assert.match(view.textContent,/需要内核原生支持/);
 		if (available) {
@@ -158,6 +192,7 @@ async function exercise(writable, available, offline = false) {
 		reply = null; await tick(); assert.deepEqual(values(), ['—','—','—','—']);
 		assert.equal(view.querySelector('strong').style.color, '');
 		reply = {temp:0, rpm:false, pwm:'', mode:'invalid'}; await tick(); assert.deepEqual(values(), ['0°C','—','—','—']);
+		reply = initial; await tick();
 		Object.defineProperty(doc, 'hidden', {value:true}); const before = reads; await tick(); assert.equal(reads,before);
 		const saving = app.handleSaveApply(null, '0');
 		view.remove(); await saving;
@@ -165,5 +200,5 @@ async function exercise(writable, available, offline = false) {
 		await tick(); assert.equal(removed,1);
 	} finally { w.close(); }
 }
-(async () => { await exercise(true, false); await exercise(true, true, true); await exercise(true, true); await exercise(false, true); console.log('LuCI loader, form, ACL, polling, native LMO:',Object.keys(table).length); })()
+(async () => { await exercise(true, false); await exercise(true, true, true); await exercise(true, true); await exercise(false, true); await exercise(false, false); console.log('LuCI loader, form, ACL, polling, native LMO:',Object.keys(table).length); })()
 	.catch(e => { console.error(e); process.exitCode = 1; });

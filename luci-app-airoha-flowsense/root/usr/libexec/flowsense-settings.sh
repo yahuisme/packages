@@ -23,6 +23,20 @@ settings_parse() {
 settings_json() {
     printf '{"hardware":%s,"vlan":%s,"pppoe":%s,"ap":%s,"enabled":%s,"target":"%s"}' "$settings_hardware" "$settings_vlan" "$settings_pppoe" "$settings_ap" "$settings_enabled" "$settings_target"
 }
+# Only reuse our own canonical, single-link file in a private directory.
+# BusyBox ls is available even without stat; check size too, since command
+# substitution strips trailing newlines. Unknown metadata forces a fresh write.
+settings_match() {
+    local dir=$1 file=$1/pending.json desired current meta
+    [ -f "$file" ] && [ -O "$file" ] || return 1
+    meta=$(ls -ldn "$dir") || return 1
+    [ "${meta%% *}" = drwx------ ] || return 1
+    desired=$(settings_json) || return 1
+    meta=$(ls -ldn "$file") || return 1
+    set -- $meta
+    [ "$1:$2:$5" = "-rw-------:1:${#desired}" ] &&
+        current=$(cat "$file") && [ "$current" = "$desired" ]
+}
 settings_write() {
     local tmp
     tmp=$(mktemp "$fs_settings_dir/.pending.XXXXXX") || return 1
@@ -58,18 +72,24 @@ settings_rpc() (
         else printf ',"success":true,"pending":%s}' "$pending"; fi
         exit
     fi
-    # Fixed root-owned location; reject symlinks rather than following them.
-    [ ! -L "$fs_settings_dir" ] || { settings_error storage; exit; }
-    mkdir -p "$fs_settings_dir" && chmod 700 "$fs_settings_dir" || { settings_error storage; exit; }
-    [ ! -e "$fs_settings_dir/pending.json" ] || [ -f "$fs_settings_dir/pending.json" ] || { settings_error storage; exit; }
-    [ ! -L "$fs_settings_dir/pending.json" ] || { settings_error storage; exit; }
     settings_lock || { settings_error busy; exit; }
     trap 'exit 1' HUP INT TERM
+    # Check paths and compare pending under the same lock as publication.
+    [ ! -L "$fs_settings_dir" ] && [ ! -L "$fs_settings_dir/pending.json" ] || { settings_error storage; exit; }
+    [ ! -e "$fs_settings_dir" ] || { [ -d "$fs_settings_dir" ] && [ -O "$fs_settings_dir" ]; } || { settings_error storage; exit; }
+    [ ! -e "$fs_settings_dir/pending.json" ] || [ -f "$fs_settings_dir/pending.json" ] || { settings_error storage; exit; }
     case "$1" in
         saveSettings)
             read -r input
             settings_parse "$input" || { settings_error invalid; exit; }
-            settings_write || { settings_error storage; exit; }
+            # An empty checkpoint still matters if there's a previous record.
+            if [ ! -f "$fs_settings_dir/pending.json" ] &&
+               [ "$settings_hardware:$settings_vlan:$settings_pppoe:$settings_ap:$settings_enabled" = '-1:-1:-1:-1:-1' ]; then
+                printf '{"success":true}'; exit
+            fi
+            if ! settings_match "$fs_settings_dir"; then
+                mkdir -p "$fs_settings_dir" && chmod 700 "$fs_settings_dir" && settings_write || { settings_error storage; exit; }
+            fi
             printf '{"success":true}';;
         applySettings)
             read -r input
@@ -83,6 +103,7 @@ settings_rpc() (
                 [ -f "$fs_settings_dir/pending.json" ] || { settings_error busy; exit; }
             fi
             [ -f "$fs_settings_dir/pending.json" ] || { printf '{"success":true,"acceleration":"unchanged","monitor":"unchanged"}'; exit; }
+            chmod 700 "$fs_settings_dir" || { settings_error storage; exit; }
             input=$(cat "$fs_settings_dir/pending.json") || { settings_error storage; exit; }
             settings_parse "$input" || { settings_error invalid; exit; }
             # Match the browser's verified save under this same operation lock.

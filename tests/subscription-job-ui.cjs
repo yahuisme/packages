@@ -18,9 +18,10 @@ async function initialSave(fail) {
  const h = await pageBoot('node');
  try {
   h.w.setTimeout = fn => setTimeout(fn, 0);
-  const host = h.root().parentElement;
-  host.append(h.app.addFooter());
-  const footer = host.querySelector('.cbi-page-actions');
+  const footers = h.root().closest('#view').querySelectorAll('.cbi-page-actions');
+  assert.equal(footers.length, 1, 'use the unique native page footer');
+  const footer = footers[0];
+  assert(footer.querySelector('.hp-bulk-latency-test'), 'the list action shares the native footer');
   const post = h.mods.request.post;
   let releaseStatus, releaseWrite, releaseLoad, releaseApply, sent, applied = false, starts = 0;
   h.mods.fs.exec = async (_path, args) => {
@@ -69,6 +70,7 @@ async function initialSave(fail) {
   releaseWrite();
   if (fail) {
    await pending;
+   assert(writeLocked, 'failed write must lock both the map and its real footer');
    assert.equal(userAgent(h), draft, 'failed write did not redraw the form');
    assert.equal(draft.value, sent);
    assert(!locked(draft) && !locked(footer), 'failed write releases the controls');

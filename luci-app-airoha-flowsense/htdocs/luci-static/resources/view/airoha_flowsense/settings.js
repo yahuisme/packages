@@ -51,6 +51,7 @@ return view.extend({
 	render: function(initial) {
 		var self = this, saved = Array.isArray(initial) ? initial[0] : null;
 		var baseline = saved && saved.success === true ? saved.pending : null;
+		var hasPending = !!baseline;
 		var settingsReady = !!(saved && saved.success === true), monitorState = null;
 		var initialAcceleration = Array.isArray(initial) ? initial[1] : null;
 		initial = Array.isArray(initial) ? initial[0] : initial;
@@ -168,6 +169,7 @@ return view.extend({
 					if (footer && footer.classList.contains('cbi-page-actions')) footer.replaceWith(self.addFooter());
 				}
 				baseline = ready ? remaining(data[0].pending) : null;
+				hasPending = ready && !!data[0].pending;
 				paint(data[0]); paintAcceleration(data[1], false);
 				if (!ready || !monitorState || !accelerationReadable())
 					warnRead(data[0]);
@@ -202,6 +204,11 @@ return view.extend({
 				enabled.checked !== monitorState.enabled || enabled.checked && monitorDirty.enabled);
 			desired.target = monitorChanged ? target.value.trim() : '';
 			desired.enabled = monitorChanged ? +enabled.checked : -1;
+			// A checkpoint can still need cleanup even when remaining() hid its applied groups.
+			if (!hasPending && !monitorChanged && values.every(function(value) { return value === -1; })) {
+				ui.addNotification(null, E('p', {}, _('No changes to save or apply.')), 'info');
+				return Promise.resolve();
+			}
 			var failureMessage = settingsError(), previousCompletion = completed;
 			function fail(message) { failureMessage = message; throw new Error(message); }
 			accelerationSaving = true; lockAcceleration();
@@ -223,7 +230,7 @@ return view.extend({
 				if (!result || result.success !== true || !result.pending || !Object.keys(desired).every(function(key) { return result.pending[key] === desired[key]; }))
 					fail(result && result.error ? settingsError(result.error) : _('Unable to verify saved settings.'));
 				settingsReady = true;
-				baseline = result.pending; monitorDirty = {}; accelerationDirty = {};
+				baseline = result.pending; hasPending = true; monitorDirty = {}; accelerationDirty = {};
 				if (!apply) { ui.addNotification(null, E('p', {}, _('Settings saved; not yet applied.')), 'info'); return; }
 				if (!root.isConnected || !L.hasViewPermission()) fail(_('Unable to save settings.'));
 				settingsReady = false;
@@ -239,6 +246,7 @@ return view.extend({
 						// Don't let another click replace a pending record we could not read.
 						settingsReady = !!(data[1] && data[1].success === true);
 						baseline = settingsReady ? remaining(data[1].pending) : null;
+						hasPending = settingsReady && !!data[1].pending;
 						// Losing an unedited control also needs a read-only recovery action.
 						var previouslyEditable = accelerationKeys.filter(editable);
 						paintAcceleration(data[0], true); paint(data[1]);

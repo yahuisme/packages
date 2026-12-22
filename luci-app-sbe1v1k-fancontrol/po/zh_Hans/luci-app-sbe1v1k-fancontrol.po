@@ -73,8 +73,11 @@ msgstr "SoC 温度"
 msgid "System automatic"
 msgstr "系统自动"
 
-msgid "Quiet reduces the second PWM step from 72 to 54. Enhanced keeps PWM at or above 128; full speed uses 255. High-temperature protection stays active."
-msgstr "静音仅将第二档 PWM 从 72 降至 54，增强不低于 128，全速为 255。高温保护始终启用。"
+msgid "Mode support unknown. Retrying…"
+msgstr "暂时无法确认可用模式，正在重试…"
+
+msgid "System automatic follows the kernel. Quiet lowers the second PWM step from 72 to 54, enhanced sets a minimum of 128, and full speed uses 255. High-temperature protection stays active."
+msgstr "系统自动由内核原生调速。静音仅将第二档 PWM 从 72 降至 54，增强不低于 128，全速为 255。各模式均保留高温保护。"
 
 msgid "Mode not confirmed"
 msgstr "模式未确认生效"

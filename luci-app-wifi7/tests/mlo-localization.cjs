@@ -59,7 +59,7 @@ const source=fs.readFileSync(path.join(app,'htdocs/luci-static/resources/wifi7/m
   let x=await boot();
   try {
    for(const [key,value]of Object.entries(catalog))assert.equal(x.w._(key),value,'native translation lookup: '+key);
-   assert(x.node.textContent.includes('配置 Wi-Fi 7 多链路操作接口。'));
+   assert(x.node.textContent.includes('配置 MLO 接口不代表接口已运行。活跃 MLD 表示接口正在运行，客户端的实际链路请查看“已连接客户端”。'));
    assert(x.node.textContent.includes('添加 MLO'));
    assert(x.node.textContent.includes('信道 36'));
    await x.map.children[0].renderMoreOptionsModal('test');

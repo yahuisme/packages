@@ -122,8 +122,14 @@ get_overview() {
     printf '{"timestamp":%s,"uptime":%s' "$now" "$uptime"
     # Keep the full response for existing RPC callers; Status needs only telemetry.
     if [ "${1:-}" != telemetry ]; then printf ',"monitor":'; get_monitor; fi
-    printf ',"jitter":'
-    get_jitter "$now"; printf ',"interfaces":'; get_interfaces; printf '}'
+    if [ "${1:-}" = telemetry ] && [ -f /var/run/npu-jitter.json.disabled ]; then
+        printf ',"probe_state":"disabled","jitter":null'
+    elif [ "${1:-}" = telemetry ] && [ "$now" != null ] && [ ! -e /var/run/npu-jitter.json ]; then
+        printf ',"probe_state":"no_sample","jitter":null'
+    else
+        printf ',"jitter":'; get_jitter "$now"
+    fi
+    printf ',"interfaces":'; get_interfaces; printf '}'
 }
 
 # The public legacy setter and staged Apply serialize the complete transaction.
@@ -263,14 +269,18 @@ set_monitor_locked() {
 
 boolean() { case "$1" in 1) printf true;; 0) printf false;; *) printf null;; esac; }
 case "$1:$2" in
-    list:) printf '{"getOverview":{},"getTelemetry":{},"getSettings":{},"saveSettings":{"hardware":"int","vlan":"int","pppoe":"int","ap":"int","target":"str","enabled":"int"},"applySettings":{"expected":"str"},"getAcceleration":{},"setAcceleration":{"hardware":"int","vlan":"int","pppoe":"int","ap":"int"},"setMonitor":{"target":"str","enabled":"int"}}';;
+    list:) printf '{"getOverview":{},"getTelemetry":{},"getSettings":{},"saveSettings":{"hardware":"int","vlan":"int","pppoe":"int","ap":"int","target":"str","enabled":"int"},"applySettings":{"expected":"str"},"getAcceleration":{},"getAccelerationStatus":{},"setAcceleration":{"hardware":"int","vlan":"int","pppoe":"int","ap":"int"},"setMonitor":{"target":"str","enabled":"int"}}';;
     call:getSettings|call:saveSettings|call:applySettings)
         . /usr/libexec/flowsense-acceleration.sh
         . /usr/libexec/flowsense-settings.sh
         settings_rpc "$2";;
-    call:getAcceleration|call:setAcceleration)
+    call:getAcceleration|call:getAccelerationStatus|call:setAcceleration)
         . /usr/libexec/flowsense-acceleration.sh
-        case "$2" in getAcceleration) get_acceleration;; *) set_acceleration;; esac;;
+        case "$2" in
+            getAcceleration) get_acceleration;;
+            getAccelerationStatus) get_acceleration status;;
+            setAcceleration) set_acceleration;;
+        esac;;
     call:getOverview) get_overview;; call:getTelemetry) get_overview telemetry;;
     call:setMonitor) set_monitor;; *) printf '{"error":"Invalid method"}'; exit 1;;
 esac

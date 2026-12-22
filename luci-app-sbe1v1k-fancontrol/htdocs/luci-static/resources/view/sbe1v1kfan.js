@@ -19,7 +19,7 @@ function color(t) {
 	return 'var(--danger,var(--error-color-high,#b91c1c))';
 }
 
-function dashboard(initial, sampled, recover) {
+function dashboard(initial, sampled, configure) {
 	const cards = [_('SoC temperature'), _('Fan speed'), _('PWM output'), _('Committed mode')].map(title =>
 		E('div', {}, [ E('span', {}, title), E('strong'), E('span') ]));
 	const box = E('div', { 'class': 'sbe-fan' }, cards);
@@ -47,7 +47,8 @@ function dashboard(initial, sampled, recover) {
 		}
 		set(1, rpm == null ? '—' : rpm + ' RPM', rpm === 0 ? _('Check the fan') : 'pwm-fan');
 		set(2, pwm == null ? '—' : pwm + ' / 255', pwm == null ? '—' : Math.round(pwm * 100 / 255) + '%');
-		let hint = !mode ? _('Read failed') : !s.profile_supported && s.mode !== 'auto' ? _('Requires native kernel support') :
+		let hint = !mode ? _('Read failed') : typeof s.profile_supported !== 'boolean' ? _('Mode not confirmed') :
+			s.profile_supported === false && s.mode !== 'auto' ? _('Requires native kernel support') :
 			s.pending || s.fault ? _('Mode not confirmed') : s.mode === 'auto' ? _('No override requested') :
 			_('Mode active');
 		if (mode && (!s.supported || s.fault)) hint += ' · ' + _('Check cooling');
@@ -56,16 +57,13 @@ function dashboard(initial, sampled, recover) {
 	let busy = false, mounting = true;
 	async function update() {
 		if (!box.isConnected) return poll.remove(update);
-		if (busy || document.hidden || (mounting && initial && performance.now() - sampled < 5000)) return;
+		if (busy || document.hidden || (mounting && typeof initial?.profile_supported === 'boolean' && performance.now() - sampled < 5000)) return;
 		busy = true;
 		try {
 			const reply = await status().catch(() => null);
 			if (!box.isConnected) return;
 			draw(reply || {});
-			if (reply && recover) {
-				await recover(reply);
-				recover = null;
-			}
+			configure(reply);
 		} finally {
 			busy = false;
 		}
@@ -89,14 +87,19 @@ return view.extend({
 	async action(kind, checked) {
 		const map = this.map;
 		if (map.readonly || !map.root.isConnected || !L.hasViewPermission()) return;
-		if (this.busy || !this.ready)
-			return ui.addNotification(null, E('p', {}, this.busy ? _('Another operation is in progress. Retry later.') : _('Read failed')), 'warning');
+		const warn = message => ui.addNotification(null, E('p', {}, message), 'warning');
+		if (this.busy) return warn(_('Another operation is in progress. Retry later.'));
 		this.busy = true;
 		try {
 			if (kind === 'reset') return await map.reset();
+			const error = map.modeError();
+			if (error) return warn(error);
 			await map.save();
-			if (kind === 'apply' && this.map === map && map.root.isConnected && !map.readonly && L.hasViewPermission())
+			if (kind === 'apply' && this.map === map && map.root.isConnected && !map.readonly && L.hasViewPermission()) {
+				const changed = map.modeError();
+				if (changed) return warn(changed);
 				ui.changes.apply(checked);
+			}
 		} finally {
 			this.busy = false;
 		}
@@ -110,22 +113,38 @@ return view.extend({
 		const section = map.section(form.NamedSection, 'settings', 'fan', _('Fan settings'));
 		const mode = section.option(form.ListValue, 'mode', _('Control mode'));
 		mode.rmempty = false;
-		mode.value('auto', modes.auto);
-		function configure(reply) {
-			mode.readonly = reply ? null : true;
-			const available = reply?.profile_supported === true;
-			mode.description = !reply ? _('Read failed') : available ?
-				_('Quiet reduces the second PWM step from 72 to 54. Enhanced keeps PWM at or above 128; full speed uses 255. High-temperature protection stays active.') :
-				_('Only system automatic is available without the matching kernel driver.');
-			if (available) {
-				mode.value('quiet', modes.quiet);
-				mode.value('boost', modes.boost);
-				mode.value('full', modes.full);
+		for (const key in modes) mode.value(key, modes[key]);
+		let available;
+		mode.validate = (sid, value) => (Object.hasOwn(modes, value) && (available || value === 'auto')) || _('Invalid mode');
+		map.modeError = () => available == null ? _('Read failed') :
+			!available && mode.formvalue('settings') !== 'auto' && _('Requires native kernel support');
+		// Preserve the native selection and any unsaved draft. Only Save/Reset
+		// may replace the form controls; polling just updates their availability.
+		function syncMode() {
+			const select = map.root.querySelector('select');
+			if (!select) return;
+			select.disabled = available == null || map.readonly || !L.hasViewPermission();
+			for (const option of select.options) {
+				option.disabled = !available && option.value !== 'auto';
+				option.hidden = option.disabled && !option.selected;
 			}
-			mode.validate = (sid, value) => (value === 'auto' || (available && Object.hasOwn(modes, value))) || _('Invalid mode');
+			map.root.querySelector('.cbi-value-description').textContent = mode.description;
+		}
+		function configure(reply) {
+			const next = typeof reply?.profile_supported === 'boolean' ? reply.profile_supported : null;
+			if (next === available) return;
+			available = next;
+			mode.description = available == null ? _('Mode support unknown. Retrying…') : available ?
+				_('System automatic follows the kernel. Quiet lowers the second PWM step from 72 to 54, enhanced sets a minimum of 128, and full speed uses 255. High-temperature protection stays active.') :
+				_('Only system automatic is available without the matching kernel driver.');
+			if (map.root) syncMode();
 		}
 		configure(initial);
-		this.ready = !!initial;
+		map.renderContents = async function() {
+			const node = await form.Map.prototype.renderContents.call(this);
+			syncMode();
+			return node;
+		};
 		// A failed set may have reached rpcd. Reload this session's baseline
 		// before comparing the next selection, without discarding the widget.
 		let reload = false;
@@ -145,13 +164,8 @@ return view.extend({
 			await form.Map.prototype.save.apply(this, args);
 			reload = false;
 		};
-		const recover = async reply => {
-			configure(reply);
-			await map.renderContents();
-			this.ready = true;
-		};
 		return map.render().then(node => E('div', {}, [
-			E('h2', {}, _('SBE1V1K Fan Control')), ...dashboard(initial, sampled, initial ? null : recover), node
+			E('h2', {}, _('SBE1V1K Fan Control')), ...dashboard(initial, sampled, configure), node
 		]));
 	}
 });

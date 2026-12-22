@@ -73,7 +73,10 @@ msgstr ""
 msgid "System automatic"
 msgstr ""
 
-msgid "Quiet reduces the second PWM step from 72 to 54. Enhanced keeps PWM at or above 128; full speed uses 255. High-temperature protection stays active."
+msgid "Mode support unknown. Retrying…"
+msgstr ""
+
+msgid "System automatic follows the kernel. Quiet lowers the second PWM step from 72 to 54, enhanced sets a minimum of 128, and full speed uses 255. High-temperature protection stays active."
 msgstr ""
 
 msgid "Mode not confirmed"

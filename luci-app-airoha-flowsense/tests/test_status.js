@@ -8,6 +8,24 @@ src+=`(async()=>{
 async function refresh(){polls.get(5)();await settle();}
 await settle();await settle();const root=w.document.querySelector('.flowsense-dashboard');assert(root);assert.equal(root.querySelectorAll('h2').length,1);assert.equal(root.querySelector('h2').textContent,'Airoha FlowSense');assert(root.querySelector('h2 + .cbi-map-descr'));assert.equal(w.document.querySelectorAll('.cbi-page-actions').length,0);assert.equal(root.querySelectorAll('input,select,button,details').length,0);assert.equal(count('getSettings'),0);
 assert.deepEqual([...root.querySelectorAll('.flowsense-acceleration-state')].map(n=>n.textContent),['Enabled','Not enabled','Unknown','Unknown']);assert.equal(root.querySelectorAll('.flowsense-active').length,1);
+const counts=()=>[...root.querySelectorAll('.flowsense-summary .flowsense-sub')].slice(0,2).map(n=>n.textContent);
+assert.deepEqual(counts(),Array(2).fill('Valid ports / total: 0 / 1'));
+assert.equal(root.querySelector('.flowsense-value').textContent,'Not yet sampled');
+const quality=()=>root.querySelector('.flowsense-card:last-child');
+const details=()=>[...root.querySelectorAll('.flowsense-section:not(.flowsense-acceleration) .cbi-value-field')].map(n=>n.textContent);
+sample.jitter={target:'test.example',last_ping:12,deviation:3,loss:10,samples:10,received:9};await refresh();
+assert.equal(quality().querySelector('.flowsense-value').textContent,'12 ms');
+assert.equal(quality().querySelector('.flowsense-sub').textContent,'Loss: 10%');
+assert.deepEqual(details(),['test.example','9 / 10','3 ms'],'details must not repeat RTT or packet loss');
+sample.jitter.last_ping=null;await refresh();
+assert.equal(quality().querySelector('.flowsense-value').textContent,'Probe failed');
+assert.equal(quality().querySelector('.flowsense-sub').textContent,'Loss: 10%');
+sample.jitter=null;
+for(const [state,label] of [['disabled','Probe disabled'],['no_sample','Not yet sampled'],[null,'Probe data unavailable']]) {
+ sample.probe_state=state;await refresh();assert(quality().textContent.includes(label));
+ assert.deepEqual(details(),['—','—','—']);
+}
+assert(count('getAccelerationStatus')>0);assert.equal(count('getAcceleration'),0);
 function assertDots(){const states=[...root.querySelectorAll('.flowsense-acceleration-state')];assert.equal(states.length,4);for(const state of states){const dot=state.querySelector('.flowsense-acceleration-dot');assert(dot);assert.equal(dot.getAttribute('aria-hidden'),'true');assert.equal(dot.textContent,'');assert.equal(state.children.length,2);assert.equal(w.getComputedStyle(dot).backgroundColor,w.getComputedStyle(state).color);assert.equal(w.getComputedStyle(dot).width,'6px');assert.equal(w.getComputedStyle(state).gap,'8px');}}
 const accelerationRoot=root.querySelector('.flowsense-acceleration');
 const retainedAcceleration=[...accelerationRoot.querySelectorAll('*')];
@@ -30,6 +48,7 @@ sample.interfaces[0].ifindex=4;sample.interfaces[0].stats.rx_bytes=100001000;sam
 assert.equal(rateText(),'— / —','same-name recreated interface needs a fresh baseline');assert.deepEqual(totals(),['—','—']);
 sample.interfaces[0].stats.rx_bytes+=625000;sample.interfaces[0].stats.tx_bytes+=1250000;sample.uptime=120;await refresh();
 assert.equal(rateText(),'1 Mbit/s / 2 Mbit/s');assert.deepEqual(totals(),['1 Mbit/s','2 Mbit/s']);
+assert.deepEqual(counts(),Array(2).fill('Valid ports / total: 1 / 1'));
 // Identical output must not rebuild the port rows or rewrite their cells.
 const portRows=[...root.querySelectorAll('.flowsense-port')],portCells=[...root.querySelectorAll('.flowsense-port-metric dd')],portMutations=[];
 const portObserver=new w.MutationObserver(records=>portMutations.push(...records));
@@ -56,7 +75,10 @@ sample.uptime=165;sample.interfaces[0].stats.rx_bytes+=625000;await refresh();
 assert.equal(rateText(),'1 Mbit/s / 0 Mbit/s');
 sample.uptime=170;sample.interfaces[0].stats.rx_bytes+=78750;sample.interfaces[0].stats.tx_bytes+=775000;await refresh();
 assert.equal(rateText(),'0.13 Mbit/s / 1.2 Mbit/s','fractional rates retain their existing rounding');assert.deepEqual(totals(),['0.13 Mbit/s','1.2 Mbit/s']);
-const counts=()=>[...root.querySelectorAll('.flowsense-summary .flowsense-sub')].slice(0,2).map(n=>n.textContent);
+sample.interfaces[0].stats.tx_bytes=null;sample.uptime+=5;await refresh();
+assert.deepEqual(totals(),['0 Mbit/s','—']);
+assert.deepEqual(counts(),['Valid ports / total: 1 / 1','Valid ports / total: 0 / 1']);
+sample.interfaces[0].stats.tx_bytes=0;
 const knownPorts=sample.interfaces;
 sample.interfaces=null;await refresh();
 assert.deepEqual(totals(),['—','—']);
@@ -68,7 +90,7 @@ sample.interfaces=knownPorts;sample.uptime+=5;await refresh();
 assert.equal(rateText(),'— / —','first valid inventory establishes a fresh baseline');
 assert.equal(root.querySelector('.flowsense-port'),portRows[0]);
 sample.interfaces=[];await refresh();
-assert.deepEqual(counts(),['0 / 0','0 / 0'],'a confirmed empty inventory still reports zero ports');
+assert.deepEqual(counts(),Array(2).fill('Valid ports / total: 0 / 0'),'a confirmed empty inventory still reports zero ports');
 sample.interfaces=knownPorts;await refresh();
 const message=root.querySelector('.flowsense-status-message'), messageMutations=[];
 const messageObserver=new w.MutationObserver(records=>messageMutations.push(...records));

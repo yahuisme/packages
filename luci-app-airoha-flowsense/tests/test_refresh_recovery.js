@@ -52,12 +52,10 @@ source+=`(async()=>{
   assert(!input('target').disabled);assert.equal(input('target').value,fault+'-refresh.example');
   assert(!input('hardware').disabled);
   assert.equal(notification.textContent,w._('Current state refreshed.'),'recovery must not leave a stale refresh-failed notice as the last result');
-  let nextDesired;
-  mods.request.post=async(url,req)=>{if(!Array.isArray(req)&&req.params[2]==='applySettings')nextDesired=JSON.parse(req.params[3].expected);return originalPost(url,req);};
+  const afterRecovery=calls.length;
   await mods.app.handleSaveApply();
-  assert.deepEqual(nextDesired,{hardware:-1,vlan:-1,pppoe:-1,ap:-1,target:'',enabled:-1},'completed groups must not be reapplied');
-  mods.request.post=originalPost;
-  assert.equal(notification.textContent,w._('Settings saved and applied.'));
+  assert.deepEqual(calls.slice(afterRecovery),[],'completed groups must not be staged or applied again');
+  assert.equal(notification.textContent,w._('No changes to save or apply.'));
   if(!process.env.MONITOR_RPC)assert.equal(staged,null);
   cases++;
  }

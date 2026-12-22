@@ -13,6 +13,11 @@ source+=`(async()=>{
  const action=name=>w.document.querySelector('.cbi-page-actions .cbi-button-'+name);
  assert.equal(count('getOverview') + count('getTelemetry'),0,'Settings must not request uptime, jitter or interfaces');
  assert.equal(count('getSettings'),1);assert.equal(count('getAcceleration'),1);
+ const initialCalls=calls.length;
+ await mods.app.handleSave();await mods.app.handleSaveApply();
+ assert.deepEqual(calls.slice(initialCalls),[],'untouched form with no pending settings must not write or apply');
+ assert.equal(notification.textContent,w._('No changes to save or apply.'));
+ assert.equal(staged,null);
  assert.equal(input('target').value,'example.com');
  edit('saved.example');let before=calls.length;await mods.app.handleSave();
  assert.deepEqual(calls.slice(before),['saveSettings','getSettings']);

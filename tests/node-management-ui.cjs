@@ -1,7 +1,7 @@
 // Native management actions and server conditional settings, private RPC only.
 const assert = require('assert/strict');
 process.env.PACKAGES_ROOT = require('path').resolve(__dirname, '..');
-const { pageBoot } = require('./helpers/test_page_lifecycle.cjs');
+const { pageBoot, tick } = require('./helpers/test_page_lifecycle.cjs');
 const { walk, FEATURES } = require('./homeproxy-editor-parity.cjs');
 const watchdog = setTimeout(() => { console.error('FAIL management paths stalled'); process.exit(1); }, 60000);
 async function until(p) { const end = performance.now()+3000; while (!p() && performance.now()<end) await new Promise(r=>setTimeout(r,1)); assert(p(),'native action settled'); }
@@ -13,16 +13,56 @@ async function until(p) { const end = performance.now()+3000; while (!p() && per
    h.map = h.mods.dom.findClassInstance(h.root());
    const grid = walk(h.map).find(o=>o.option==='type' && o.section.sectiontype===name).section;
    const persisted=JSON.parse(JSON.stringify(Object.fromEntries(h.mods.uci.sections('homeproxy').map(s=>[s['.name'],s]))));
-   const post=h.mods.request.post;
+   const post=h.mods.request.post;let rejectedWrites=0;
    h.mods.request.post=async(url,req)=>{
     const [,object,method,p]=req.params;let value;
     if(object==='uci'&&method==='get')value={values:persisted};
-    else if(object==='uci'&&method==='set'){Object.assign(persisted[p.section],p.values);value={};}
+    else if(object==='uci'&&method==='set'){
+     if(p.values.label==='RPC rejection'){rejectedWrites++;throw Error('injected write failure');}
+     Object.assign(persisted[p.section],p.values);value={};
+    }
     else if(object==='uci'&&method==='add'){persisted[p.name]={'.name':p.name,'.type':p.type,...p.values};value={section:p.name};}
     else if(object==='uci'&&method==='delete'){if(p.options)for(const k of p.options)delete persisted[p.section][k];else delete persisted[p.section];value={};}
     else return post(url,req);
     return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,value]}))};
    };
+   const id=name==='node'?'n1':'s1',original=persisted[id].label;
+   const open=async(label,port)=>{
+    await grid.renderMoreOptionsModal(id);
+    const modal=h.mods.dom.findClassInstance(grid.getActiveModalMap());
+    for(const [key,value] of Object.entries({label,port})) {
+     const field=walk(modal).find(o=>o.option===key);
+     field.getUIElement(id).setValue(value);field.triggerValidation(id);
+    }
+    return modal;
+   };
+   const invalid=await open('Discard me','70000');
+   await grid.handleModalSave(invalid,{});
+   assert(grid.getActiveModalMap(),'invalid port keeps the native editor open');
+   await grid.handleModalCancel(invalid,{});
+   assert.equal(h.mods.uci.get('homeproxy',id,'label'),original,'invalid sibling must not leak to UCI on Dismiss');
+   const rejected=await open('RPC rejection','1082');
+   await grid.handleModalSave(rejected,{});
+   assert.equal(rejectedWrites,1);assert(grid.getActiveModalMap());
+   await grid.handleModalCancel(rejected,{});
+   assert.equal(h.mods.uci.get('homeproxy',id,'label'),original,'failed UCI set must discard local row writes');
+   await h.map.save(null,true);
+   assert.equal(rejectedWrites,1,'parent Save cannot replay failed writes');
+   assert.equal(persisted[id].label,original,'parent Save never revives cancelled changes');
+   const [parent,key,value]=name==='node'?['subscription','user_agent','my draft']:['server','enabled','1'];
+   const draft=h.map.lookupOption(key,parent)[0];
+   const widget=draft.getUIElement(parent);widget.setValue(value);draft.triggerValidation(parent);
+   h.mods.uci.set('homeproxy','config','pending','unrelated');
+   await grid.handleModalSave(await open('Editor saved','1081'),{});
+   assert(!grid.getActiveModalMap());
+   assert.equal(persisted[id].label,'Editor saved');
+   assert(h.root().querySelector(`[data-sid="${id}"]`).textContent.includes('Editor saved'));
+   assert.equal(draft.getUIElement(parent),widget,'modal Save must not redraw unrelated controls');
+   assert.equal(draft.formvalue(parent),value);
+   assert.notEqual(persisted[parent][key],value,'modal Save must not submit the parent form');
+   assert.equal(persisted.config.pending,undefined,'unrelated UCI draft is not part of the dialog');
+   await h.map.save(null,true);
+   assert.equal(persisted[parent][key],value);assert.equal(persisted.config.pending,'unrelated');
    const create = h.root().querySelector('.cbi-section-create-name');
    assert(create,'native add identifier');
    create.value = 'cancelled'; create.dispatchEvent(new h.w.Event('keyup',{bubbles:true}));
@@ -46,7 +86,7 @@ async function until(p) { const end = performance.now()+3000; while (!p() && per
    const remove=h.root().querySelector('[data-sid="'+sid+'"] .cbi-button-remove');
    assert(remove); remove.click(); await until(()=>!h.mods.uci.get('homeproxy',sid));
    await until(()=>!h.root().querySelector('[data-sid="'+sid+'"]'));
-   console.log('PASS '+name+' native Add/Save persists and reloads grouped editor, Cancel discards new section, Remove refreshes grid');
+   console.log('PASS '+name+' validation/RPC failure→Dismiss, parent drafts isolated, native Add/Save persists and reloads grouped editor, Cancel discards new section, Remove refreshes grid');
   } finally {h.w.close();}
  }
  const multi=await pageBoot('node');
@@ -59,11 +99,11 @@ async function until(p) { const end = performance.now()+3000; while (!p() && per
    for(const [key,value] of Object.entries({type:'socks',address:'example.invalid',port:'1080',label:'Subscribed '+i,grouphash:hash}))multi.mods.uci.set('homeproxy',id,key,value);
   }
   await multi.map.load();await multi.map.reset();
-  const choose=value=>{const select=multi.root().querySelector('.hp-node-source select');select.value=value;select.dispatchEvent(new multi.w.Event('change',{bubbles:true}));};
+  const choose=async value=>{const select=multi.root().querySelector('.hp-node-source select');select.value=value;select.dispatchEvent(new multi.w.Event('change',{bubbles:true}));await tick();};
   const visible=()=>[...multi.root().querySelectorAll('.hp-node-list [data-sid]')].filter(row=>row.style.display!=='none').map(row=>row.dataset.sid);
   assert.equal(multi.root().querySelectorAll('.hp-node-source option').length,3,'manual plus each subscription, no all-source choice');
-  choose(hashes[0]);assert.deepEqual(visible(),['multi0']);
-  choose(hashes[1]);assert.deepEqual(visible(),['multi1']);
+  await choose(hashes[0]);assert.deepEqual(visible(),['multi0']);
+  await choose(hashes[1]);assert.deepEqual(visible(),['multi1']);
   const grid=walk(multi.map).find(o=>o.option==='type').section;
   await grid.renderMoreOptionsModal('multi1');
   const modal=multi.mods.dom.findClassInstance(grid.getActiveModalMap()), label=walk(modal).find(o=>o.option==='label');
@@ -71,7 +111,7 @@ async function until(p) { const end = performance.now()+3000; while (!p() && per
   multi.mods.ui.hideModal();await multi.map.load();await multi.map.reset();
   assert.equal(multi.root().querySelector('.hp-node-source select').value,hashes[1]);
   assert.equal(multi.mods.uci.get('homeproxy','multi1','label'),'Edited subscribed');
-  choose('');assert.deepEqual(visible(),['n1']);
+  await choose('');assert.deepEqual(visible(),['n1']);
   console.log('PASS multiple subscriptions separate filtering, subscribed modal edit/reset retains selected source, manual fallback');
  } finally {multi.w.close();}
  const h = await pageBoot('server');

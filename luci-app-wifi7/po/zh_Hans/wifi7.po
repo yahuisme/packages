@@ -91,8 +91,8 @@ msgstr "无法获取客户端数据"
 msgid "Configuration applied. Runtime status will refresh."
 msgstr "配置已应用，运行状态将自动刷新"
 
-msgid "Configure Wi-Fi 7 Multi-Link Operation interfaces."
-msgstr "配置 Wi-Fi 7 多链路操作接口。"
+msgid "Configured MLO interfaces may be inactive. Active MLD shows running interfaces. See Connected Clients for actual client links."
+msgstr "配置 MLO 接口不代表接口已运行。活跃 MLD 表示接口正在运行，客户端的实际链路请查看“已连接客户端”。"
 
 msgid "Connected Clients"
 msgstr "已连接客户端"

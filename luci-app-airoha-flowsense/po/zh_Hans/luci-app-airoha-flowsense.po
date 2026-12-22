@@ -74,8 +74,26 @@ msgstr "链路质量"
 msgid "Loss"
 msgstr "丢包"
 
-msgid "Network Quality"
-msgstr "链路网络质量"
+msgid "No changes to save or apply."
+msgstr "没有需要保存或应用的更改。"
+
+msgid "Not yet sampled"
+msgstr "尚未采样"
+
+msgid "Probe disabled"
+msgstr "探测已关闭"
+
+msgid "Probe failed"
+msgstr "本次探测失败"
+
+msgid "Probe target"
+msgstr "探测目标"
+
+msgid "Replies / probes"
+msgstr "收到应答 / 探测次数"
+
+msgid "Valid ports / total:"
+msgstr "有效端口 / 总数："
 
 msgid "Not enabled"
 msgstr "未开启"
@@ -166,9 +184,6 @@ msgstr "探测配置已保存，但无法确认服务状态。请检查服务后
 
 msgid "Waiting for data"
 msgstr "等待数据"
-
-msgid "Window packet loss"
-msgstr "采样窗口丢包率"
 
 msgid "There are pending configuration changes. Apply or revert them before retrying."
 msgstr "存在尚未处理的配置更改，请先应用或撤销这些更改后重试"

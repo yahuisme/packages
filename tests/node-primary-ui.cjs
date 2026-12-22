@@ -20,7 +20,7 @@ const {walk}=require('./homeproxy-editor-parity.cjs');
   };
   await h.map.load();await h.map.reset();
   const source=()=>h.root().querySelector('.hp-node-source select');
-  source().value=hash;source().dispatchEvent(new h.w.Event('change',{bubbles:true}));
+  source().value=hash;source().dispatchEvent(new h.w.Event('change',{bubbles:true}));await new Promise(setImmediate);
   let applied=0;
   h.mods.ui.changes.apply=rollback=>{sequence.push('apply');assert.equal(rollback,true);assert.equal(persisted.config.main_node,'subnode','native Map.save writes primary node before apply');applied++;};
   const applyOption=walk(h.map).find(o=>o.option==='_apply');let pending;

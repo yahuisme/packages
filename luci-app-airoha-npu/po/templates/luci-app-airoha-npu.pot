@@ -22,7 +22,10 @@ msgstr ""
 msgid "Another operation is in progress. Retry later."
 msgstr ""
 
-msgid "Bound"
+msgid "Driver bound"
+msgstr ""
+
+msgid "Clock:"
 msgstr ""
 
 msgid "CPU Frequency"
@@ -31,16 +34,7 @@ msgstr ""
 msgid "CPU Frequency Changes"
 msgstr ""
 
-msgid "Clock Rate"
-msgstr ""
-
 msgid "Conservative"
-msgstr ""
-
-msgid "Current Frequency"
-msgstr ""
-
-msgid "Current Governor"
 msgstr ""
 
 msgid "Current state refreshed."
@@ -49,16 +43,7 @@ msgstr ""
 msgid "Disabled"
 msgstr ""
 
-msgid "Disabled in firewall"
-msgstr ""
-
-msgid "Driver Binding"
-msgstr ""
-
 msgid "Enabled"
-msgstr ""
-
-msgid "Enabled in firewall"
 msgstr ""
 
 msgid "Firmware File"
@@ -70,13 +55,7 @@ msgstr ""
 msgid "Firewall Offload Setting"
 msgstr ""
 
-msgid "Frequency Limit"
-msgstr ""
-
 msgid "Governor"
-msgstr ""
-
-msgid "Hardware PPE Offload"
 msgstr ""
 
 msgid "Bound PPE entries:"
@@ -91,9 +70,6 @@ msgstr ""
 msgid "Maximum CPU frequency"
 msgstr ""
 
-msgid "NPU & Acceleration Engine"
-msgstr ""
-
 msgid "NPU Status"
 msgstr ""
 
@@ -103,13 +79,10 @@ msgstr ""
 msgid "Settings saved."
 msgstr ""
 
-msgid "Not bound"
+msgid "Driver not bound"
 msgstr ""
 
 msgid "On demand"
-msgstr ""
-
-msgid "Online CPUs"
 msgstr ""
 
 msgid "Performance"
@@ -131,9 +104,6 @@ msgid "Settings applied."
 msgstr ""
 
 msgid "Settings applied, but the current status could not be refreshed."
-msgstr ""
-
-msgid "SoC & CPU Architecture"
 msgstr ""
 
 msgid "SoC & NPU Details"
@@ -169,7 +139,7 @@ msgstr ""
 msgid "Userspace"
 msgstr ""
 
-msgid "View real-time Airoha SoC frequency, NPU acceleration, and system status."
+msgid "View CPU and NPU status. The firewall setting and bound PPE entry count are independent; neither measures accelerated traffic."
 msgstr ""
 
 msgid "Last 120 seconds"

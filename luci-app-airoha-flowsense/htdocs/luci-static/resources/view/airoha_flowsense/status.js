@@ -5,11 +5,10 @@
 
 // Keep telemetry separate from acceleration's HTTP batch as well as Poll's guard.
 var getTelemetry = rpc.declare({ object: 'luci.airoha_flowsense', method: 'getTelemetry', reject: true, nobatch: true });
-// Acceleration RPC contract: each key is {supported, enabled, configured},
-// strictly boolean or null. enabled is runtime readback, configured is the edit
-// baseline. Setter parameters are 0/1, or -1 to leave unknown/unsupported keys alone.
+// Only the settings page needs persistent configuration, never a status poll.
 var accelerationKeys = ['hardware', 'vlan', 'pppoe', 'ap'];
-var getAcceleration = rpc.declare({ object: 'luci.airoha_flowsense', method: 'getAcceleration', reject: true });
+var getAcceleration = rpc.declare({ object: 'luci.airoha_flowsense', method: 'getAccelerationStatus', reject: true });
+var pollSeconds = 5;
 
 var css = `
 .flowsense-dashboard{--flowsense-gap:16px;box-sizing:border-box}
@@ -25,6 +24,7 @@ var css = `
 .flowsense-dashboard .flowsense-up > span{color:var(--success,light-dark(var(--success-color-low,#15803d),var(--success-color-high,#16a34a)))}
 .flowsense-dashboard .flowsense-port-name{font-size:1.125em;font-weight:600}
 .flowsense-dashboard .flowsense-section{margin:16px 0}.flowsense-dashboard .flowsense-section .cbi-value{margin:0;padding:8px 0}
+.flowsense-dashboard .flowsense-section .cbi-value-field{overflow-wrap:anywhere}
 .flowsense-dashboard .flowsense-ports{container-type:inline-size}
 .flowsense-dashboard .flowsense-port{display:grid;grid-template-columns:minmax(0,.7fr) repeat(3,minmax(0,1fr));gap:16px;align-items:start;margin:0;padding:16px 0;border-bottom:1px solid var(--cbi-border-color,var(--hairline,#e0e0e0))}
 .flowsense-dashboard .flowsense-port:last-child{border-bottom:0}.flowsense-dashboard .flowsense-port-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
@@ -158,7 +158,7 @@ return view.extend({
 		}
 		function ensureSummary() {
 			if (summaryCells) return summaryCells;
-			summaryCells = [ _('Total Port Receive Rate'), _('Total Port Transmit Rate'), _('Physical Ethernet Ports'), _('Network Quality') ].map(function(title) {
+			summaryCells = [ _('Total Port Receive Rate'), _('Total Port Transmit Rate'), _('Physical Ethernet Ports'), _('Latest RTT') ].map(function(title) {
 				var value = E('span', { 'class': 'flowsense-value' }), sub = E('span', { 'class': 'flowsense-sub' });
 				summary.appendChild(E('div', { 'class': 'flowsense-card' }, [E('span', { 'class': 'flowsense-label' }, title), value, sub]));
 				return { value: value, sub: sub };
@@ -168,7 +168,7 @@ return view.extend({
 		function ensureQuality() {
 			if (qualityCells) return qualityCells;
 			quality.appendChild(E('h3', { 'class': 'cbi-section-title' }, _('Link Quality')));
-			qualityCells = [ _('Latest RTT'), _('RTT mean absolute deviation'), _('Window packet loss') ].map(function(label) {
+			qualityCells = [ _('Probe target'), _('Replies / probes'), _('RTT mean absolute deviation') ].map(function(label) {
 				var value = E('span');
 				quality.appendChild(E('div', { 'class': 'cbi-value' }, [
 					E('span', { 'class': 'cbi-value-title' }, label),
@@ -178,8 +178,23 @@ return view.extend({
 			});
 			return qualityCells;
 		}
-		function paint(data) {
-
+		function paintProbe(cell, jitter, state) {
+			var details = ensureQuality();
+			var samples = jitter && number(jitter.samples, 1, 10);
+			var received = samples && number(jitter.received, 0, samples);
+			var countsKnown = Number.isInteger(samples) && Number.isInteger(received);
+			var rtt = jitter && number(jitter.last_ping, 0, 60000);
+			var loss = jitter && number(jitter.loss, 0, 100);
+			var deviation = jitter && number(jitter.deviation, 0, 60000);
+			var failed = countsKnown && received < samples && jitter.last_ping === null;
+			text(cell.value, rtt != null ? rtt + ' ms' : failed ? _('Probe failed') : '—');
+			text(cell.sub, loss != null ? _('Loss') + ': ' + loss + '%' :
+				state === 'disabled' ? _('Probe disabled') : state === 'no_sample' ? _('Not yet sampled') : _('Probe data unavailable'));
+			text(details[0], jitter && typeof jitter.target === 'string' && jitter.target && jitter.target !== 'unknown' ? jitter.target : '—');
+			text(details[1], countsKnown ? received + ' / ' + samples : '—');
+			text(details[2], deviation != null ? deviation + ' ms' : '—');
+		}
+		function paint(data, receivedAt = performance.now()) {
 				data = data && typeof data === 'object' ? data : {};
 				var jitter = data.jitter && typeof data.jitter === 'object' ? data.jitter : null;
 				var hasPorts = Array.isArray(data.interfaces);
@@ -191,6 +206,8 @@ return view.extend({
 				});
 				var uptime = number(data.uptime, 0, Number.MAX_SAFE_INTEGER);
 				var seconds = previous && uptime != null && previous.time != null ? uptime - previous.time : null;
+				// Never turn a long background pause into an apparent current rate.
+				if (seconds > 2 * pollSeconds || previous && receivedAt - previous.receivedAt > 2 * pollSeconds * 1000) seconds = null;
 				var totalRx = 0, totalTx = 0, rxOk = 0, txOk = 0, connected = 0, carrierKnown = hasPorts;
 				var baselines = Object.create(null), order = [];
 				ports.forEach(function(port) {
@@ -222,19 +239,17 @@ return view.extend({
 					order.forEach(function(device) { interfaces.appendChild(portRows[device].row); });
 				}
 				var cells = ensureSummary();
-				text(cells[0].value, rxOk === ports.length && ports.length ? formatRate(totalRx) : '—');
-				text(cells[0].sub, hasPorts ? rxOk + ' / ' + ports.length : _('Data unavailable'));
-				text(cells[1].value, txOk === ports.length && ports.length ? formatRate(totalTx) : '—');
-				text(cells[1].sub, hasPorts ? txOk + ' / ' + ports.length : _('Data unavailable'));
+				var missingRate = !previous && uptime != null && ports.length ? _('Not yet sampled') : '—';
+				function paintRate(cell, total, valid) {
+					text(cell.value, valid && valid === ports.length ? formatRate(total) : missingRate);
+					text(cell.sub, hasPorts ? _('Valid ports / total:') + ' ' + valid + ' / ' + ports.length : _('Data unavailable'));
+				}
+				paintRate(cells[0], totalRx, rxOk);
+				paintRate(cells[1], totalTx, txOk);
 				text(cells[2].value, (carrierKnown ? connected : '—') + ' / ' + (hasPorts ? ports.length : '—'));
 				text(cells[2].sub, _('Connected / Total'));
-				text(cells[3].value, jitter && number(jitter.last_ping, 0, 60000) != null ? jitter.last_ping + ' ms' : '—');
-				text(cells[3].sub, jitter && number(jitter.loss, 0, 100) != null ? _('Loss') + ': ' + jitter.loss + '%' : _('Probe data unavailable'));
-				var quality_ = ensureQuality();
-				text(quality_[0], jitter && number(jitter.last_ping, 0, 60000) != null ? jitter.last_ping + ' ms' : _('Probe data unavailable'));
-				text(quality_[1], jitter && number(jitter.deviation, 0, 60000) != null ? jitter.deviation + ' ms' : '—');
-				text(quality_[2], jitter && number(jitter.loss, 0, 100) != null ? jitter.loss + '%' : '—');
-				previous = { time: uptime, ports: baselines };
+				paintProbe(cells[3], jitter, data.probe_state);
+				previous = { time: uptime, receivedAt: receivedAt, ports: baselines };
 				text(message, data.timestamp ? _('Last update') + ': ' + new Date(data.timestamp * 1000).toLocaleTimeString() : _('Data unavailable'));
 				}
 		function clear() {
@@ -263,14 +278,14 @@ return view.extend({
 				removal.disconnect();
 			});
 			removal.observe(root.parentNode || document.body, { childList: true });
-			if (initial) paint(initial); else clear();
+			if (initial) paint(initial, times.telemetry); else clear();
 			paintAcceleration(initialAcceleration);
 			// Poll.add may tick synchronously. Reuse only fresh replies, even
 			// when one slow source delayed mounting the entire view.
 			var now = performance.now();
-			if (now - times.telemetry >= 5000) initial = null;
-			if (now - times.acceleration >= 5000) initialAcceleration = null;
-			poll.add(update, 5);
+			if (now - times.telemetry >= pollSeconds * 1000) initial = null;
+			if (now - times.acceleration >= pollSeconds * 1000) initialAcceleration = null;
+			poll.add(update, pollSeconds);
 			initial = initialAcceleration = null;
 		});
 		return root;

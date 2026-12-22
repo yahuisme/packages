@@ -23,9 +23,9 @@ w.setInterval = fn => { timers.set(++next, fn); return next; };
 w.clearInterval = id => timers.delete(id);
 let fail = false, flowFail = false, held = false, release, statusHeld = false, releaseStatus, calls = 0;
 const methodCalls = [];
-let value = 500000, boundEntries = 23, ppeFail = false, ppeHeld = false, releasePpe;
+let value = 500000, flowEnabled = true, boundEntries = 23, ppeFail = false, ppeHeld = false, releasePpe;
 const ppe = () => ({ bound_entries: boundEntries });
-const status = () => ({ cpu_cur_freq: value, cpu_max_freq: 1200000, cpu_count: 2, cpu_governor: 'schedutil', npu_bound: true });
+const status = () => ({ cpu_cur_freq: value, cpu_max_freq: 1200000, cpu_count: 2, cpu_governor: 'schedutil', npu_bound: true, npu_clock: 800000000 });
 mods.request.post = async (url, req, options) => {
  const method = req.params[2];
  calls++; methodCalls.push({ method, time: now });
@@ -33,7 +33,7 @@ mods.request.post = async (url, req, options) => {
  if (held && method === 'getFlowOffload') await new Promise(r => { release = r; });
  if (ppeHeld && method === 'getPpeStatus') await new Promise(r => { releasePpe = r; });
  const failure = (method === 'getStatus' && fail) || (method === 'getFlowOffload' && flowFail) || (method === 'getPpeStatus' && ppeFail);
- const payload = method === 'getStatus' ? status() : method === 'getInfo' ? { soc_compat: 'airoha,test' } : method === 'getPpeStatus' ? ppe() : { enabled: true };
+ const payload = method === 'getStatus' ? status() : method === 'getInfo' ? { soc_compat: 'airoha,test', firmware_file_version: 'v1.2', firmware_file: 'npu.bin' } : method === 'getPpeStatus' ? ppe() : { enabled: flowEnabled };
  return { ok: true, status: 200, json: () => w.JSON.parse(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: failure ? [4] : [0, payload] })) };
 };
 function load(name) {
@@ -73,10 +73,19 @@ async function tick(ms = 3000) {
   assert.equal(node.querySelector('#npu-summary-gov .npu-card-sub').textContent, w._('Online CPUs:') + ' 2');
   assert.equal(node.querySelector('#npu-summary-npu .npu-card-title').textContent, w._('NPU Status'));
   assert.equal(node.querySelector('#npu-summary-flow .npu-card-title').textContent, w._('Firewall Offload Setting'));
+  assert.deepEqual([...node.querySelectorAll('.npu-detail-value')].map(el=>el.textContent),
+   ['airoha,test','v1.2','npu.bin'], 'details retain only unique identification and firmware data');
+  assert.equal(node.querySelector('#npu-summary-flow .npu-card-value').textContent,w._('Enabled'));
+  assert.equal(node.querySelector('#npu-summary-npu .npu-card-value').textContent,w._('Driver bound'));
+  assert.equal(node.querySelector('#npu-summary-npu .npu-card-sub').textContent,w._('Clock:')+' 800 MHz');
+  assert.equal(node.querySelector('#npu-summary-freq .npu-card-sub').textContent,w._('Max limit:')+' 1200 MHz');
+  assert.equal(node.querySelector('#npu-chart-value'),null,'current frequency already has its own card');
   assert.equal(node.querySelector('#npu-summary-flow .npu-card-sub').textContent, w._('Bound PPE entries:') + ' 23');
   if (process.env.NPU_ZH) {
    assert.equal(w._('Firewall Offload Setting'), '防火墙卸载配置');
+   assert.equal(node.querySelector(':scope > .cbi-map-descr').textContent,'查看 CPU 和 NPU 状态。防火墙卸载配置和已绑定的 PPE 表项数分别读取，均不代表实际加速流量。');
    assert.equal(w._('Bound PPE entries:'), '已绑定 PPE 表项:');
+   assert.equal(w._('Driver bound'),'驱动已绑定');assert.equal(w._('Driver not bound'),'驱动未绑定');assert.equal(w._('Clock:'),'时钟频率：');
   }
   assert.equal(points().length, 1, 'only initial real reading');
   assert.equal(points()[0].getAttribute('data-mhz'), '500');
@@ -113,7 +122,7 @@ async function tick(ms = 3000) {
   assert.equal(methodCalls.filter(c => c.method === 'getStatus').length, statusCalls, 'held CPU remains single flight');
   assert(methodCalls.filter(c => c.method === 'getFlowOffload').length > flowCalls, 'held CPU must not starve firewall refresh');
   assert(methodCalls.filter(c => c.method === 'getPpeStatus').length > boundCalls, 'held CPU must not starve PPE refresh');
-  assert.equal(node.querySelector('#npu-offload').textContent, w._('Unknown'));
+  assert.equal(node.querySelector('#npu-summary-flow .npu-card-value').textContent, w._('Unknown'));
   assert.equal(node.querySelector('#npu-summary-flow .npu-card-sub').textContent, w._('Bound PPE entries:') + ' 24');
   boundEntries = 23; flowFail = false;
   statusHeld=false; releaseStatus(); await flush();
@@ -182,13 +191,13 @@ async function tick(ms = 3000) {
   now += 3001; for (const fn of timers.values()) fn();
   assert(!/ H 944$/.test(node.querySelector('.npu-chart-line').getAttribute('d')), 'hold expires after 3s');
   now -= 4001;
-  fail = true; await tick(); assert.equal(points().length, 3); assert.equal(w.document.querySelector('#npu-current').textContent, w._('Unknown'));
+  fail = true; await tick(); assert.equal(points().length, 3); assert.equal(w.document.querySelector('#npu-summary-freq .npu-card-value').textContent, w._('Unknown'));
   assert.equal(node.querySelector('#npu-summary-gov .npu-card-sub').textContent, w._('Online CPUs:') + ' ' + w._('Unknown'));
   assert(!/ H 944$/.test(node.querySelector('.npu-chart-line').getAttribute('d')), 'RPC failure stops display hold');
   fail = false; await tick(); assert.equal(segments(), 2, 'failure breaks path');
   assert.equal((node.querySelector('.npu-chart-area').getAttribute('d').match(/Z/g) || []).length, 2, 'area closes separately across null');
-  flowFail = true; await tick(); await tick(); assert.equal(points().at(-1).getAttribute('data-time'), String(now), 'flow failure does not discard CPU reading'); assert.equal(node.querySelector('#npu-offload').textContent, w._('Unknown')); flowFail = false;
-  value = Infinity; await tick(); assert.equal(w.document.querySelector('#npu-chart-value').textContent, w._('Unknown')); value = 600000; await tick(); assert.equal(segments(), 3);
+  flowFail = true; await tick(); await tick(); assert.equal(points().at(-1).getAttribute('data-time'), String(now), 'flow failure does not discard CPU reading'); assert.equal(node.querySelector('#npu-summary-flow .npu-card-value').textContent, w._('Unknown')); flowFail = false;
+  value = Infinity; await tick(); assert.equal(w.document.querySelector('#npu-summary-freq .npu-card-value').textContent, w._('Unknown')); value = 600000; await tick(); assert.equal(segments(), 3);
   await tick(15000); assert.equal(segments(), 4, 'missed intervals break path');
   assert.equal((node.querySelector('.npu-chart-area').getAttribute('d').match(/Z/g) || []).length, 4, 'area respects missing intervals');
   for (let i = 0; i < 41; i++) { value = [600000, 800000, 1000000, 800000][Math.floor(i / 6) % 4]; await tick(); }
@@ -240,6 +249,10 @@ async function tick(ms = 3000) {
   }
   ppeFail = true; await tick(6000); assert.equal(flowSub(), w._('Bound PPE entries:') + ' ' + w._('Unknown'));
   ppeFail = false; await tick(6000); assert.equal(flowSub(), w._('Bound PPE entries:') + ' 23');
+  flowEnabled = false; await tick(6000);
+  assert.equal(again.querySelector('#npu-summary-flow .npu-card-value').textContent, w._('Disabled'));
+  assert.equal(flowSub(),w._('Bound PPE entries:')+' 23','a disabled firewall setting cannot override observed PPE entries');
+  flowEnabled = true;
   await tick();
   const recentPoint = points().at(-1), recentSegments = segments();
   wallOffset = -3600000;
@@ -252,7 +265,7 @@ async function tick(ms = 3000) {
   wallOffset = 0;
   statusHeld = true; releaseStatus = null; await tick(3000);
   assert.equal(typeof releaseStatus, 'function');
-  const retiredFrequency = () => again.querySelector('#npu-current').textContent;
+  const retiredFrequency = () => again.querySelector('#npu-summary-freq .npu-card-value').textContent;
   const beforeReplacement = retiredFrequency(), finishRetired = releaseStatus;
   // The old DOM may still be connected until the caller replaces it. A
   // completed RPC must only paint the render that still owns the view.

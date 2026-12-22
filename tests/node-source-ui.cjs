@@ -64,42 +64,39 @@ async function until(predicate) {
   assert.equal(sources().options[1].textContent, '<img src=x onerror=alert(1)> 中文');
   assert.equal(h.root().querySelectorAll('.hp-node-source img').length,0,'source labels are literal');
   const row = id => h.root().querySelector('[data-sid="'+id+'"]');
-  const visible = id => row(id).style.display !== 'none';
+  const visible = id => !!row(id); // No DOM at all for other sources.
   assert(visible('n1')); assert(!visible('subnode'));
-  const choose = value => { sources().value=value; sources().dispatchEvent(new h.w.Event('change',{bubbles:true})); };
+  const choose = async value => { sources().value=value; sources().dispatchEvent(new h.w.Event('change',{bubbles:true})); await tick(); };
   const urls=options(h.map).find(o=>o.option==='subscription_url');
   const urlWidget=urls.getUIElement('subscription');
   urlWidget.setValue(['https://example.invalid/unsaved#literal']);
   const originalRow=row('n1');
-  const list=h.root().querySelector('.hp-node-list');
-  const query=list.querySelectorAll;
-  let rowQueries=0;
-  list.querySelectorAll=function(selector) {
-   if (selector.includes('[data-sid]')) rowQueries++;
-   return query.call(this, selector);
-  };
-  choose(hash);
-  list.querySelectorAll=query;
-  assert.equal(rowQueries,1,'source filtering and empty-state calculation share one row query');
+  const addName=h.root().querySelector('.cbi-section-create-name');addName.value='next_manual';
+  const oldField=originalRow.querySelector('[data-idref]');
+  assert(h.mods.dom.findClassInstance(oldField));
+  await choose(hash);
+  assert(!originalRow.isConnected,'inactive rows must be released, not hidden');
+  assert.equal(h.mods.dom.data(oldField),undefined,'switch releases LuCI registry entries');
   assert.equal(urls.getUIElement('subscription'),urlWidget,'source switch preserves unsaved native widget identity');
   assert.deepEqual(Array.from(urls.formvalue('subscription')),['https://example.invalid/unsaved#literal'],'source switch retains unsaved form edits');
-  assert.equal(row('n1'),originalRow,'filter hides rows without rebuilding');
   urlWidget.setValue(['https://example.invalid/sub#' + encodeURIComponent('<img src=x onerror=alert(1)> 中文')]);
   assert(!visible('n1')); assert(visible('subnode'));
   assert.equal(h.root().querySelector('.cbi-section-create').style.display,'none','subscription source cannot add/import');
   assert(!row('subnode').querySelector('.cbi-button-remove'),'subscription rows cannot be deleted individually');
+  await choose('');assert.equal(h.root().querySelector('.cbi-section-create-name').value,'next_manual');
+  await choose(hash);
   await h.map.reset();
   assert.equal(sources().value,hash,'source survives native Map.reset');
   assert(visible('subnode')); assert(!visible('n1'));
   h.app.node_latency_row_state.set('subnode','success',{latency_ms:23});
   await h.map.reset();
   assert(row('subnode').textContent.includes('23'),'latency state retained across resets');
-  const actions=h.w.document.createElement('div');actions.className='cbi-page-actions';h.root().parentElement.append(actions);
+  const actions=h.root().closest('#view').querySelector('.cbi-page-actions');
   h.root().remove();await tick();const fresh=await h.app.render(['homeproxy', await h.mods.homeproxy.getBuiltinFeatures()]);h.w.document.querySelector('#view').append(fresh);
   await until(()=>actions.querySelector('.hp-bulk-latency-test'));
   const calls=[];const original=h.mods.request.post;
   h.mods.request.post=async(url,req)=>{ if(req.params[2]==='node_latency_test')calls.push(req.params[3].nodes);return original(url,req); };
-  choose(hash); assert.equal(sources().value,hash); assert(!visible('n1'), 'fresh source hides manual row'); actions.querySelector('.hp-bulk-latency-test').click();
+  await choose(hash); assert.equal(sources().value,hash); assert(!visible('n1'), 'fresh source hides manual row'); actions.querySelector('.hp-bulk-latency-test').click();
   await until(()=>calls.length);
   assert.deepEqual(Array.from(calls[0]),['subnode'],'bulk test only selected source');
   const currentMap=h.mods.dom.findClassInstance(h.root());
@@ -137,13 +134,13 @@ async function until(predicate) {
    return move.call(this,config,sid,reference,...rest);
   };
   async function sortSource(value,expectedVisible) {
-   choose(value);
+   await choose(value);
    const table = h.root().querySelector('.hp-node-list table');
    const header = table.querySelector('tr.cbi-section-table-titles');
    const rows = () => [...table.querySelectorAll('tbody tr[data-sid]')];
    const ids = rows().map(row=>row.dataset.sid).sort();
    for (const key of ['address','port']) {
-    const index = [...rows()[0].children].findIndex(cell=>cell.dataset.name===key);
+    const index = [...header.children].findIndex(cell=>cell.textContent.toLowerCase()===key);
     assert(index>0,'address/port exercise a nonzero native column');
     const th = header.children[index];
     th.removeAttribute('data-sort-direction');
@@ -158,10 +155,10 @@ async function until(predicate) {
     const descending = [...ascending].sort((a,b)=>-h.w.L.naturalCompare(uci.get('homeproxy',a,key),uci.get('homeproxy',b,key)));
     assert.deepEqual(rows().map(row=>row.dataset.sid),descending,key+' native click descending');
     assert.deepEqual(rows().map(row=>row.dataset.sid).sort(),ids,'sort preserves real rows');
-    assert.deepEqual(rows().filter(row=>row.style.display!=='none').map(row=>row.dataset.sid).sort(),expectedVisible,'sort preserves source filter');
+    assert.deepEqual(ids,expectedVisible,'sort only receives current source rows');
     assert.equal(table.querySelectorAll('tr.cbi-section-table-row:not([data-sid])').length,0,'no false sortable rows');
    }
-   assert.equal(table.querySelector('tr.placeholder').style.display,expectedVisible.length?'none':'');
+   assert.equal(table.querySelectorAll('tr.placeholder').length,expectedVisible.length?0:1);
   }
   await sortSource('',['n1','n2']);
   await sortSource(hash,['subnode','subnode2']);
@@ -178,6 +175,35 @@ async function until(predicate) {
   assert.equal(emptyTable.querySelectorAll('tbody tr').length,1,'empty sorting keeps exactly one placeholder');
   console.log('PASS native address/port sort and header clicks: manual/subscribed/source-empty/all-empty, real order, no false UCI rows; source/reset/bulk acceptance');
  } finally { h.w.close(); }
+ // Measure the work before the native renderer, not just final visibility.
+ const large=await pageBoot('node');
+ try {
+  const {uci,homeproxy}=large.mods;
+  const urls=[0,1,2].map(i=>'https://example.invalid/sub'+i);
+  const groups=urls.map(url=>homeproxy.calcStringMD5(url));
+  uci.set('homeproxy','subscription','subscription_url',urls);
+  const ids=Array.from({length:30},(_,i)=>'sub'+i);
+  ids.forEach((id,i)=>{
+   uci.add('homeproxy','node',id);
+   const values={type:'socks',address:'example.invalid',port:'1080',grouphash:groups[i%3]};
+   for(const [k,v] of Object.entries(values))uci.set('homeproxy',id,k,v);
+  });
+  const grid=large.map.lookupOption('_node','subscription')[0].subsection;
+  const rendered=[],native=grid.renderUCISection;
+  grid.renderUCISection=function(id){rendered.push(id);return native.call(this,id);};
+  await large.map.load();await large.map.reset();
+  const rows=()=>[...large.root().querySelectorAll('.hp-node-list tr[data-sid]')].map(r=>r.dataset.sid);
+  assert.deepEqual(rendered.splice(0),['n1']);assert.deepEqual(rows(),['n1']);
+  const select=large.root().querySelector('.hp-node-source select');
+  const choose=i=>{select.value=groups[i]||'';select.dispatchEvent(new large.w.Event('change',{bubbles:true}));};
+  choose(0);choose(2);await tick();
+  const selected=ids.filter((_,i)=>i%3===2);
+  assert.deepEqual(rendered.splice(0),selected,'rapid changes must not render stale rows');
+  assert.deepEqual(rows(),selected);
+  choose(-1);await tick();assert.deepEqual(rows(),['n1']);
+  assert.equal(uci.get('homeproxy','sub2','label'),undefined,'fallback labels do not stage writes');
+  console.log('PASS 31 nodes: only 1/10/1 native rows on manual → selected source → manual; no hidden rows');
+ }finally{large.w.close();}
  const md5=value=>require('crypto').createHash('md5').update(value).digest('hex');
  const urls=['https://empty.invalid/sub','https://first.invalid/sub','https://second.invalid/sub'];
  const first=md5(urls[1]),second=md5(urls[2]);

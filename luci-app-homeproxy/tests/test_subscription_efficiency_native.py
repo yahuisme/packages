@@ -534,6 +534,7 @@ exit(code);'''
                 code_source = ('let sing_features; const subscription_urls=' + json.dumps(urls) + ';'
                                'function isEmpty(v){return !length(v);}'
                                'function log_error(prefix,e){warn(e.message);}'
+                               'function flush_log(){}'
                                'function main(){print("main\\n");}'
                                'function connect(){print("probe\\n");'
                                'return {call:()=>json(' + json.dumps(json.dumps(capabilities)) + ')};}\n')
@@ -555,6 +556,7 @@ exit(code);'''
                                   'const subscription_urls=["fixture"];'
                                   'function isEmpty(v){return !length(v);}'
                                   'function log_error(...args){}'
+                                  'function flush_log(){}'
                                   'function main(){' + body + '}\n' + tail)
                 run = subprocess.run(['ucode', str(script)], capture_output=True, text=True, timeout=10)
                 self.assertEqual(run.returncode, expected, run.stderr)

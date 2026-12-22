@@ -71,13 +71,28 @@ settings_supported() {
 	contains "$freq" "$(read_value "$POLICY/scaling_available_frequencies")"
 }
 settings_json() { printf '{"governor":"%s","freq":"%s"}' "$gov" "$freq"; }
+# Only reuse our own canonical, single-link file in a private directory.
+# BusyBox ls is available even without stat; check size too, since command
+# substitution strips trailing newlines. Unknown metadata forces a fresh write.
+settings_match() {
+	local dir=$1 file=$1/pending.json desired current meta
+	[ -f "$file" ] && [ -O "$file" ] || return 1
+	meta=$(ls -ldn "$dir") || return 1
+	[ "${meta%% *}" = drwx------ ] || return 1
+	desired=$(settings_json) || return 1
+	meta=$(ls -ldn "$file") || return 1
+	set -- $meta
+	[ "$1:$2:$5" = "-rw-------:1:${#desired}" ] &&
+		current=$(cat "$file") && [ "$current" = "$desired" ]
+}
 settings_rpc() (
 	local gov freq value tmp oldgov oldfreq expected= expected_json= ok=1
 	local gov_attempted=0 freq_attempted=0
 	umask 077
-	[ ! -L "$SETTINGS" ] && [ ! -L "$SETTINGS/pending.json" ] || { error storage; exit; }
-	[ ! -e "$SETTINGS/pending.json" ] || [ -f "$SETTINGS/pending.json" ] || { error storage; exit; }
 	lock || { error busy; exit; }
+	[ ! -L "$SETTINGS" ] && [ ! -L "$SETTINGS/pending.json" ] || { error storage; exit; }
+	[ ! -e "$SETTINGS" ] || { [ -d "$SETTINGS" ] && [ -O "$SETTINGS" ]; } || { error storage; exit; }
+	[ ! -e "$SETTINGS/pending.json" ] || [ -f "$SETTINGS/pending.json" ] || { error storage; exit; }
 	case "$1" in
 		getSettings)
 			if [ ! -e "$SETTINGS/pending.json" ]; then printf '{"result":"ok","pending":null}\n'; exit; fi
@@ -86,6 +101,7 @@ settings_rpc() (
 			printf '{"result":"ok","pending":'; settings_json; printf '}\n';;
 		saveSettings)
 			settings_parse && settings_supported || { error invalid; exit; }
+			if settings_match "$SETTINGS"; then printf '{"result":"ok"}\n'; exit; fi
 			mkdir -p "$SETTINGS" && chmod 700 "$SETTINGS" || { error storage; exit; }
 			tmp=$(mktemp "$SETTINGS/.pending.XXXXXX") || { error storage; exit; }
 			if ! { settings_json > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$SETTINGS/pending.json"; }; then

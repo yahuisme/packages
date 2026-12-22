@@ -239,20 +239,22 @@ async function fixture(translations = {}, realTimers = false) {
 		assert.equal(h.button(UPDATE).closest('[data-tab-title]').getAttribute('data-tab-active'), 'true', 'updated nodes must not auto-switch away from settings');
 		assert.equal(h.root().querySelector('.hp-subscription-result').textContent, 'Subscriptions updated successfully.');
 		assert.deepEqual([...h.root().querySelectorAll('.cbi-tabmenu > li')].map(el => el.textContent), ['Nodes', 'Subscriptions']);
-		assert(h.root().textContent.includes('NEW SUB NODE'), 'fresh backend node must appear without page reload');
-		assert(h.root().querySelector('.hp-node-source select').textContent.includes('New'), 'new URL must refresh subscription sources');
-		const newRow = h.root().querySelector('[data-sid="newnode"]');
-		assert(newRow && [...newRow.querySelectorAll('button')].some(button => button.textContent.trim() === 'Applied' && button.disabled),
-			'refreshed primary node must show Applied');
+		const source = h.root().querySelector('.hp-node-source select');
+		assert(source.textContent.includes('New'), 'new URL must refresh subscription sources');
+		assert(!source.textContent.includes('示例订阅'), 'old source must be removed');
 		assert(!h.button('Remove 1 nodes').disabled, 'refreshed removal button must unlock too');
-		assert(!h.root().querySelector('.hp-node-source select').textContent.includes('示例订阅'), 'old source must be removed');
-		const listPane = newRow.closest('[data-tab-title]');
+		assert.equal(source.value, '', 'manual selection is preserved');
+		assert(!h.root().querySelector('[data-sid="newnode"]'), 'inactive sources have no hidden rows');
+		const listPane = source.closest('[data-tab-title]');
 		assert.notEqual(listPane.getAttribute('data-tab-active'), 'true', 'refreshed list stays hidden until user selects it');
 		h.root().querySelector('.cbi-tabmenu li[data-tab="' + listPane.dataset.tab + '"] a').click();
-		assert.equal(listPane.getAttribute('data-tab-active'), 'true', 'manual native tab click reveals refreshed node row');
-		const source = h.root().querySelector('.hp-node-source select');
+		assert.equal(listPane.getAttribute('data-tab-active'), 'true', 'manual native tab click reveals refreshed node list');
 		source.value = h.mods.homeproxy.calcStringMD5('https://example.invalid/new');
 		source.dispatchEvent(new h.w.Event('change', { bubbles: true }));
+		await tick();
+		const newRow = h.root().querySelector('[data-sid="newnode"]');
+		assert(newRow && [...newRow.querySelectorAll('button')].some(button => button.textContent.trim() === 'Applied' && button.disabled),
+			'refreshed primary node must show Applied without a page reload');
 		assert.equal(newRow.style.display, '');
 		assert(listPane.textContent.includes('NEW SUB NODE'));
 		console.log('PASS native settings update → inline success → manual list-tab click reveals new Applied node');

@@ -134,44 +134,67 @@ export function splitDomainList(domains) {
 	return { suffixes, keywords };
 };
 
-function domainSuffixOverlap(left, right) {
-	function endsWithDomain(value, suffix) {
-		const offset = length(value) - length(suffix);
-		return offset >= 0 && substr(value, offset) === suffix &&
-			(offset === 0 || substr(value, offset - 1, 1) === '.');
-	}
-
-	return endsWithDomain(left, right) || endsWithDomain(right, left);
-}
-
 export function findDomainGroupConflict(groups) {
-	let entries = [];
-	for (let group in groups) {
-		const previous = filter(entries, (entry) => entry.group !== group.id);
-		let current = [];
-		for (let suffix in group.suffixes)
-			push(current, { group: group.id, type: 'suffix', value: suffix });
-		for (let keyword in group.keywords)
-			push(current, { group: group.id, type: 'keyword', value: keyword });
+	if (length(groups) < 2)
+		return null;
 
-		for (let left in current) {
-			for (let right in previous) {
-				let overlap;
-				if (left.type === 'keyword' || right.type === 'keyword') {
-					const keyword = left.type === 'keyword' ? left.value : right.value;
-					const other = left.type === 'keyword' ? right.value : left.value;
-					overlap = index(other, keyword) >= 0 ||
-						(right.type === 'keyword' && index(keyword, other) >= 0);
-				} else {
-					overlap = domainSuffixOverlap(left.value, right.value);
+	// Positions preserve the original right-hand order across all match types.
+	const entries = [], keywords = [], exact = {}, descendants = {};
+	for (let i, group in groups) {
+		const id = group.id, save = i + 1 < length(groups);
+		const previous = length(group.keywords) ? filter(entries, (entry) => entry.group !== id) : [];
+		for (let value in group.suffixes) {
+			const pos = length(entries);
+			// Siblings can share a parent without conflicting. Keep the first
+			// two distinct IDs so a repeated group can skip its own first hit.
+			const hits = descendants[value];
+			let best = hits && entries[hits[0]].group === id ? hits[1] : hits?.[0];
+			let suffix = value;
+			while (true) {
+				const hit = exact[suffix];
+				if (hit !== null && entries[hit].group !== id && (best === null || hit < best))
+					best = hit;
+				const dot = index(suffix, '.');
+				if (dot < 0)
+					break;
+				suffix = substr(suffix, dot + 1);
+				if (save) {
+					const prior = descendants[suffix];
+					if (!prior)
+						descendants[suffix] = [pos];
+					else if (length(prior) === 1 && entries[prior[0]].group !== id)
+						push(prior, pos);
 				}
-
-				if (overlap)
-					return { left, right };
+			}
+			for (let k in keywords) {
+				if (best !== null && k >= best)
+					break;
+				if (entries[k].group !== id && index(value, entries[k].value) >= 0) {
+					best = k;
+					break;
+				}
+			}
+			const left = { group: id, type: 'suffix', value };
+			if (best !== null)
+				return { left, right: entries[best] };
+			if (save) {
+				// An exact duplicate from another ID would already have matched.
+				if (!(value in exact))
+					exact[value] = pos;
+				push(entries, left);
 			}
 		}
-		for (let entry in current)
-			push(entries, entry);
+		for (let value in group.keywords) {
+			const left = { group: id, type: 'keyword', value };
+			for (let right in previous) {
+				if (index(right.value, value) >= 0 || (right.type === 'keyword' && index(value, right.value) >= 0))
+					return { left, right };
+			}
+			if (save) {
+				push(keywords, length(entries));
+				push(entries, left);
+			}
+		}
 	}
 
 	return null;

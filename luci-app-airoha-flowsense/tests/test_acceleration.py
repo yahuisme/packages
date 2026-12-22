@@ -142,6 +142,24 @@ else:
     print('table inet fw4 {\\n flowtable ft {\\n  flags offload;\\n }\\n}')
 '''.replace('HARDWARE', repr(str(self.hw))))
 
+    def test_status_reads_runtime_only(self):
+        log = self.d / 'configuration-reads'
+        for tool in ('awk', 'uci'):
+            command = (self.d / 'bin/uci').read_text() if tool == 'uci' else f'exec "{self.busybox}" awk "$@"\n'
+            self.script(tool, f'#!/bin/sh\necho {tool} >> "{log}"\n' + command)
+        for failure in (False, True):
+            if failure:
+                (self.d / 'sys/kernel/debug/ppe').rmdir()
+                self.knob('filter-pppoe-tagged').unlink()
+                self.knob('filter-vlan-tagged').write_text('0\n')
+            env = {'NFT_FAIL': '1'} if failure else {}
+            full = self.call(**env)
+            self.assertEqual(set(log.read_text().split()), {'awk', 'uci'})
+            log.unlink()
+            expected = {k: dict(enabled=v['enabled'], supported=v['supported']) for k, v in full.items()}
+            self.assertEqual(self.call('getAccelerationStatus', **env), expected)
+            self.assertFalse(log.exists(), 'status must skip persistent sysctl and firewall configuration')
+
     def test_acceleration_config_is_scanned_once_per_snapshot(self):
         trace = self.d / 'awk-calls'
         self.script('awk', '#!/bin/sh\nprintf x >> "' + str(trace) + '"\nexec "' + self.busybox + '" awk "$@"\n')
@@ -768,8 +786,10 @@ exec {cp} "$@"
     def test_acl_and_discovery(self):
         acl = json.loads((ROOT / 'root/usr/share/rpcd/acl.d/luci-app-airoha-flowsense.json').read_text())['luci-app-airoha-flowsense']
         self.assertIn('getAcceleration', acl['read']['ubus']['luci.airoha_flowsense'])
+        self.assertIn('getAccelerationStatus', acl['read']['ubus']['luci.airoha_flowsense'])
         self.assertIn('setAcceleration', acl['write']['ubus']['luci.airoha_flowsense'])
         methods = json.loads(subprocess.check_output([self.busybox, 'ash', str(self.d / 'rpc'), 'list'], env=self.env))
+        self.assertEqual(methods['getAccelerationStatus'], {})
         self.assertEqual(methods['setAcceleration'], dict.fromkeys(('hardware', 'vlan', 'pppoe', 'ap'), 'int'))
 
 

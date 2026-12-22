@@ -27,7 +27,7 @@ function acceleration(enabled) { return {hardware:{supported:true,enabled,config
      const respond=()=>{if(replies.filter(Boolean).length!==messages.length)return;this.status=200;this.statusText='OK';this.responseText=JSON.stringify(batch?replies:replies[0]);this.readyState=4;this.onreadystatechange();};
      messages.forEach((message,index)=>{
       const method=message.params[2];calls.push(method);
-      const key=method==='getTelemetry'?'getOverview':method;
+      const key=method==='getTelemetry'?'getOverview':method==='getAccelerationStatus'?'getAcceleration':method;
       requests[key].push({resolve(value){replies[index]={jsonrpc:'2.0',id:message.id,result:[0,value]};respond();},reject(){replies[index]={jsonrpc:'2.0',id:message.id,result:[6]};respond();}});
      });
     }
@@ -63,6 +63,15 @@ function acceleration(enabled) { return {hardware:{supported:true,enabled,config
    const before=calls.length;await tick(15);assert.equal(calls.length,before,'background page skips both sources');
    Object.defineProperty(w.document,'visibilityState',{configurable:true,value:'visible'});
    await tick(20);assert.equal(calls.length,before+2,'foreground resumes both sources');
+   const rates=()=>node.querySelectorAll('.flowsense-port-metric dd')[1].textContent;
+   requests.getOverview.at(-1).resolve(overview(415));requests.getAcceleration.at(-1).resolve(acceleration(true));await settle();
+   assert.equal(rates(),'— / —','a long hidden interval is not a current rate');
+   assert.deepEqual([...node.querySelectorAll('.flowsense-value')].slice(0,2).map(el=>el.textContent),['—','—']);
+   await tick(25);
+   requests.getOverview.at(-1).resolve(overview(420));requests.getAcceleration.at(-1).resolve(acceleration(true));await settle();
+   assert.equal(rates(),'1 Mbit/s / 0 Mbit/s','recover on the next five-second interval');
+   assert(calls.includes('getAccelerationStatus')&&!calls.includes('getAcceleration'));
+   await tick(30);
    const markup=node.outerHTML;
    node.remove();await settle();assert.equal(poll.queue.length,0,'detach unregisters without another tick');
    requests.getOverview.at(-1).resolve(overview(120));requests.getAcceleration.at(-1).reject(Error('expected detached failure'));await settle();
@@ -87,7 +96,7 @@ function acceleration(enabled) { return {hardware:{supported:true,enabled,config
     const mounted=app.render(await loading);
     w.document.querySelector('#view').append(mounted);await settle();
     assert.equal(poll.tick,1,'native Poll fired during registration');
-    assert.deepEqual(calls.slice(2), retry ? [retry==='getOverview'?'getTelemetry':retry] : [],
+    assert.deepEqual(calls.slice(2), retry ? [retry==='getOverview'?'getTelemetry':'getAccelerationStatus'] : [],
      'mount retries failed or stale reads only: '+scenario);
     if(retry) requests[retry].at(-1).resolve(retry==='getOverview'?overview(100):acceleration(true));
     await settle();
@@ -97,6 +106,14 @@ function acceleration(enabled) { return {hardware:{supported:true,enabled,config
     assert.equal(requests.getOverview.length,retry==='getOverview'?3:2);
     assert.equal(requests.getAcceleration.length,retry==='getAcceleration'?3:2);
     requests.getOverview.at(-1).resolve(overview(105));requests.getAcceleration.at(-1).resolve(acceleration(true));await settle();
+    assert.equal(mounted.querySelectorAll('.flowsense-port-metric dd')[1].textContent,'1 Mbit/s / 0 Mbit/s');
+    // Even an apparently short router interval is stale if a reply was held
+    // across a long browser suspension (or the router rebooted meanwhile).
+    now+=60000;await tick(10);
+    requests.getOverview.at(-1).resolve(overview(110));requests.getAcceleration.at(-1).resolve(acceleration(true));await settle();
+    assert.equal(mounted.querySelectorAll('.flowsense-port-metric dd')[1].textContent,'— / —');
+    now+=5000;await tick(15);
+    requests.getOverview.at(-1).resolve(overview(115));requests.getAcceleration.at(-1).resolve(acceleration(true));await settle();
     assert.equal(mounted.querySelectorAll('.flowsense-port-metric dd')[1].textContent,'1 Mbit/s / 0 Mbit/s');
     mounted.remove();await settle();assert.equal(poll.queue.length,0);
     calls.length=requests.getOverview.length=requests.getAcceleration.length=0;

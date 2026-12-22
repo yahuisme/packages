@@ -35,11 +35,43 @@ valid_range() {
     valid_uint "$1" && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
 }
 
+# Read one section, never eval its contents. In `uci show`, each list item
+# is separately quoted. Mask escaped apostrophes before counting quotes so
+# a multi-line value cannot introduce another setting. As with $(uci get),
+# trailing newlines are harmless; any other continuation invalidates it.
+read_settings() {
+    local snapshot line plain record= quoted=0 escape="'\\''" quote="'"
+    snapshot=$(uci -q show fan.settings 2>/dev/null) || return 1
+    while IFS= read -r line; do
+        line=${line//"$escape"/_}
+        plain=${line//"$quote"/}
+        if [ "$quoted" = 0 ]; then
+            record=$line
+        elif [ "$line" = "'" ]; then
+            record="$record'"
+        elif [ -n "$line" ]; then
+            record=
+        fi
+        quoted=$(((quoted + ${#line} - ${#plain}) % 2))
+        [ "$quoted" = 0 ] || continue
+        case "$record" in
+            fan.settings.mode=\'auto\') uci_mode=auto ;;
+            fan.settings.mode=\'manual\') uci_mode=manual ;;
+            fan.settings.curve_preset=\'*\') uci_preset=${record#*\'}; uci_preset=${uci_preset%\'} ;;
+            fan.settings.manual_pwm=\'*\') uci_manual_pwm=${record#*\'}; uci_manual_pwm=${uci_manual_pwm%\'} ;;
+        esac
+    done <<EOF
+$snapshot
+EOF
+    case "$uci_preset" in quiet|balanced|performance|custom) ;; *) uci_preset=unknown ;; esac
+    valid_range "$uci_manual_pwm" 0 255 || uci_manual_pwm=null
+}
+
 get_status() {
     local hwmon= phy1= phy2= wifi24= wifi5= wifi6= sensor name zone read_result
     local temp_cpu=null temp_board=null temp_phy1=null temp_phy2=null
     local wifi_24g=null wifi_5g=null wifi_6g=null fan_rpm=null fan_pwm=null fan_mode=null
-    local fan_percentage=null mode_desc=Unknown uci_mode uci_preset uci_manual_pwm available=false
+    local fan_percentage=null uci_mode=unknown uci_preset=unknown uci_manual_pwm=null available=false
 
     # W1700K board wiring: MDIO :05 is LAN, :08 is WAN. MT7996
     # phy0.0/1/2 (also underscore names) are this board's 2.4/5/6 GHz.
@@ -90,21 +122,12 @@ get_status() {
     if [ -n "$wifi5" ]; then read_temp "$wifi5/temp1_input"; wifi_5g=$read_result; fi
     if [ -n "$wifi6" ]; then read_temp "$wifi6/temp1_input"; wifi_6g=$read_result; fi
 
-    case "$fan_mode" in
-        1) mode_desc='Manual' ;;
-        2) mode_desc='Automatic' ;;
-    esac
-    uci_mode=$(uci -q get fan.settings.mode 2>/dev/null) || uci_mode=unknown
-    case "$uci_mode" in manual|auto) ;; *) uci_mode=unknown ;; esac
-    uci_preset=$(uci -q get fan.settings.curve_preset 2>/dev/null) || uci_preset=unknown
-    case "$uci_preset" in quiet|balanced|performance|custom) ;; *) uci_preset=unknown ;; esac
-    uci_manual_pwm=$(uci -q get fan.settings.manual_pwm 2>/dev/null) || uci_manual_pwm=null
-    valid_range "$uci_manual_pwm" 0 255 || uci_manual_pwm=null
+    read_settings
 
-    printf '{"available":%s,"temp_cpu":%s,"temp_board":%s,"temp_phy1":%s,"temp_phy2":%s,"wifi_24g":%s,"wifi_5g":%s,"wifi_6g":%s,"fan_rpm":%s,"fan_pwm":%s,"fan_percentage":%s,"fan_mode":%s,"fan_mode_desc":"%s","uci_mode":"%s","uci_preset":"%s","uci_manual_pwm":%s}\n' \
+    printf '{"available":%s,"temp_cpu":%s,"temp_board":%s,"temp_phy1":%s,"temp_phy2":%s,"wifi_24g":%s,"wifi_5g":%s,"wifi_6g":%s,"fan_rpm":%s,"fan_pwm":%s,"fan_percentage":%s,"fan_mode":%s,"uci_mode":"%s","uci_preset":"%s","uci_manual_pwm":%s}\n' \
         "$available" \
         "$temp_cpu" "$temp_board" "$temp_phy1" "$temp_phy2" "$wifi_24g" "$wifi_5g" "$wifi_6g" \
-        "$fan_rpm" "$fan_pwm" "$fan_percentage" "$fan_mode" "$mode_desc" "$uci_mode" "$uci_preset" "$uci_manual_pwm"
+        "$fan_rpm" "$fan_pwm" "$fan_percentage" "$fan_mode" "$uci_mode" "$uci_preset" "$uci_manual_pwm"
 }
 
 case "$1" in

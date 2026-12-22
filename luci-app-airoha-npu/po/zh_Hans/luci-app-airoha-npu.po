@@ -22,8 +22,11 @@ msgstr "Airoha SoC 设置"
 msgid "Another operation is in progress. Retry later."
 msgstr "另一项操作正在进行，请稍后重试"
 
-msgid "Bound"
-msgstr "已绑定"
+msgid "Driver bound"
+msgstr "驱动已绑定"
+
+msgid "Clock:"
+msgstr "时钟频率："
 
 msgid "CPU Frequency"
 msgstr "CPU 频率"
@@ -31,17 +34,8 @@ msgstr "CPU 频率"
 msgid "CPU Frequency Changes"
 msgstr "CPU 频率变化"
 
-msgid "Clock Rate"
-msgstr "时钟频率"
-
 msgid "Conservative"
 msgstr "保守调速"
-
-msgid "Current Frequency"
-msgstr "当前运行频率"
-
-msgid "Current Governor"
-msgstr "当前调速策略"
 
 msgid "Current state refreshed."
 msgstr "当前状态已刷新。"
@@ -49,17 +43,8 @@ msgstr "当前状态已刷新。"
 msgid "Disabled"
 msgstr "已禁用"
 
-msgid "Disabled in firewall"
-msgstr "防火墙中已禁用"
-
-msgid "Driver Binding"
-msgstr "驱动绑定状态"
-
 msgid "Enabled"
 msgstr "已启用"
-
-msgid "Enabled in firewall"
-msgstr "防火墙中已启用"
 
 msgid "Firmware File"
 msgstr "固件文件路径"
@@ -70,14 +55,8 @@ msgstr "固件文件版本"
 msgid "Firewall Offload Setting"
 msgstr "防火墙卸载配置"
 
-msgid "Frequency Limit"
-msgstr "最高频率上限"
-
 msgid "Governor"
 msgstr "调速策略"
-
-msgid "Hardware PPE Offload"
-msgstr "硬件流控 PPE"
 
 msgid "Bound PPE entries:"
 msgstr "已绑定 PPE 表项:"
@@ -91,9 +70,6 @@ msgstr "上限:"
 msgid "Maximum CPU frequency"
 msgstr "最高运行频率"
 
-msgid "NPU & Acceleration Engine"
-msgstr "NPU 与流控引擎"
-
 msgid "NPU Status"
 msgstr "NPU 状态"
 
@@ -103,14 +79,11 @@ msgstr "在线 CPU:"
 msgid "Settings saved."
 msgstr "设置已保存"
 
-msgid "Not bound"
-msgstr "未绑定"
+msgid "Driver not bound"
+msgstr "驱动未绑定"
 
 msgid "On demand"
 msgstr "按需调速"
-
-msgid "Online CPUs"
-msgstr "在线 CPU 核心"
 
 msgid "Performance"
 msgstr "性能优先"
@@ -132,9 +105,6 @@ msgstr "设置已应用"
 
 msgid "Settings applied, but the current status could not be refreshed."
 msgstr "设置已应用，当前状态刷新失败"
-
-msgid "SoC & CPU Architecture"
-msgstr "SoC 与 CPU 架构"
 
 msgid "SoC & NPU Details"
 msgstr "SoC 与 NPU 详情"
@@ -169,8 +139,8 @@ msgstr "未知"
 msgid "Userspace"
 msgstr "用户空间"
 
-msgid "View real-time Airoha SoC frequency, NPU acceleration, and system status."
-msgstr "查看 Airoha SoC 实时频率、NPU 硬件加速与系统状态。"
+msgid "View CPU and NPU status. The firewall setting and bound PPE entry count are independent; neither measures accelerated traffic."
+msgstr "查看 CPU 和 NPU 状态。防火墙卸载配置和已绑定的 PPE 表项数分别读取，均不代表实际加速流量。"
 
 msgid "Last 120 seconds"
 msgstr "最近 120 秒"

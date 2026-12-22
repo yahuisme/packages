@@ -179,7 +179,7 @@ return view.extend({
 			},
 			isConnected: function() { return root && root.isConnected; },
 			readWireless: function() {
-				return update(activeTab === 3).then(function() {
+				return update().then(function() {
 					if (!wirelessSnapshot || !wirelessSnapshot.ok) throw new Error('Wireless status unavailable');
 					return wirelessSnapshot.value;
 				});
@@ -295,7 +295,7 @@ return view.extend({
 			panes[i].style.display = i ? 'none' : '';
 			nav.appendChild(E('li', { 'class': i ? 'cbi-tab-disabled' : 'cbi-tab' }, E('a', { href: '#', click: function(ev) {
 				ev.preventDefault();
-				if (activeTab === i && (i === 3 || (i === 2 && mloLoaded))) return;
+				if (activeTab === i && (i !== 2 || mloLoaded)) return;
 				activeTab = i;
 				if (i === 2) {
 					if (mloLoaded)
@@ -321,14 +321,9 @@ return view.extend({
 				} else if (mloLoaded) {
 					mloView.pause();
 				}
-				if (i === 3) {
-					renderClients();
-					// On reentry, only a summary or skipped scan needs a follow-up.
-					busy ? busy.then(function(clientsSkipped) {
-						if (clientsSkipped && activeTab === 3)
-							return update(true);
-					}) : update(true);
-				}
+				if (i === 3) renderClients();
+				if (i === 0 || i === 3) resumeTelemetry();
+				else previous = Object.create(null);
 				panes.forEach(function(p, n) { p.style.display = n === i ? '' : 'none'; nav.children[n].className = n === i ? 'cbi-tab' : 'cbi-tab-disabled'; });
 			} }, label)));
 		});
@@ -477,9 +472,21 @@ return view.extend({
 
 		lockControls();
 
-		function update(includeClients, initial) {
-			if ((!initial && !root.isConnected) || document.visibilityState === 'hidden') return Promise.resolve();
+		function resumeTelemetry() {
+			if (!root.isConnected || document.visibilityState === 'hidden' || activeTab === 1) return;
+			if (activeTab === 2) return mloLoaded && mloView.resume();
+			if (!busy) return update();
+			// Share a pending snapshot. Only resample if it lacked this pane's data.
+			var tab = activeTab;
+			return busy.then(function(sample) {
+				if (tab === activeTab && (sample === 2 || (tab === 3 && sample !== 3))) return update();
+			});
+		}
+
+		function update(initial) {
+			if (activeTab === 1 || (!initial && !root.isConnected) || document.visibilityState === 'hidden') return Promise.resolve();
 			if (busy) return busy;
+			var includeClients = activeTab === 3, mloOnly = activeTab === 2;
 			var clientsSkipped = !includeClients, clientReadFinished = false;
 			busy = Promise.all([
 				settled(telemetry.guard(wireless())),
@@ -496,18 +503,20 @@ return view.extend({
 						return Promise.all([settled(assoc(d)), settled(info(d))]).then(function(r) { return { name: d, stations: r[0], info: r[1] }; });
 					}));
 				})).finally(function() { clientReadFinished = true; })) : Promise.resolve({ ok: true, value: [] }),
-				settled(telemetry.guard(probe(includeClients ? '/usr/libexec/wifi7-status' : '/usr/libexec/wifi7-status-summary', []))),
-				Promise.all(radios.map(function(r) {
+				mloOnly && !data.ath12k ? null : settled(telemetry.guard(probe(includeClients ? '/usr/libexec/wifi7-status' : '/usr/libexec/wifi7-status-summary', []))),
+				mloOnly ? null : Promise.all(radios.map(function(r) {
 					var id = r['.name'], cached = initial && channelLists[id]?.capabilities;
 					return cached?.ok && cached.value?.frequency && performance.now() - cached.sampled < 5000
 						? cached : settled(telemetry.guard(info(id)));
 				}))
 			]).then(function(result) {
-				if (!root || !root.isConnected) return;
+				if (!root || !root.isConnected || document.visibilityState === 'hidden') return;
 				wirelessSnapshot = result[0];
 				var runtime = result[0], native = result[1], shell = result[2], radioInfo = result[3];
+				if (!shell) return;
 				var parsed = telemetry.parse(shell.ok && shell.value.code === 0 ? shell.value.stdout : '');
 				linkDevices = parsed.devices;
+				if (mloOnly || activeTab === 1 || activeTab === 2) return;
 				var ifaceInfo = Object.create(null);
 				var ssids = Object.create(null), ifaceRadio = Object.create(null), runtimeRadios = Object.create(null), nativeByName = Object.create(null), stats = Object.create(null), rows = [], nextPrevious = Object.create(null);
 				if (runtime.ok && runtime.value && typeof runtime.value === 'object' && !Array.isArray(runtime.value)) {
@@ -632,9 +641,9 @@ return view.extend({
 					if (activeTab === 3) renderClients();
 				}
 			}).catch(function() {
-				if (!root || !root.isConnected) return;
-				previous = Object.create(null);
 				linkDevices = null;
+				if (mloOnly || activeTab === 1 || activeTab === 2 || !root.isConnected || document.visibilityState === 'hidden') return;
+				previous = Object.create(null);
 				text(notice, _('Telemetry update failed'));
 				Object.keys(cells).forEach(function(id) { paintRadio(cells[id], null); });
 				text(dfs, _('Unknown'));
@@ -642,7 +651,7 @@ return view.extend({
 					clientCache = { rows: [], empty: _('Client data unavailable') };
 					if (activeTab === 3) renderClients();
 				}
-			}).then(function() { return clientsSkipped; }).finally(function() { busy = null; });
+			}).then(function() { return mloOnly ? 2 : clientsSkipped ? 0 : 3; }).finally(function() { busy = null; });
 			return busy;
 		}
 		var clientSummary = E('div', { 'class': 'cbi-section-descr' });
@@ -712,9 +721,8 @@ return view.extend({
 				return Promise.resolve();
 			}
 			seen = true;
-			// A background tab needs no telemetry; skip the probe burst entirely.
-			if (document.visibilityState === 'hidden') return Promise.resolve();
-			return update(activeTab === 3);
+			// The MLO view owns its five-second runtime poll. Settings are static.
+			return activeTab === 2 ? Promise.resolve() : update();
 		};
 		var root = E('div', { 'class': 'cbi-map wifi7-map' }, [ E('style', {}, `
 			.wifi7-map{container-type:inline-size}
@@ -773,13 +781,15 @@ return view.extend({
 			if (root.isConnected)
 				return;
 			poll.remove(refresh);
+			document.removeEventListener('visibilitychange', resumeTelemetry);
 			observer.disconnect();
 		});
 		// Watch the view container only. A body-wide subtree observer fired on
 		// every badge/card write this page performs on its own telemetry.
 		observer.observe(document.getElementById('view') || root.parentNode || document.body, { childList: true });
 		poll.add(refresh, 5);
-		update(false, true);
+		document.addEventListener('visibilitychange', resumeTelemetry);
+		update(true);
 		return root;
 	},
 	handleSaveApply: null,

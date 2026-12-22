@@ -90,7 +90,7 @@ msgstr ""
 msgid "Configuration applied. Runtime status will refresh."
 msgstr ""
 
-msgid "Configure Wi-Fi 7 Multi-Link Operation interfaces."
+msgid "Configured MLO interfaces may be inactive. Active MLD shows running interfaces. See Connected Clients for actual client links."
 msgstr ""
 
 msgid "Connected Clients"

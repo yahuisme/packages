@@ -685,19 +685,7 @@ function createNodeLatencyRowStateModel() {
 
 function renderNodeSettings(section, data, features, node_latency_row_state) {
 	let s = section, o;
-	/* Keep native tables scrollable without widening the surrounding page. */
-	s.renderContents = function() {
-		const el = form.GridSection.prototype.renderContents.apply(this, arguments);
-		el.classList.add('hp-node-list');
-		return el;
-	};
-	s.renderMoreOptionsModal = function() {
-		return form.GridSection.prototype.renderMoreOptionsModal.apply(this, arguments).then(() => {
-			const modal = this.getActiveModalMap()?.closest('.modal');
-			if (modal)
-				modal.classList.add('hp-node-modal');
-		});
-	};
+	hp.configureGrid(s, 'hp-node-modal');
 	s.rowcolors = true;
 	s.sortable = true;
 	s.nodescriptions = true;
@@ -716,15 +704,11 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	}
 	s.refreshNodeLatencyRow = function(section_id) {
 		let row_state = this.getNodeLatencyRowState(section_id);
-		let latency_id = 'cbi-%s-%s-_latency'.format(data[0], section_id);
-		let test_id = 'cbi-%s-%s-_test_latency'.format(data[0], section_id);
-
-		let status_widget = this.map.findElement('id', latency_id);
-		if (status_widget)
-			dom.content(status_widget, renderNodeLatencyStatusNode(row_state));
-
-		let test_widget = this.map.findElement('id', test_id);
-		let test_button = test_widget ? test_widget.querySelector('button') : null;
+		// IDs are indexed by the document. Do not scan the whole map per result.
+		const status = document.getElementById('cbi-%s-%s-_latency'.format(data[0], section_id));
+		if (!status || !this.map.root.contains(status)) return;
+		dom.content(status, renderNodeLatencyStatusNode(row_state));
+		const test_button = status.closest('tr').querySelector('[data-name="_test_latency"] button');
 		if (test_button) {
 			test_button.textContent = getNodeLatencyActionTitle(row_state);
 			test_button.disabled = this.map.readonly || features.with_clash_api === false || row_state.state === NODE_LATENCY_ROW_STATES.TESTING;
@@ -842,35 +826,7 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	o.rmempty = false;
 	o.modalonly = true;
 
-	o = s.option(form.ListValue, 'type', _('Type'));
-	const disabledTypes = {};
-	o.value('direct', _('Direct'));
-	o.value('anytls', _('AnyTLS'));
-	o.value('http', _('HTTP'));
-	if (features.with_quic) {
-		o.value('hysteria', _('Hysteria'));
-		o.value('hysteria2', _('Hysteria2'));
-		} else {
-		disabledTypes.hysteria = _('Hysteria');
-		disabledTypes.hysteria2 = _('Hysteria2');
-		}
-		o.value('shadowsocks', _('Shadowsocks'));
-	o.value('shadowtls', _('ShadowTLS'));
-	o.value('socks', _('SOCKS'));
-	o.value('ssh', _('SSH'));
-	o.value('trojan', _('Trojan'));
-	if (features.with_quic)
-		o.value('tuic', _('TUIC'));
-	else
-		disabledTypes.tuic = _('TUIC');
-	if (features.with_wireguard && features.with_gvisor)
-		o.value('wireguard', _('WireGuard'));
-	else
-		disabledTypes.wireguard = _('WireGuard');
-	o.value('vless', _('VLESS'));
-	o.value('vmess', _('VMess'));
-	o.rmempty = false;
-	hp.retainUnavailableChoice(o, disabledTypes, !!data[1]);
+	hp.buildProtocolOption(s, data[1]);
 
 	o = s.option(form.Value, 'address', _('Address'));
 	o.datatype = 'host';
@@ -1009,31 +965,7 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	o.depends({'type': 'hysteria2', 'hysteria_obfs_type': /[\s\S]/});
 	o.modalonly = true;
 
-	o = s.option(form.Value, 'hysteria_down_mbps', _('Max download speed'),
-		_('Max download speed in Mbps.'));
-	o.datatype = 'uinteger';
-	o.depends('type', 'hysteria');
-	o.depends('type', 'hysteria2');
-	o.validate = function(section_id, value) {
-		if (section_id && this.section.formvalue(section_id, 'type') === 'hysteria' && !value)
-			return _('Expecting: %s').format(_('non-empty value'));
-
-		return true;
-	}
-	o.modalonly = true;
-
-	o = s.option(form.Value, 'hysteria_up_mbps', _('Max upload speed'),
-		_('Max upload speed in Mbps.'));
-	o.datatype = 'uinteger';
-	o.depends('type', 'hysteria');
-	o.depends('type', 'hysteria2');
-	o.validate = function(section_id, value) {
-		if (section_id && this.section.formvalue(section_id, 'type') === 'hysteria' && !value)
-			return _('Expecting: %s').format(_('non-empty value'));
-
-		return true;
-	}
-	o.modalonly = true;
+	hp.buildHysteriaRates(s);
 
 	o = s.option(form.Value, 'hysteria_stream_receive_window', _('QUIC stream receive window'),
 		_('The QUIC stream-level flow control window for receiving data.'));
@@ -1171,32 +1103,11 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	o.depends({'type': 'tuic','tuic_udp_relay_mode': ''});
 	o.modalonly = true;
 
-	o = s.option(form.Flag, 'tuic_enable_zero_rtt', _('Enable 0-RTT handshake'),
-		_('Enable 0-RTT QUIC connection handshake on the client side. This is not impacting much on the performance, as the protocol is fully multiplexed.<br/>' +
-			'Disabling this is highly recommended, as it is vulnerable to replay attacks.'));
-	o.depends('type', 'tuic');
-	o.modalonly = true;
-
-	o = s.option(form.Value, 'tuic_heartbeat', _('Heartbeat interval'),
-		_('Interval for sending heartbeat packets for keeping the connection alive (in seconds).'));
-	o.datatype = 'uinteger';
-	o.default = '10';
-	o.depends('type', 'tuic');
-	o.modalonly = true;
+	hp.buildTuicSessionOptions(s);
 	/* TUIC config end */
 
 	/* VMess / VLESS config start */
-	o = s.option(form.ListValue, 'vless_flow', _('Flow'));
-	o.value('', _('None'));
-	o.value('xtls-rprx-vision');
-	o.depends('type', 'vless');
-	o.modalonly = true;
-
-	o = s.option(form.Value, 'vmess_alterid', _('Alter ID'),
-		_('Legacy protocol support (VMess MD5 Authentication) is provided for compatibility purposes only, use of alterId > 1 is not recommended.'));
-	o.datatype = 'uinteger';
-	o.depends('type', 'vmess');
-	o.modalonly = true;
+	hp.buildVlessVMessOptions(s);
 
 	o = s.option(form.ListValue, 'vmess_encrypt', _('Encrypt method'));
 	o.value('auto');
@@ -1439,22 +1350,7 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	o.depends('multiplex', '1');
 	o.modalonly = true;
 
-	o = s.option(form.Flag, 'multiplex_brutal', _('Enable TCP Brutal'),
-		_('Enable TCP Brutal congestion control algorithm.'));
-	o.depends('multiplex', '1');
-	o.modalonly = true;
-
-	o = s.option(form.Value, 'multiplex_brutal_down', _('Download bandwidth'),
-		_('Download bandwidth in Mbps.'));
-	o.datatype = 'uinteger';
-	o.depends('multiplex_brutal', '1');
-	o.modalonly = true;
-
-	o = s.option(form.Value, 'multiplex_brutal_up', _('Upload bandwidth'),
-		_('Upload bandwidth in Mbps.'));
-	o.datatype = 'uinteger';
-	o.depends('multiplex_brutal', '1');
-	o.modalonly = true;
+	hp.buildBrutalOptions(s);
 	/* Mux config end */
 
 	/* TLS config start */
@@ -1678,6 +1574,13 @@ return view.extend({
 
 		this.node_latency_row_state = node_latency_row_state;
 
+		const pageActions = () => m.root.closest('#view')?.querySelector('.cbi-page-actions');
+		function lockPage() {
+			const locked = [m.root, pageActions()].filter(el => el && !el.hasAttribute('inert'));
+			locked.forEach(el => el.setAttribute('inert', ''));
+			return () => locked.forEach(el => el.removeAttribute('inert'));
+		}
+
 		let nodeSource;
 		function nodeSources() {
 			const groups = hp.getSubscriptionGroups(data[0]);
@@ -1718,41 +1621,54 @@ return view.extend({
 		const nodeSection = ss;
 		const renderEditor = ss.renderMoreOptionsModal;
 		ss.renderMoreOptionsModal = function() {
-			markDraft();
+			// Suppress an in-flight subscription refresh, not future clean imports.
+			if (subscriptionActionPending) markDraft();
 			return renderEditor.apply(this, arguments);
 		};
-		const renderNodeContents = ss.renderContents;
-		ss.renderContents = function() {
+		// Filter before GridSection loads options and constructs row widgets.
+		ss.filter = id => (uci.get(data[0], id, 'grouphash') || '') === nodeSource;
+		ss.load = function() {
+			nodeSources();
+			return form.GridSection.prototype.load.call(this);
+		};
+		ss.renderContents = function(...args) {
+			const el = form.GridSection.prototype.renderContents.apply(this, args);
+			// A native placeholder must not participate in drag/header sorting.
+			el.querySelector('tr.placeholder')?.classList.remove('cbi-section-table-row');
+			if (nodeSource) el.querySelector('.cbi-section-create').style.display = 'none';
+			return el;
+		};
+		ss.render = async function() {
+			const previous = nodeSource;
 			const groups = nodeSources();
-			const el = renderNodeContents.apply(this, arguments);
+			if (previous !== nodeSource) await this.load(); // Reset after source removal
+			const renderGrid = () => form.GridSection.prototype.render.call(this);
+			const host = E('div', {}, [ await renderGrid() ]);
 			const select = E('select', { 'class': 'cbi-input-select',
-				'change': () => { nodeSource = select.value; updateSource(); }
+				'change': async () => {
+					if (!host.isConnected || nodeSource === select.value) return;
+					const source = nodeSource = select.value;
+					await this.load();
+					if (!host.isConnected || nodeSource !== source) return;
+					const grid = await renderGrid();
+					if (host.isConnected && nodeSource === source) {
+						const create = host.querySelector('.cbi-section-create');
+						create.style.display = source ? 'none' : '';
+						grid.querySelector('.cbi-section-create').replaceWith(create);
+						dom.content(host, grid); // Release old LuCI bindings, keep the Add draft.
+					} else {
+						dom.content(grid, null);
+						dom.data(grid, null);
+					}
+				}
 			}, [ E('option', { 'value': '' }, [ _('Manual nodes') ]),
 				...groups.map(info => E('option', { 'value': info.hash }, [ info.title ])) ]);
 			select.value = nodeSource;
-			const empty = el.querySelector('tr.placeholder') || E('tr', { 'class': 'tr placeholder' }, [
-				E('td', { 'class': 'td', 'colspan': '99' }, [ this.renderSectionPlaceholder() ])
+			return E('div', { 'class': 'hp-node-list' }, [
+				E('label', { 'class': 'hp-node-source', 'style': 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:16px' }, [
+					E('span', {}, [ _('Source') ]), select
+				]), host
 			]);
-			empty.classList.remove('cbi-section-table-row');
-			if (!empty.parentNode)
-				el.querySelector('tbody').appendChild(empty);
-			function updateSource() {
-				let hasVisibleRows = false;
-				for (const row of el.querySelectorAll('tr[data-sid]')) {
-					const visible = (uci.get(data[0], row.dataset.sid, 'grouphash') || '') === nodeSource;
-					row.style.display = visible ? '' : 'none';
-					hasVisibleRows ||= visible;
-				}
-				empty.style.display = hasVisibleRows ? 'none' : '';
-				const create = el.querySelector('.cbi-section-create');
-				if (create)
-					create.style.display = nodeSource ? 'none' : '';
-			}
-			el.prepend(E('label', { 'class': 'hp-node-source', 'style': 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:16px' }, [
-				E('span', {}, [ _('Source') ]), select
-			]));
-			updateSource();
-			return el;
 		};
 		ss.renderRowActions = function(section_id) {
 			const addremove = this.addremove;
@@ -1797,11 +1713,10 @@ return view.extend({
 							const refreshDraftMessage = _('Save or discard your edits before refreshing the node list.');
 							const root = this.map.root;
 							if (!root.isConnected) return;
-							const locked = [root, root.closest('#view')?.querySelector('.cbi-page-actions')]
-								.filter(el => el && !el.hasAttribute('inert'));
+							let unlock;
 							function lock() {
 								importPending = cancel.disabled = true;
-								locked.forEach(el => el.setAttribute('inert', ''));
+								unlock = lockPage();
 							}
 							error('');
 							try {
@@ -1872,7 +1787,7 @@ return view.extend({
 							} finally {
 								if (importPending) {
 									importPending = cancel.disabled = false;
-									locked.forEach(el => el.removeAttribute('inert'));
+									unlock();
 								}
 							}
 						}),
@@ -1881,26 +1796,8 @@ return view.extend({
 				])
 			], 'hp-node-modal')
 		}
-		ss.renderSectionAdd = function(/* ... */) {
-			let el = form.GridSection.prototype.renderSectionAdd.apply(this, arguments),
-				nameEl = el.querySelector('.cbi-section-create-name');
-
-			ui.addValidator(nameEl, 'uciname', true, (v) => {
-				let button = el.querySelector('.cbi-section-create > .cbi-button-add');
-				let uciconfig = this.uciconfig || this.map.config;
-
-				if (!v) {
-					button.disabled = true;
-					return true;
-				} else if (['nil', 'urltest'].includes(v) || uci.get(uciconfig, v)) {
-					button.disabled = true;
-					return _('Expecting: %s').format(_('unique UCI identifier'));
-				} else {
-					button.disabled = null;
-					return true;
-				}
-			}, 'blur', 'keyup');
-
+		ss.renderSectionAdd = function(extra_class) {
+			const el = hp.renderSectionAdd(this, extra_class);
 			el.appendChild(E('button', {
 				'class': 'cbi-button cbi-button-add',
 				'title': _('Import share links'),
@@ -2077,14 +1974,12 @@ return view.extend({
 				let savedRevision;
 				// Native Map.save parses, writes, reloads, then replaces the widgets.
 				// Keep this map and its Save/Apply/Reset controls inert until that redraw ends.
-				const root = this.map.root;
-				const locked = [root, root.parentElement?.querySelector('.cbi-page-actions')]
-					.filter(el => el && !el.hasAttribute('inert'));
-				locked.forEach(el => el.setAttribute('inert', ''));
+				if (!this.map.root.isConnected) return;
+				const unlock = lockPage();
 				try {
 					await this.map.save(() => { savedRevision = draftRevision; }, true);
 				} finally {
-					locked.forEach(el => el.removeAttribute('inert'));
+					unlock();
 				}
 				failure = _('Unable to apply subscription settings.');
 				// Map.save writes session deltas; the updater reads committed settings.
@@ -2266,7 +2161,7 @@ return view.extend({
 						return false;
 
 					const section_ids = Array.from(el.querySelectorAll('.hp-node-list [data-sid]'))
-						.filter(row => row.style.display !== 'none').map(row => row.dataset.sid);
+						.map(row => row.dataset.sid);
 					if (!section_ids.length || m.readonly || features.with_clash_api === false)
 						return false;
 
@@ -2295,7 +2190,7 @@ return view.extend({
 			};
 
 			let attachBulkButton = () => {
-				let actions = (el.parentElement ? el.parentElement.querySelector('.cbi-page-actions') : null) || document.querySelector('.cbi-page-actions');
+				const actions = pageActions();
 				if (!actions)
 					return false;
 

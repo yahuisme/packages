@@ -145,16 +145,24 @@ acc_support() {
 }
 get_acceleration() {
     local hw=null apkeys='call-iptables call-ip6tables call-arptables' acc_config_snapshot acc_runtime_snapshot= acc_filtering_snapshot= key
-    acc_config_snapshot=$(acc_config_load) || acc_config_snapshot=null
+    local hardware_config= vlan_config= pppoe_config= ap_config=
     # Getter-local snapshots only; setters and rollback always read fresh.
     acc_filtering_snapshot=$(acc_vlan_filtering)
     acc_runtime_snapshot=$(for key in $acc_keys; do printf '%s=%s\n' "$key" "$(acc_read "$key")"; done)
     [ ! -d /sys/kernel/debug/ppe ] || { command -v nft >/dev/null && hw=true; }
     [ "$(acc_vlan_filtering)" = 0 ] || apkeys="$apkeys filter-vlan-tagged pass-vlan-input-dev"
-    printf '{"hardware":{"supported":%s,"enabled":%s,"configured":%s},' "$hw" "$(boolean "$(acc_hardware)")" "$(boolean "$(acc_hw_config)")"
-    printf '"vlan":{"supported":%s,"enabled":%s,"configured":%s},' "$(acc_support filter-vlan-tagged)" "$(boolean "$(acc_read filter-vlan-tagged)")" "$(boolean "$(acc_config filter-vlan-tagged)")"
-    printf '"pppoe":{"supported":%s,"enabled":%s,"configured":%s},' "$(acc_support filter-pppoe-tagged)" "$(boolean "$(acc_read filter-pppoe-tagged)")" "$(boolean "$(acc_config filter-pppoe-tagged)")"
-    printf '"ap":{"supported":%s,"enabled":%s,"configured":%s}}' "$(acc_support $apkeys)" "$(boolean "$(acc_ap acc_read)")" "$(boolean "$(acc_ap acc_config)")"
+    # Only the full settings/legacy getter needs committed configuration.
+    if [ "${1:-}" != status ]; then
+        acc_config_snapshot=$(acc_config_load) || acc_config_snapshot=null
+        hardware_config=',"configured":'$(boolean "$(acc_hw_config)")
+        vlan_config=',"configured":'$(boolean "$(acc_config filter-vlan-tagged)")
+        pppoe_config=',"configured":'$(boolean "$(acc_config filter-pppoe-tagged)")
+        ap_config=',"configured":'$(boolean "$(acc_ap acc_config)")
+    fi
+    printf '{"hardware":{"supported":%s,"enabled":%s%s},' "$hw" "$(boolean "$(acc_hardware)")" "$hardware_config"
+    printf '"vlan":{"supported":%s,"enabled":%s%s},' "$(acc_support filter-vlan-tagged)" "$(boolean "$(acc_read filter-vlan-tagged)")" "$vlan_config"
+    printf '"pppoe":{"supported":%s,"enabled":%s%s},' "$(acc_support filter-pppoe-tagged)" "$(boolean "$(acc_read filter-pppoe-tagged)")" "$pppoe_config"
+    printf '"ap":{"supported":%s,"enabled":%s%s}}' "$(acc_support $apkeys)" "$(boolean "$(acc_ap acc_read)")" "$ap_config"
 }
 acc_error() { printf '{"success":false,"error":"%s"}' "$1"; }
 acc_put() { printf '%s\n' "$2" > "/proc/sys/net/bridge/bridge-nf-$1" && [ "$(acc_read "$1")" = "$2" ]; }

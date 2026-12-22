@@ -32,15 +32,16 @@ const {walk, FEATURES} = require('../../tests/homeproxy-editor-parity.cjs');
    for (const [key, value] of Object.entries({type:'vless', uuid:'11111111-1111-4111-8111-111111111111',
        tls:'1', tls_acme:'1', tls_acme_domain:['example.invalid'], tls_acme_dsn:'example.invalid',
        tls_acme_email:'fixture@example.invalid', tls_acme_provider:'letsencrypt', tls_dns01_challenge:'1'})) set(key, value);
-   // Populate both credential branches via their real active widgets once.
+   // Parse only stages fields; actually save each active provider before
+   // checking whether switching providers retains its stored credentials.
    if (!persisted.s1.tls_dns01_ali_akid) {
     set('tls_dns01_provider','alidns');
     set('tls_dns01_ali_akid','fixture-id'); set('tls_dns01_ali_aksec','fixture-secret'); set('tls_dns01_ali_rid','cn-hangzhou');
-    await modal.parse();
+    await modal.save(null,true);
+    assert.equal(persisted.s1.tls_dns01_ali_aksec,'fixture-secret');
    }
    if (!persisted.s1.tls_dns01_cf_api_token) {
     set('tls_dns01_provider','cfdns'); set('tls_dns01_cf_api_token','fixture-token');
-    await modal.parse();
    }
    set('tls_dns01_provider', provider);
    assert.equal(f('tls_dns01_ali_akid').isActive('s1'), provider === 'alidns');

@@ -44,6 +44,14 @@ const watchdog = setTimeout(() => { console.error('FAIL protocol paths stalled')
    const protocols = Array.from(field('type').keylist);
    for (const protocol of protocols) {
     set('type', protocol);
+    if (protocol === 'hysteria' || protocol === 'hysteria2') {
+     for (const key of ['hysteria_down_mbps', 'hysteria_up_mbps']) {
+      const rate = field(key);
+      assert(rate.isActive(sid));
+      assert.equal(rate.validate(sid, ''), protocol === 'hysteria' ? 'Expecting: non-empty value' : true);
+      assert.equal(rate.validate(sid, '20'), true);
+     }
+    }
     for (const o of fields) if (o.isActive(sid)) o.triggerValidation(sid);
     await modal.save(null, true);
     assert.equal(persisted[sid].type, protocol);

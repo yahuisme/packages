@@ -14,9 +14,14 @@ import json, os, sys
 from pathlib import Path
 args=sys.argv[1:]
 while args and args[0].startswith('-'): args.pop(0)
-if len(args)!=2 or args[0]!='get': sys.exit(1)
+if len(args)!=2 or args[0] not in ('get','show'): sys.exit(1)
 with open(os.environ['UCI_LOG'],'a') as log: log.write(' '.join(args)+'\\n')
 db=json.loads(Path(os.environ['STATE']).read_text())
+if args==['show','fan.settings']:
+ print('fan.settings=fancontrol')
+ for k,v in db.items():
+  if k.startswith('fan.settings.'): print(k+"='"+v.replace("'", "'\\\\''")+"'")
+ sys.exit(0)
 if args[1] not in db: sys.exit(1)
 print(db[args[1]])
 '''
@@ -96,10 +101,10 @@ apply_settings
   self.config(**{'fan.settings.curve_preset':'custom','fan.custom.point5_pwm':'254'})
   r=self.run_init(); self.assertNotEqual(r.returncode,0); self.assertEqual(self.log.read_text(),'')
 
- def test_status_uci_get_avoids_wrapper_subshells(self):
+ def test_status_uci_snapshot_failure(self):
   source=(ROOT/'root/usr/libexec/rpcd/luci.fan').read_text()
-  self.assertNotIn('$(uci_value ',source,'capture each UCI get directly, with fallback in the parent shell')
-  for output in ('', 'manual\\n', 'balanced\\n', '127\\n', 'auto'):
+  self.assertNotIn('$(uci_value ',source,'capture UCI directly, with fallback in the parent shell')
+  for output in ('', 'manual\\n', 'balanced\\n', '127\\n', 'auto', "fan.settings.mode='manual'\\nfan.settings.manual_pwm='127'\\n"):
    (self.d/'uci').write_text('#!/bin/sh\nprintf '+shlex.quote(output)+'\nexit 1\n')
    data=json.loads(self.rpc('getStatus').stdout)
    self.assertEqual([data[k] for k in ('uci_mode','uci_preset','uci_manual_pwm')],['unknown','unknown',None])
@@ -166,6 +171,8 @@ apply_settings
   self.assertEqual(data['temp_board'],-12); self.assertEqual(data['fan_rpm'],1500)
   self.assertEqual(data['fan_pwm'],80); self.assertEqual(data['fan_mode'],2)
   self.assertEqual(data['fan_percentage'],31); self.assertTrue(data['available'])
+  self.assertEqual([data[k] for k in ('uci_mode','uci_preset','uci_manual_pwm')],['auto','balanced',127])
+  self.assertNotIn('fan_mode_desc',data)
  def test_removed_methods_cannot_modify_configuration(self):
   before=self.state.read_text()
   for method in ('getCurve','getAllCurves','setMode','setManualPwm','setPreset','setCustomCurve'):

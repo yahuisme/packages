@@ -99,7 +99,10 @@ const opts = (h, id, key) => Array.from(h.field(id,key).options, o => o.value);
   assert.equal(h.db().committed.low.country,'CA');
   assert.equal(h.calls.filter(c=>c.method==='freqlist').length,6,'refresh all bands on shared regulatory change');
   assert.deepEqual(opts(h,'mid','channel'),['auto','36','40']);
-  await h.tab(2); await h.poll();
+  await h.tab(2);
+  const beforeMlo=h.calls.length; await h.poll();
+  assert.deepEqual(h.calls.slice(beforeMlo).map(c=>c.params.command||c.method),
+   ['getWirelessDevices','/usr/libexec/wifi7-status-summary'],'ath12k requires real link evidence, not per-radio info');
   assert.match(h.q('.mlo-overview').textContent,/Multi/);
   assert.match(h.q('.mlo-summary').textContent,/shared/);
   raw = '@@ devices 1\n';

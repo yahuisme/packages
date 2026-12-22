@@ -125,10 +125,13 @@ if (ARGV[0] === 'list') {
 	let hw = hardware(), s = sample(hw);
 	s.mode = configured();
 	s.supported = supported(hw);
-	s.profile = profile_value(profile_path(hw));
-	s.profile_supported = s.supported && s.profile != null;
+	let path = profile_path(hw);
+	s.profile = profile_value(path);
+	// Only a stock topology with an absent attribute confirms auto-only.
+	let unreadable = s.profile == null && path && !!fs.lstat(path);
+	s.profile_supported = !s.supported || unreadable ? null : s.profile != null;
 	s.pending = s.mode == null || (s.profile ?? 0) !== profiles[s.mode];
-	s.fault = !s.supported || (s.profile == null && !!fs.lstat(profile_path(hw))) || fault(hw, s);
+	s.fault = !s.supported || unreadable || fault(hw, s);
 	printf('%J\n', s);
 } else if (ARGV[0] === 'apply' || ARGV[0] === 'stop') {
 	exit(apply(ARGV[0] === 'stop' ? 'auto' : configured()) ? 0 : 1);

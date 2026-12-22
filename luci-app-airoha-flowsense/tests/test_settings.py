@@ -510,6 +510,8 @@ case "$1:$2:$3" in call:service:set) printf '%s\n' "$4";; call:service:delete) :
                 else:
                     self.assertFalse(instances)
                 self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(self.call('getTelemetry').get('probe_state'),
+                                 'disabled' if not enabled else 'no_sample')
 
     def test_monitor_rc_common_does_not_enable_probe_on_failed_enabled_read(self):
         rc, init = self.monitor_init_fixture()
@@ -816,9 +818,26 @@ else:
         mark = self.d / 'unexpected-uci'
         self.script('uci', wrapper.replace('#!/bin/sh\n', '#!/bin/sh\ntouch ' + str(mark) + '\n', 1))
         telemetry = self.call('getTelemetry')
+        self.assertEqual(telemetry.pop('probe_state', None), 'no_sample')
         telemetry.pop('timestamp')
         overview.pop('timestamp')
         self.assertEqual(telemetry, overview)
+        self.assertFalse(mark.exists())
+        sample = self.d / 'var/run/npu-jitter.json'
+        self.script('date', '#!/bin/sh\necho 1000\n')
+        value = dict(timestamp=1000, target='example.com', last_ping=1, deviation=0, samples=1, received=1, loss=0)
+        sample.write_text(json.dumps(value))
+        disabled = sample.with_suffix('.json.disabled')
+        disabled.touch()
+        off = self.call('getTelemetry')
+        self.assertIsNone(off['jitter'])
+        self.assertEqual(off['probe_state'], 'disabled')
+        disabled.unlink()
+        self.assertEqual(self.call('getTelemetry')['jitter'], value)
+        sample.write_text(json.dumps(dict(value, timestamp=970)))
+        stale = self.call('getTelemetry')
+        self.assertIsNone(stale['jitter'])
+        self.assertNotIn('probe_state', stale, 'stale data is neither an initial sample nor proof of disablement')
         self.assertFalse(mark.exists())
 
     def test_monitor_getter_read_failure_is_unknown(self):
@@ -839,6 +858,41 @@ else:
 
     def stage(self, **values):
         return self.call('saveSettings', dict(dict.fromkeys(('hardware', 'vlan', 'pppoe', 'ap', 'enabled'), -1), target='', **values))
+
+    def test_empty_request_without_pending_does_not_create_storage(self):
+        self.assertTrue(self.stage()['success'])
+        self.assertIsNone(self.call('getSettings')['pending'])
+        self.assertTrue(self.call('applySettings')['success'])
+        self.assertFalse((self.d / 'etc/flowsense').exists())
+
+    def test_repeat_save_reuses_only_private_matching_pending(self):
+        payload = dict(hardware=0, vlan=-1, pppoe=-1, ap=-1, target='same.example', enabled=0)
+        pending = self.d / 'etc/flowsense/pending.json'
+        def save():
+            self.assertEqual(self.call('saveSettings', payload), dict(success=True))
+            self.assertEqual(self.call('getSettings')['pending'], payload)
+            self.assertEqual(pending.stat().st_mode & 0o7777, 0o600)
+            self.assertEqual(pending.parent.stat().st_mode & 0o7777, 0o700)
+            return pending.stat().st_ino, pending.stat().st_mtime_ns
+
+        first = save()
+        self.assertEqual(save(), first, 'unchanged Save must not replace pending')
+        with self.held_lock('settings'):
+            self.assertEqual(self.call('saveSettings', payload)['error'], 'busy')
+        pending.chmod(0o644)
+        self.assertNotEqual(save()[0], first[0], 'do not trust the contents of a public file')
+        pending.parent.chmod(0o755)
+        second = save()
+        original = pending.read_bytes()
+        pending.write_bytes(original + b'\n')
+        self.assertNotEqual(save()[0], second[0], 'only reuse canonical bytes')
+        alias = pending.with_name('link')
+        alias.hardlink_to(pending)
+        self.assertNotEqual(save()[0], alias.stat().st_ino, 'a shared inode must not be reused')
+        self.assertEqual(pending.read_bytes(), original)
+        pending.unlink()
+        pending.symlink_to(pending.parent / 'missing')
+        self.assertEqual(self.call('saveSettings', payload)['error'], 'storage')
 
     def test_apply_expected_snapshot_rejects_another_sessions_save(self):
         original = dict(hardware=-1, vlan=-1, pppoe=-1, ap=-1, target='a.example', enabled=0)

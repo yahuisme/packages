@@ -74,7 +74,25 @@ msgstr ""
 msgid "Loss"
 msgstr ""
 
-msgid "Network Quality"
+msgid "No changes to save or apply."
+msgstr ""
+
+msgid "Not yet sampled"
+msgstr ""
+
+msgid "Probe disabled"
+msgstr ""
+
+msgid "Probe failed"
+msgstr ""
+
+msgid "Probe target"
+msgstr ""
+
+msgid "Replies / probes"
+msgstr ""
+
+msgid "Valid ports / total:"
 msgstr ""
 
 msgid "Not enabled"
@@ -165,9 +183,6 @@ msgid "Probe configuration is already saved, but the service state could not be 
 msgstr ""
 
 msgid "Waiting for data"
-msgstr ""
-
-msgid "Window packet loss"
 msgstr ""
 
 msgid "There are pending configuration changes. Apply or revert them before retrying."

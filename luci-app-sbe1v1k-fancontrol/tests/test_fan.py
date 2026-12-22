@@ -185,6 +185,16 @@ class Fan(unittest.TestCase):
         self.mode('boost')
         self.call('apply', rc=1)
 
+    def test_profile_capability(self):
+        profile = self.h / 'device/cooling_profile'
+        self.assertIs(self.status()['profile_supported'], False)
+        put(profile, 'bad')
+        self.assertIsNone(self.status()['profile_supported'])
+        put(profile, 0)
+        self.assertIs(self.status()['profile_supported'], True)
+        (self.z / 'policy').unlink()
+        self.assertIsNone(self.status()['profile_supported'])
+
     def test_rpc_is_read_only(self):
         self.mode('full')
         self.assertEqual(json.loads(self.call('list')), {'status': {}})

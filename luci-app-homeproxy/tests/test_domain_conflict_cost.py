@@ -1,6 +1,7 @@
-"""Production JS/ucode conflict parity and single-group work bound."""
+"""Production JS/ucode conflict parity and suffix work bounds."""
 import json
-
+import random
+import re
 import subprocess
 import tempfile
 import unittest
@@ -12,6 +13,31 @@ APP = Path(__file__).resolve().parents[1]
 def frontend_conflict_source(source):
     start = 'function domainSuffixes' if 'function domainSuffixes' in source else 'function domainSuffixOverlap'
     return source[source.index(start):source.index('const callCurrentNode')]
+
+
+def native_conflict_source():
+    source = (APP / 'root/etc/homeproxy/scripts/homeproxy.uc').read_text()
+    start = source.index('export function splitDomainList')
+    return source[start:source.index('export function resolveLanPolicy')].replace('export function', 'function')
+
+
+def pairwise(groups):
+    previous = []
+    for group in groups:
+        current = [dict(group=group['id'], type=kind, value=value)
+                   for kind, key in [('suffix', 'suffixes'), ('keyword', 'keywords')] for value in group[key]]
+        for left in current:
+            for right in previous:
+                if left['group'] == right['group']:
+                    continue
+                a, b = left['value'], right['value']
+                if left['type'] == right['type'] == 'suffix':
+                    hit = ('.' + a).endswith('.' + b) or ('.' + b).endswith('.' + a)
+                else:
+                    hit = (left['type'] == 'keyword' and a in b) or (right['type'] == 'keyword' and b in a)
+                if hit:
+                    return dict(left=left, right=right)
+        previous.extend(current)
 
 
 class DomainConflictCost(unittest.TestCase):
@@ -46,32 +72,53 @@ if (result?.right.value !== 'a3999.example.com' || result.left.value !== 'sub.a3
         result = subprocess.run(['node', '-e', script], capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_native_single_group_comparisons_stay_linear(self):
-        source = (APP / 'root/etc/homeproxy/scripts/homeproxy.uc').read_text()
-        functions = source[source.index('function domainSuffixOverlap'):source.index('export function resolveLanPolicy')].replace('export function', 'function')
-        # Count pair visitation without changing matching or loop control.
-        if 'const left = entries[i], right = entries[j];' in functions:
-            functions = functions.replace('const left = entries[i], right = entries[j];',
-                                          'checks++; const left = entries[i], right = entries[j];')
-        else:
-            self.assertIn('for (let right in previous) {', functions)
-            functions = functions.replace('for (let right in previous) {',
-                                          'for (let right in previous) { checks++;')
+    def native(self, source):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'cost.uc'
-            path.write_text('let checks=0;\n' + functions + '''
-const group={id:'only',suffixes:[],keywords:[]};
-for(let i=0;i<4000;i++) push(group.suffixes,'host'+i+'.example.com');
-if(findDomainGroupConflict([group])!==null || checks>4000) die('quadratic same-group pairs: '+checks);
-print(checks);
-''')
+            path.write_text(source)
             result = subprocess.run(['ucode', str(path)], capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout, '0')
+            return json.loads(result.stdout)
+
+    def test_native_suffix_work_bound(self):
+        # Instrument loop bodies, including both the former pair loop and index probes.
+        functions, loops = re.subn(r'\b(?:for|while) \([^\n]+\) \{', r'\g<0> checks++;', native_conflict_source())
+        self.assertGreaterEqual(loops, 2)
+        single, disjoint, late = self.native('let checks=0;\n' + functions + '''
+const group={id:'only',suffixes:[],keywords:[]};
+for(let i=0;i<4000;i++) push(group.suffixes,'host'+i+'.example.com');
+assert(findDomainGroupConflict([group])===null);
+const single=checks;
+const a={id:'a',suffixes:[],keywords:[]}, b={id:'b',suffixes:[],keywords:[]};
+for(let i=0;i<1000;i++){push(a.suffixes,'a'+i+'.example.com');push(b.suffixes,'b'+i+'.example.com');}
+checks=0; assert(findDomainGroupConflict([a,b])===null);
+const disjoint=checks;
+push(b.suffixes,'sub.a999.example.com');
+checks=0; const hit=findDomainGroupConflict([a,b]);
+assert(hit.left.value==='sub.a999.example.com' && hit.right.value==='a999.example.com');
+print(sprintf('%J',[single,disjoint,checks]));
+''')
+        self.assertLessEqual(single, 4001)  # one group plus one visit per entry
+        self.assertGreaterEqual(disjoint, 2000)
+        self.assertLessEqual(max(disjoint, late), 20000)
+
+    def test_native_pairwise_differential(self):
+        rng = random.Random(42)
+        suffixes = ['a.x.test', 'b.x.test', 'x.test', 'ax.test', 'v.a.x.test', 'api.org', 'other.org']
+        keywords = ['api', 'ap', 'x', 'test', 'video', 'videostream']
+        cases = [[dict(id=g, suffixes=[value], keywords=[])
+                  for g, value in zip('aba', ['a.x.test', 'b.x.test', 'x.test'])]]
+        for _ in range(500):
+            cases.append([dict(id=rng.choice('abc'), suffixes=rng.choices(suffixes, k=rng.randrange(4)),
+                               keywords=rng.choices(keywords, k=rng.randrange(3))) for _ in range(rng.randrange(2, 7))])
+        hits = self.native(native_conflict_source() + '\nconst cases=' + json.dumps(cases) +
+                           "; print(sprintf('%J',map(cases,(groups)=>findDomainGroupConflict(groups))));")
+        self.assertEqual(len(hits), len(cases))
+        for groups, hit in zip(cases, hits):
+            self.assertEqual(hit, pairwise(groups), groups)
 
     def test_js_and_ucode_preserve_first_conflict_and_nonconflicts(self):
-        helper = (APP / 'root/etc/homeproxy/scripts/homeproxy.uc').read_text()
-        uc = helper[helper.index('function domainSuffixOverlap'):helper.index('export function resolveLanPolicy')].replace('export function', 'function')
+        uc = native_conflict_source()
         client = (APP / 'htdocs/luci-static/resources/view/homeproxy/client.js').read_text()
         js = frontend_conflict_source(client)
         cases = [

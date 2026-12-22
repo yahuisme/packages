@@ -16,6 +16,7 @@ function baselineSources(root) {
    const fixed = "let radioText = E('span', { class: 'mlo-overview-radios' }, devices.length ? devices.map(device => E('span', {}, radiosByName[device] ? radioLabel(radiosByName[device], true) : [ device ])) : _('None'));";
    let text = source.toString();
    for (const [before, after] of [
+    ['Configure Wi-Fi 7 Multi-Link Operation interfaces.', 'Configured MLO interfaces may be inactive. Active MLD shows running interfaces. See Connected Clients for actual client links.'],
     ['resume: function()', 'resume: function(initial)'],
     ['mloRefresh ? mloRefresh()', 'mloRefresh ? mloRefresh(initial)'],
     ['refresh = function()', 'refresh = function(initial)'],
@@ -36,6 +37,10 @@ function baselineSources(root) {
    for (const [before, after] of [
     // These fixtures always return fresh, successful radio information.
     // Replay first-paint reuse, preserving every subsequent poll and its order.
+    // The MT76 MLO fixture needs only netifd. Let the child own that sample;
+    // leave the hidden overview untouched, even on a failed runtime read.
+    ['return update(activeTab === 3).then(function() {', 'if (activeTab === 2) return wireless();\n\t\t\t\treturn update(activeTab === 3).then(function() {'],
+    ['return update(activeTab === 3);', 'return activeTab === 2 ? Promise.resolve() : update(activeTab === 3);'],
     ['function update(includeClients) {', 'function update(includeClients, initial) {'],
     ['update(false);', 'update(false, true);'],
     ["return settled(info(r['.name']));", "return initial ? channelLists[r['.name']].capabilities : settled(info(r['.name']));"],

@@ -247,14 +247,14 @@ return view.extend({
 			});
 		}
 
-		async function validateDomainLists(draft, sectionId, options) {
+		async function validateDomainLists(draft, sectionId, data) {
 			const routingMode = uci.get('homeproxy', 'config', 'routing_mode') || 'bypass_mainland_china';
 			let groups = [ { id: 'direct', label: _('Direct List') } ];
 			if (routingMode === 'bypass_mainland_china')
 				groups.push({ id: 'proxy', label: _('Proxy List') });
 			uci.sections('homeproxy', 'domain_route', (section) => {
 				const id = section['.name'];
-				const setting = (key) => id === sectionId && options?.has(key) ? options.get(key) : section[key];
+				const setting = (key) => id === sectionId ? data.get('homeproxy', id, key) : section[key];
 				if (setting('enabled') === '0')
 					return;
 				groups.push({
@@ -282,21 +282,6 @@ return view.extend({
 
 		function configureDomainListSave(map, sectionId) {
 			const saveMap = map.save;
-			const options = sectionId ? new Map() : null;
-			if (options) {
-				// LuCI parses regular fields before invoking the Save callback.
-				// Hold this dialog's writes locally until cross-list validation passes.
-				const stage = (config, id, key, value) => {
-					if (config !== map.config || id !== sectionId)
-						throw new TypeError('Unexpected diversion editor field');
-					options.set(key, value ?? null);
-				};
-				map.data = {
-					load: uci.load.bind(uci), get: uci.get.bind(uci), sections: uci.sections.bind(uci),
-					set: stage, unset: (config, id, key) => stage(config, id, key, null),
-					save: uci.save.bind(uci)
-				};
-			}
 			map.save = async function(cb, silent) {
 				const uncertain = _('Unable to verify diversion changes. Reload the page before retrying.');
 				if (diversionSaveUncertain)
@@ -310,12 +295,8 @@ return view.extend({
 				try {
 					return await saveMap.call(this, async () => {
 						if (typeof cb === 'function') await cb();
-						await validateDomainLists(draft, sectionId, options);
-						if (options) {
-							submitted = true;
-							for (const [key, value] of options)
-								uci.set('homeproxy', sectionId, key, value);
-						}
+						await validateDomainLists(draft, sectionId, this.data);
+						submitted = !!sectionId;
 
 						/* Keep list text in the same native UCI session as its owner.
 						 * Save stages it; rpcd Apply/rollback/Revert owns persistence. */
@@ -325,7 +306,7 @@ return view.extend({
 							const option = builtin ? id + '_list' : 'domain_list';
 							// LuCI treats '' as unset. A blank line preserves explicit emptiness
 							// and prevents the retained legacy file from becoming active again.
-							uci.set('homeproxy', section, option, content || '\n');
+							this.data.set('homeproxy', section, option, content || '\n');
 						}
 					}, silent);
 				} catch (error) {
@@ -339,7 +320,6 @@ return view.extend({
 						ui.addNotification(null, E('p', {}, error.message), 'error');
 					throw error;
 				} finally {
-					options?.clear();
 					pendingDomainLists.delete(this);
 					saving = false;
 				}
@@ -740,18 +720,7 @@ return view.extend({
 		domainRoutes.addremove = true;
 		domainRoutes.addbtntitle = _('Add diversion group');
 		domainRoutes.nodescriptions = true;
-		domainRoutes.renderMoreOptionsModal = function() {
-			return form.GridSection.prototype.renderMoreOptionsModal.apply(this, arguments).then(() => {
-				const modal = this.getActiveModalMap()?.closest('.modal');
-				if (modal) {
-					modal.classList.add('hp-diversion-modal');
-					modal.appendChild(E('style', {}, [ '#modal_overlay > .hp-diversion-modal { max-width: 100%; }' ]));
-				}
-			});
-		};
-		domainRoutes.addModalOptions = function(section, sectionId) {
-			configureDomainListSave(section.map, sectionId);
-		};
+		hp.configureGrid(domainRoutes, 'hp-diversion-modal', configureDomainListSave);
 		let domainRouteSerial = 0;
 		function newDomainRouteId() {
 			let id;

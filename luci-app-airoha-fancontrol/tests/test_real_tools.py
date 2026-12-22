@@ -17,6 +17,7 @@ class RealTools(unittest.TestCase):
   for name in ('config','delta','override','bin'): (self.d/name).mkdir()
   shutil.copy(ROOT/'root/etc/config/fan', self.d/'config/fan')
   wrapper='''#!/bin/sh
+printf '%s\\n' "$*" >> "$TESTDIR/queries"
 exec "$REAL_UCI" -c "$TESTDIR/config" -C "$TESTDIR/override" -t "$TESTDIR/delta" "$@"
 '''
   (self.d/'bin/uci').write_text(wrapper); (self.d/'bin/uci').chmod(0o755)
@@ -47,6 +48,23 @@ exec "$REAL_UCI" -c "$TESTDIR/config" -C "$TESTDIR/override" -t "$TESTDIR/delta"
    result=self.call(method,{'mode':'auto','pwm':255})
    self.assertNotEqual(result.returncode,0)
    self.assertEqual(self.uci('export','fan').stdout,before)
+
+ def test_one_settings_snapshot(self):
+  for command,expected in [
+   (['delete','fan.settings.curve_preset'],['auto','unknown',127]),
+   (['set','fan.settings.mode=manual'],['manual','unknown',127]),
+   (['set',"fan.settings.extra=foo'\nfan.settings.mode=auto\nbar"],['manual','unknown',127]),
+   (['add_list','fan.settings.curve_preset=quiet'],['manual','quiet',127]),
+   (['add_list','fan.settings.curve_preset=balanced'],['manual','unknown',127]),
+   (['delete','fan.settings'],['unknown','unknown',None])]:
+   with self.subTest(command=command):
+    self.assertEqual(self.uci(*command).returncode,0)
+    log=self.d/'queries'; log.write_text('')
+    result=self.call('getStatus',{})
+    self.assertEqual(result.returncode,0,result.stderr)
+    data=json.loads(result.stdout)
+    self.assertEqual([data[k] for k in ('uci_mode','uci_preset','uci_manual_pwm')],expected)
+    self.assertEqual(len(log.read_text().splitlines()),1)
 
  def test_status_uci_edge_values_keep_get_semantics(self):
   cases=[

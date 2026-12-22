@@ -57,17 +57,37 @@ let sing_features;
 
 /* Log */
 system(`mkdir -p ${RUN_DIR}`);
-function log(...args) {
+// Batch complete lines, never a file handle: validation and reload may spawn
+// children, and the log may be cleared or replaced between batches.
+const log_limit = 4096;
+let log_lines = [], log_bytes = 0;
+
+function flush_log() {
+	if (!log_bytes)
+		return;
+	const lines = log_lines;
+	log_lines = [];
+	log_bytes = 0;
 	const logfile = open(`${RUN_DIR}/homeproxy.log`, 'a');
 	if (!logfile)
 		return;
 
 	try {
-		logfile.write(`${getTime()} [SUBSCRIBE] ${join(' ', args)}\n`);
+		logfile.write(length(lines) === 1 ? lines[0] : join('', lines));
 	} catch (e) {
 		/* Logging must not abort subscription processing. */
 	}
 	logfile.close();
+}
+
+function log(...args) {
+	const line = `${getTime()} [SUBSCRIBE] ${join(' ', args)}\n`;
+	if (log_bytes + length(line) > log_limit)
+		flush_log();
+	push(log_lines, line);
+	log_bytes += length(line);
+	if (log_bytes >= log_limit)
+		flush_log();
 }
 
 function log_error(prefix, error) {
@@ -1533,6 +1553,7 @@ function main() {
 		reconcile_group[groupHash] = false;
 
 		try {
+			flush_log();
 			const res = wGET(url, user_agent, update_proxy);
 			if (isEmpty(res)) {
 				log(sprintf('Failed to fetch resources from group %s.', groupHash));
@@ -1932,6 +1953,7 @@ function main() {
 	const config_changed = !isEmpty(uci.changes(uciconfig));
 	/* Reload reads committed UCI; a failed reload also restores persistence. */
 	if (config_changed) {
+		flush_log();
 		const result = commit_subscription_changes();
 		if (result !== true) return result;
 	}
@@ -1958,11 +1980,13 @@ if (!isEmpty(subscription_urls))
 		if (type(sing_features?.version) !== 'string' || !match(sing_features.version, /^[^[:space:]]+$/))
 			die('sing-box capabilities are unknown; subscription configuration not changed');
 		const result = call(main);
+		flush_log();
 		if (result in [3, 4, 5])
 			exit(result);
 		if (result === false)
 			exit(1);
 	} catch(e) {
 		log_error('[FATAL ERROR] An error occurred during updating subscriptions', e);
+		flush_log();
 		exit(1);
 	}

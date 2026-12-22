@@ -683,6 +683,35 @@ class Backend(unittest.TestCase):
         (dt / 'compatible').write_bytes(b'quote"\\\x01test\tend\0')
         self.assertEqual(self.call('getInfo')['soc_compat'], 'quote"\\\x01test\tend')
 
+    def test_repeat_save_reuses_only_private_matching_pending(self):
+        payload = dict(governor='performance', freq='1400000')
+        pending = self.root / 'etc/airoha-npu/pending.json'
+        def save():
+            self.assertEqual(self.call('saveSettings', payload), dict(result='ok'))
+            self.assertEqual(self.call('getSettings')['pending'], payload)
+            self.assertEqual(pending.stat().st_mode & 0o7777, 0o600)
+            self.assertEqual(pending.parent.stat().st_mode & 0o7777, 0o700)
+            return pending.stat().st_ino, pending.stat().st_mtime_ns
+
+        first = save()
+        self.assertEqual(save(), first, 'unchanged Save must not replace pending')
+        with self.held_lock():
+            self.assertEqual(self.call('saveSettings', payload)['error'], 'busy')
+        pending.chmod(0o644)
+        self.assertNotEqual(save()[0], first[0], 'do not trust the contents of a public file')
+        pending.parent.chmod(0o755)
+        second = save()
+        original = pending.read_bytes()
+        pending.write_bytes(original + b'\n')
+        self.assertNotEqual(save()[0], second[0], 'only reuse canonical bytes')
+        alias = pending.with_name('link')
+        alias.hardlink_to(pending)
+        self.assertNotEqual(save()[0], alias.stat().st_ino, 'a shared inode must not be reused')
+        self.assertEqual(pending.read_bytes(), original)
+        pending.unlink()
+        pending.symlink_to(pending.parent / 'missing')
+        self.assertEqual(self.call('saveSettings', payload)['error'], 'storage')
+
     def test_apply_expected_snapshot_rejects_another_sessions_save(self):
         original = dict(governor='performance', freq='1400000')
         replacement = dict(governor='powersave', freq='500000')

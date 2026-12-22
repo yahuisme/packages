@@ -72,7 +72,15 @@ const watchdog=setTimeout(()=>{console.error('FAIL diversion URLTest gate stalle
   const later=walk(again),get=name=>later.find(o=>o.option===name);
   get('node').getUIElement('route_test').setValue('n1');get('node').triggerValidation('route_test');again.checkDepends();
   assert(!get('urltest_nodes').isActive('route_test'),'Switching target hides selector but retains saved members');
-  await again.save(null,true);assert.deepEqual(Array.from(persisted.route_test.urltest_nodes),['n2']);
+  const routing=unrelated.getUIElement('config');routing.setValue('80,443');unrelated.triggerValidation('config');
+  await grid.handleModalSave(again,{});
+  assert(!grid.getActiveModalMap());
+  assert.equal(persisted.route_test.node,'n1');
+  assert.deepEqual(Array.from(persisted.route_test.urltest_nodes),['n2']);
+  assert.equal(unrelated.getUIElement('config'),routing,'diversion Save preserves routing draft widget');
+  assert.equal(unrelated.formvalue('config'),'80,443');
+  assert.equal(persisted.config.routing_port,'53,443','diversion Save must not submit routing changes');
+  await h.map.save(null,true);assert.equal(persisted.config.routing_port,'80,443');
   h.mods.uci.set('homeproxy','route_test','urltest_nodes',['n2','missing','n2']);
   h.mods.homeproxy.reconcileUrltestNodes('homeproxy');
   assert.deepEqual(Array.from(h.mods.uci.get('homeproxy','route_test','urltest_nodes')),['n2']);

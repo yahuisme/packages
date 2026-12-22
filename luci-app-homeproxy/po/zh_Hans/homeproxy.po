@@ -1778,6 +1778,9 @@ msgstr "测速需要 Clash API 支持"
 msgid "Unable to verify node removal. Reload the page before retrying."
 msgstr "无法确认节点是否已移除，请重新加载页面后再重试"
 
+msgid "Unable to verify the saved entry. Reload the page before retrying."
+msgstr "无法确认此条目是否已保存，请重新加载页面后再重试"
+
 msgid "Unable to verify diversion changes. Reload the page before retrying."
 msgstr "无法确认分流变更是否已保存，请重新加载页面后再重试"
 

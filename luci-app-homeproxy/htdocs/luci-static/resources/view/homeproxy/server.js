@@ -159,15 +159,7 @@ return view.extend({
 		s.rowcolors = true;
 		s.sortable = true;
 		s.nodescriptions = true;
-		s.renderMoreOptionsModal = function() {
-			return form.GridSection.prototype.renderMoreOptionsModal.apply(this, arguments).then(() => {
-				const modal = this.getActiveModalMap()?.closest('.modal');
-				if (modal) {
-					modal.classList.add('hp-server-modal');
-					modal.appendChild(E('style', {}, [ '#modal_overlay > .hp-server-modal { max-width: 100%; }' ]));
-				}
-			});
-		};
+		hp.configureGrid(s, 'hp-server-modal');
 		s.modaltitle = L.bind(hp.loadModalTitle, this, _('Server'), _('Add a server'), data[0]);
 		s.sectiontitle = L.bind(hp.loadDefaultLabel, this, data[0]);
 		s.renderSectionAdd = L.bind(hp.renderSectionAdd, this, s);
@@ -187,31 +179,7 @@ return view.extend({
 			_('Allow access from the Internet.'));
 		o.editable = true;
 
-		o = s.option(form.ListValue, 'type', _('Type'));
-		const disabledTypes = {};
-		o.value('anytls', _('AnyTLS'));
-		o.value('http', _('HTTP'));
-		if (features.with_quic) {
-			o.value('hysteria', _('Hysteria'));
-			o.value('hysteria2', _('Hysteria2'));
-			o.value('naive', _('NaïveProxy'));
-		} else {
-			disabledTypes.hysteria = _('Hysteria');
-			disabledTypes.hysteria2 = _('Hysteria2');
-			disabledTypes.naive = _('NaïveProxy');
-		}
-		o.value('mixed', _('Mixed'));
-		o.value('shadowsocks', _('Shadowsocks'));
-		o.value('socks', _('SOCKS'));
-		o.value('trojan', _('Trojan'));
-		if (features.with_quic)
-			o.value('tuic', _('TUIC'));
-		else
-			disabledTypes.tuic = _('TUIC');
-		o.value('vless', _('VLESS'));
-		o.value('vmess', _('VMess'));
-		o.rmempty = false;
-		hp.retainUnavailableChoice(o, disabledTypes, !!data[1]);
+		hp.buildProtocolOption(s, data[1]);
 
 		o = s.option(form.Value, 'address', _('Listen address'));
 		o.placeholder = '::';
@@ -270,31 +238,7 @@ return view.extend({
 		o.modalonly = true;
 
 		/* Hysteria (2) config start */
-		o = s.option(form.Value, 'hysteria_down_mbps', _('Max download speed'),
-			_('Max download speed in Mbps.'));
-		o.datatype = 'uinteger';
-		o.depends('type', 'hysteria');
-		o.depends('type', 'hysteria2');
-		o.validate = function(section_id, value) {
-			if (section_id && this.section.formvalue(section_id, 'type') === 'hysteria' && !value)
-				return _('Expecting: %s').format(_('non-empty value'));
-
-			return true;
-		}
-		o.modalonly = true;
-
-		o = s.option(form.Value, 'hysteria_up_mbps', _('Max upload speed'),
-			_('Max upload speed in Mbps.'));
-		o.datatype = 'uinteger';
-		o.depends('type', 'hysteria');
-		o.depends('type', 'hysteria2');
-		o.validate = function(section_id, value) {
-			if (section_id && this.section.formvalue(section_id, 'type') === 'hysteria' && !value)
-				return _('Expecting: %s').format(_('non-empty value'));
-
-			return true;
-		}
-		o.modalonly = true;
+		hp.buildHysteriaRates(s);
 
 		o = s.option(form.ListValue, 'hysteria_auth_type', _('Authentication type'));
 		o.value('', _('Disable'));
@@ -396,32 +340,11 @@ return view.extend({
 		o.depends('type', 'tuic');
 		o.modalonly = true;
 
-		o = s.option(form.Flag, 'tuic_enable_zero_rtt', _('Enable 0-RTT handshake'),
-			_('Enable 0-RTT QUIC connection handshake on the client side. This is not impacting much on the performance, as the protocol is fully multiplexed.<br/>' +
-				'Disabling this is highly recommended, as it is vulnerable to replay attacks.'));
-		o.depends('type', 'tuic');
-		o.modalonly = true;
-
-		o = s.option(form.Value, 'tuic_heartbeat', _('Heartbeat interval'),
-			_('Interval for sending heartbeat packets for keeping the connection alive (in seconds).'));
-		o.datatype = 'uinteger';
-		o.default = '10';
-		o.depends('type', 'tuic');
-		o.modalonly = true;
+		hp.buildTuicSessionOptions(s);
 		/* TUIC config end */
 
 		/* VLESS / VMess config start */
-		o = s.option(form.ListValue, 'vless_flow', _('Flow'));
-		o.value('', _('None'));
-		o.value('xtls-rprx-vision');
-		o.depends('type', 'vless');
-		o.modalonly = true;
-
-		o = s.option(form.Value, 'vmess_alterid', _('Alter ID'),
-			_('Legacy protocol support (VMess MD5 Authentication) is provided for compatibility purposes only, use of alterId > 1 is not recommended.'));
-		o.datatype = 'uinteger';
-		o.depends('type', 'vmess');
-		o.modalonly = true;
+		hp.buildVlessVMessOptions(s);
 		/* VMess config end */
 
 		/* Transport config start */
@@ -538,22 +461,7 @@ return view.extend({
 		o.modalonly = true;
 
 		if (features.hp_has_tcp_brutal) {
-			o = s.option(form.Flag, 'multiplex_brutal', _('Enable TCP Brutal'),
-				_('Enable TCP Brutal congestion control algorithm.'));
-			o.depends('multiplex', '1');
-			o.modalonly = true;
-
-			o = s.option(form.Value, 'multiplex_brutal_down', _('Download bandwidth'),
-				_('Download bandwidth in Mbps.'));
-			o.datatype = 'uinteger';
-			o.depends('multiplex_brutal', '1');
-			o.modalonly = true;
-
-			o = s.option(form.Value, 'multiplex_brutal_up', _('Upload bandwidth'),
-				_('Upload bandwidth in Mbps.'));
-			o.datatype = 'uinteger';
-			o.depends('multiplex_brutal', '1');
-			o.modalonly = true;
+			hp.buildBrutalOptions(s);
 		}
 		/* Mux config end */
 

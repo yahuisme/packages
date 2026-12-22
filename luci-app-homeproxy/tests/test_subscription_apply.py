@@ -19,7 +19,7 @@ from test_subscription_parsing import BASE
 class SubscriptionApply(unittest.TestCase):
     def run_subscription(self, root, command, *, changed=True, commit=True,
                          running=True, payload=reconcile.GOOD,
-                         env=None):
+                         env=None, trace_log=False):
         """Reuse the real-parser/main fixture, replacing only its apply stub."""
         production = (BASE / 'update_subscriptions.uc').read_text()
         helper = production[production.index('function service_command'):production.index('function publish_subscription_changes')]
@@ -35,7 +35,23 @@ class SubscriptionApply(unittest.TestCase):
             if args[0] != 'ucode':
                 return real_run(args, **kwargs)
             source = Path(args[-1]).read_text()
-            source = source.replace('function log(...args) {}', "function log(...args) { warn(join(' ', args) + '\\n'); }")
+            if trace_log:
+                # Exercise the real logger and exit path. Trace native append handles
+                # around downloads and the inherited-descriptor service handoff.
+                logger = production[production.index('\n', production.index('system(`mkdir')):production.index('function log_missing_quic')]
+                source = source.replace('function flush_log() {}', '')
+                source = source.replace("function log_error(...args){warn(sprintf('%J',args));}", '')
+                source = source.replace('function log(...args) {}', "import * as fs from 'fs';\nconst RUN_DIR=" + json.dumps(str(root)) + r''';
+function getTime(){return 'TIME';}
+function open(path, mode){
+    warn('OPEN\n');
+    const fd=fs.open(path, mode);
+    if(!fd) return null;
+    return {write:(text)=>fd.write(text),close:function(){warn('CLOSE\n');return fd.close();}};
+}
+''' + logger)
+            else:
+                source = source.replace('function log(...args) {}', "function log(...args) { warn(join(' ', args) + '\\n'); }")
             source = source.replace('function reload_service(){return 0;}\n', '')
             source = source.replace('function commit_subscription_changes()',
                                     helper + 'function commit_subscription_changes()', 1)
@@ -57,6 +73,47 @@ class SubscriptionApply(unittest.TestCase):
         with patch.object(reconcile.subprocess, 'run', run):
             reconcile.SubscriptionReconcile().run_main(payload)
         return captured[0]
+
+    def test_bounded_log_batches_before_reload_and_on_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            command = root / 'service'
+            log = root / 'homeproxy.log'
+            log.write_text('previous\n')
+            command.write_text(f'''#!/bin/sh
+cp '{log}' '{root / 'before'}'
+printf 'cleared\\n' > '{log}'
+''')
+            command.chmod(0o700)
+            nodes = [dict(remarks=f'node{i}', server=f'n{i}.example', server_port=443,
+                          method='aes-128-gcm', password='fixture') for i in range(512)]
+            result = self.run_subscription(root, str(command), payload=json.dumps(nodes), trace_log=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            before = (root / 'before').read_text().splitlines()
+            self.assertEqual(before[0], 'previous')
+            self.assertEqual(before[-512:], [f'TIME [SUBSCRIBE] Adding node: node{i}.' for i in range(512)])
+            self.assertEqual(log.read_text().splitlines(), ['cleared', 'TIME [SUBSCRIBE] 512 added, 0 updated, 2 removed.',
+                                                           'TIME [SUBSCRIBE] Successfully updated subscriptions.'])
+            trace, after = result.stderr.split('COMMIT\n')
+            opens = trace.count('OPEN\n')
+            self.assertEqual(trace, 'OPEN\nCLOSE\n' * opens)
+            self.assertEqual(after.count('OPEN\n'), after.count('CLOSE\n'))
+            self.assertGreater(opens, 1)
+            self.assertLessEqual(opens, 16)
+
+    def test_logging_failure_does_not_abort_and_fatal_error_flushes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / 'homeproxy.log'
+            log.mkdir()
+            result = self.run_subscription(root, 'true', trace_log=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('COMMIT', result.stderr)
+            log.rmdir()
+            result = self.run_subscription(root, 'true', commit=False, trace_log=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('[FATAL ERROR]', log.read_text())
+            self.assertIn('failed to commit subscription changes', log.read_text())
 
     def test_subscription_failure_retains_runtime(self):
         real_run = subprocess.run

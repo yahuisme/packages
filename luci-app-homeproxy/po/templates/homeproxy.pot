@@ -2713,6 +2713,9 @@ msgstr ""
 msgid "Unable to verify node removal. Reload the page before retrying."
 msgstr ""
 
+msgid "Unable to verify the saved entry. Reload the page before retrying."
+msgstr ""
+
 msgid "Unable to verify diversion changes. Reload the page before retrying."
 msgstr ""
 

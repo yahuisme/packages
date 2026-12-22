@@ -31,6 +31,13 @@ if (errorTest) {
   for(let i=bytes.readUInt32BE(bytes.length-4);i<bytes.length-4;i+=16)
    w.TR[bytes.readUInt32BE(i).toString(16).padStart(8,'0')]=bytes.subarray(bytes.readUInt32BE(i+8),bytes.readUInt32BE(i+8)+bytes.readUInt32BE(i+12)).toString();
   assert.equal(w._('Refresh current state'),'刷新当前状态');
+  assert.equal(w._('No changes to save or apply.'),'没有需要保存或应用的更改。');
+  assert.equal(w._('Not yet sampled'),'尚未采样');
+  assert.equal(w._('Probe disabled'),'探测已关闭');
+  assert.equal(w._('Probe failed'),'本次探测失败');
+  assert.equal(w._('Probe target'),'探测目标');
+  assert.equal(w._('Replies / probes'),'收到应答 / 探测次数');
+  assert.equal(w._('Valid ports / total:'),'有效端口 / 总数：');
   assert.equal(w._('Current state refreshed.'),'当前状态已刷新。');
   assert.equal(w._('Runtime differs from the saved configuration. Unedited settings are left alone.'),'运行状态与已保存的配置不一致。未编辑的设置不会更改。');
   assert.equal(w._('Hardware status reflects firewall rules, not measured accelerated traffic.'),'硬件加速状态反映防火墙规则，不代表已测得加速流量。');
@@ -54,7 +61,7 @@ mods.request.post=async(url,req)=>{
   result=[0,JSON.parse(output)];
  }
  else if(method==='getTelemetry')result=overviewError?[6]:[0,sample];
- else if(method==='getAcceleration')result=accelerationError?[6]:[0,accelerationSample];
+ else if(method==='getAcceleration'||method==='getAccelerationStatus')result=accelerationError?[6]:[0,accelerationSample];
  else if(method==='getSettings')result=[0,{success:true,pending:staged,monitor:overviewError?null:sample.monitor}];
  else if(method==='saveSettings'){if(failure==='save')result=[0,{success:false,error:'storage'}];else {staged={...v};result=[0,{success:true}]}}
  else if(method==='applySettings'){
@@ -95,6 +102,9 @@ function count(name){return calls.filter(n=>n===name).length;}
   assert.equal(control('hardware').disabled,false);
   if(expected===null) {
    assert.equal(control('target').value,'');
+   await mods.app.handleSave();assert.equal((await mods.app.load())[0].pending,null);
+   assert(!fs.existsSync(path.join(base,'etc/flowsense')));
+   edit('hardware',!control('hardware').checked);
    await mods.app.handleSave();assert.equal((await mods.app.load())[0].pending.enabled,-1);
    assert.deepEqual(snapshot(),before);assert(!fs.existsSync(path.join(base,'monitor-restarts')));
   } else {
@@ -125,7 +135,7 @@ function count(name){return calls.filter(n=>n===name).length;}
  const until=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await settle();}throw Error('Timed out waiting for footer operation');};
  for(const first of ['save','apply'])for(const rejectSave of [false,true]) {
   const input=root.querySelector('[data-name="target"] input[type="text"]');
-  const desired=first+'-busy.example',oldRuntime=sample.monitor.target;
+  const desired=first+(rejectSave?'-reject':'')+'-busy.example',oldRuntime=sample.monitor.target;
   input.value=desired;input.dispatchEvent(new w.Event('input'));
   const start=calls.length;hold=deferred();if(rejectSave)failure='save';
   button(first).click();await until(()=>calls.slice(start).includes('saveSettings'));
@@ -156,6 +166,7 @@ function count(name){return calls.filter(n=>n===name).length;}
   let cases=0;
   for(const field of ['acceleration_error','monitor_error','error'])for(const [code,message] of [...Object.entries(expected),['future_code',unknown],['constructor',unknown],[hostile,unknown]]) {
    for(const method of field==='error'?['saveSettings','applySettings','getSettings','getSettingsAfterApply']:['applySettings']) {
+    root.querySelector('[data-name="target"] input[type=text]').value='error-'+cases+'.example';
     injected={method:method==='getSettingsAfterApply'?'getSettings':method,skip:method==='getSettingsAfterApply'?2:0,result:{success:false,[field]:code}};
     if(method==='saveSettings')await mods.app.handleSave();else await mods.app.handleSaveApply();
     assert(notification.textContent.includes(message),`${method}/${field}/${code}: ${notification.textContent}`);
@@ -167,12 +178,14 @@ function count(name){return calls.filter(n=>n===name).length;}
    }
   }
   for(const method of ['saveSettings','getSettings','applySettings','getSettingsAfterApply','getAcceleration']) {
+   root.querySelector('[data-name="target"] input[type=text]').value='error-'+cases+'.example';
    injected={method:method==='getSettingsAfterApply'?'getSettings':method,skip:method==='getSettingsAfterApply'?2:0,transport:true};await mods.app.handleSaveApply();
    assert(!/pending_changes|RPC|<img|Error/.test(notification.textContent),notification.textContent);
    assert(/[\u4e00-\u9fff]/.test(notification.textContent));
    assert(notification.closest('.alert-message').classList.contains(['getSettingsAfterApply','getAcceleration'].includes(method)?'warning':'error'));
    injected=null;await mods.app.refreshSettings();cases++;
   }
+  root.querySelector('[data-name="target"] input[type=text]').value='error-'+cases+'.example';
   injected=null;await mods.app.handleSaveApply();assert.equal(staged,null);assert.equal(notification.textContent,'设置已保存并应用');
   assert.equal(count('apply'),0);console.log(`PASS ${cases} Chinese failure notification cases through real LuCI RPC/form/UI; retry passed`);w.close();return;
  }
