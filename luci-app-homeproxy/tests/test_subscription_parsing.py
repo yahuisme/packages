@@ -75,9 +75,19 @@ print(sprintf('%J', { calls, valid: length(filter(nodes, (node) => node?.port ==
                 result = self.parse('parse_uri(' + json.dumps(proxy) + ')')
                 self.assertEqual(result['tls_insecure'], expected)
 
-    def parse(self, expression, production_ech=False, with_utls=True):
+    def test_quic_transport_requires_core_support(self):
+        for node in ['trojan://fixture@example.com:443?type=quic',
+                     {'nodetype': 'mihomo', 'type': 'trojan', 'server': 'example.com',
+                      'port': 443, 'network': 'quic', 'password': 'fixture'}]:
+            expression = 'parse_uri(' + json.dumps(node) + ')'
+            with self.subTest(node=node):
+                self.assertIsNone(self.parse(expression, with_quic=False))
+                self.assertEqual(self.parse(expression)['transport'], 'quic')
+
+    def parse(self, expression, production_ech=False, with_utls=True, with_quic=True):
         h=(BASE/'homeproxy.uc').read_text(); s=(BASE/'update_subscriptions.uc').read_text()
         preamble = PREAMBLE.replace('with_utls:true', 'with_utls:' + str(with_utls).lower())
+        preamble = preamble.replace('with_quic:true', 'with_quic:' + str(with_quic).lower())
         ech = ''
         if production_ech:
             ech = h[h.index('export function parseECHConfig'):h.index('export function addECHDNS')].replace('export function', 'function')

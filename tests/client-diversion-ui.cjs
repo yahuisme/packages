@@ -12,10 +12,10 @@ const choices=new Map();
 function E(tag,attrs,children){const node=document.createElement(tag);node.append(...children);return node;}
 try {
  // Evaluate only trusted local production source; no user data is evaluated.
- new Function('domainRoutes','form','proxy_nodes','uci','_','E','let dro;'+src.slice(start,end))(
+ new Function('domainRoutes','form','proxy_nodes','uci','_','E','tailscaleUnavailable','let dro;'+src.slice(start,end))(
   {option:()=>option={value(key,label){choices.set(key,label);},cfgvalue:()=>selected}},
   {ListValue:{}},{good:'<img src=x onerror=evil()> & Good node'},
-  {sections:(_c,_t,cb)=>cb({node:'gone'}),get:()=> '1'},s=>s,E);
+  {sections:(_c,_t,cb)=>cb({node:'gone'}),get:()=> '1'},s=>s,E,false);
  assert.equal(option.textvalue('route'),'Node unavailable; using the main node.');
  selected='good';
  const label=option.textvalue('route');
@@ -26,7 +26,7 @@ try {
  assert.equal(option.textvalue('route'),'[Tailscale] Tailscale');
  selected='urltest';
  assert.equal(option.textvalue('route'),'URLTest');
- assert.equal(option.validate, undefined);
+ assert(choices.has('tailscale'),'supported core offers Tailscale');
  assert.equal((src.match(/domainMatchDescription/g)||[]).length,4);
  console.log('PASS: diversion unknown/known/Tailscale labels, literal DOM choices and shared domain help');
 } finally {dom.window.close();}

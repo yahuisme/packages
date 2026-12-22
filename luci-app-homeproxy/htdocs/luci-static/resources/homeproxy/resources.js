@@ -111,9 +111,15 @@ function getResources(o, types, previous) {
 			text = _('Recovery failed. Check the log and retained backup before retrying.');
 		else if (res.cleanup_failed === true)
 			text = _('Resource changes were kept, but cleanup failed. Check the log before retrying.');
-		else if (res.apply_failed)
-			text = _('HomeProxy failed to reload. The previous resources were restored.');
-		else if (res.status === 0) {
+		else if (res.apply_failed) {
+			const failed = String(res.failed || '').split(',');
+			if (failed.includes('service-lock'))
+				text = _('HomeProxy is busy. Existing resources were not changed.');
+			else if (failed.includes('service-state'))
+				text = _('Could not verify the service state. Existing resources were not changed.');
+			else
+				text = _('HomeProxy failed to reload. The previous resources were restored.');
+		} else if (res.status === 0) {
 			text = action === 'remove' ? _('Deleted') : action === 'download' ? _('Downloaded') : _('Updated');
 			status = 'success';
 		} else if (res.status === 3) {
@@ -145,7 +151,8 @@ function getResources(o, types, previous) {
 				for (const item of Array.isArray(res.resources) ? res.resources : []) {
 					if (!item || !resources.some((r) => r.type === item.type)) continue;
 					missing.delete(item.type);
-					showResult(item.type, { ...item, apply_failed: res.apply_failed, rollback_failed: res.rollback_failed,
+					showResult(item.type, { ...item, failed: res.failed,
+						apply_failed: item.status !== 3 && res.apply_failed, rollback_failed: res.rollback_failed,
 						cleanup_failed: item.status !== 3 && res.cleanup_failed });
 				}
 				// A terminal job can stop before visiting every rule. No evidence for a

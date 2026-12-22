@@ -207,6 +207,7 @@ return view.extend({
 		let m, s, o, ss, so;
 
 		let features = data[1] || {};
+		const tailscaleUnavailable = !!features.version && features.with_tailscale !== true;
 		// Newer LuCI firewall widgets take the Hosts instance, older ones its address map.
 		const hints = data[2];
 		const hosts = typeof hints?.getIPHints === 'function' ? hints : hints?.hosts;
@@ -753,7 +754,10 @@ return view.extend({
 		dro.value('urltest', _('URLTest'));
 		for (let i in proxy_nodes)
 			dro.value(i, E('span', {}, [proxy_nodes[i]]));
-		dro.value('tailscale', _('[Tailscale] Tailscale'));
+		if (!tailscaleUnavailable)
+			dro.value('tailscale', _('[Tailscale] Tailscale'));
+		else
+			hp.retainUnavailableChoice(dro, { tailscale: _('[Tailscale] Tailscale') }, true);
 		uci.sections('homeproxy', 'domain_route', (section) => {
 			if (section.node && !['tailscale', 'urltest'].includes(section.node) && !proxy_nodes[section.node])
 				dro.value(section.node, _('Unavailable node: %s').format(section.node));
@@ -763,6 +767,8 @@ return view.extend({
 			const value = this.cfgvalue(section_id);
 			if (value === 'urltest')
 				return _('URLTest');
+			if (value === 'tailscale' && tailscaleUnavailable)
+				return _('Tailscale is unavailable in this core.');
 			if (value === 'tailscale' && uci.get('homeproxy', 'tailscale', 'enabled') === '1')
 				return _('[Tailscale] Tailscale');
 			return value !== 'tailscale' && proxy_nodes[value] ? E('span', {}, [proxy_nodes[value]]) :
@@ -811,6 +817,14 @@ return view.extend({
 			_('Enable the sing-box Tailscale endpoint. A main node must also be enabled.'));
 		so.default = so.disabled;
 		so.rmempty = false;
+		if (tailscaleUnavailable) {
+			so.description = _('Tailscale is unavailable in this core.');
+			so.renderWidget = function(id, index, value) {
+				// An existing endpoint can be switched off, not silently removed or re-enabled.
+				this.readonly = this.map.readonly || value !== this.enabled;
+				return form.Flag.prototype.renderWidget.call(this, id, index, value);
+			};
+		}
 
 		so = ss.option(form.Value, 'auth_key', _('Authentication key'),
 			_('Used only when creating the node. Leave empty to sign in using the login button below.'));
@@ -822,6 +836,7 @@ return view.extend({
 		so = ss.option(form.DummyValue, '_tailscale_status', _('Login status'));
 		so.depends('enabled', '1');
 		so.renderWidget = function(section_id) {
+			if (tailscaleUnavailable) return E('span', {}, _('Status unavailable'));
 			const container = E('div', {}, _('Collecting data...'));
 			let previous;
 			lifecycle.poll(container, 'tailscale-status',

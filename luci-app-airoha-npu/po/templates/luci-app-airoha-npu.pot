@@ -106,6 +106,30 @@ msgstr ""
 msgid "Settings applied, but the current status could not be refreshed."
 msgstr ""
 
+msgid "SoC & CPU Architecture"
+msgstr ""
+
+msgid "Online CPUs"
+msgstr ""
+
+msgid "Current Frequency"
+msgstr ""
+
+msgid "Frequency Limit"
+msgstr ""
+
+msgid "Current Governor"
+msgstr ""
+
+msgid "NPU & Acceleration Engine"
+msgstr ""
+
+msgid "Driver Binding"
+msgstr ""
+
+msgid "Clock Rate"
+msgstr ""
+
 msgid "SoC & NPU Details"
 msgstr ""
 

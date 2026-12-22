@@ -35,6 +35,7 @@ if (errorTest) {
   assert.equal(w._('Not yet sampled'),'尚未采样');
   assert.equal(w._('Probe disabled'),'探测已关闭');
   assert.equal(w._('Probe failed'),'本次探测失败');
+  assert.equal(w._('Window packet loss'),'采样窗口丢包率');
   assert.equal(w._('Probe target'),'探测目标');
   assert.equal(w._('Replies / probes'),'收到应答 / 探测次数');
   assert.equal(w._('Valid ports / total:'),'有效端口 / 总数：');

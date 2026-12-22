@@ -225,6 +225,8 @@ function parseShareLink(uri, features) {
 			/* WeChat-Video / FakeTCP are unsupported by sing-box currently */
 			if (!features.with_quic || (params.get('protocol') && params.get('protocol') !== 'udp'))
 				return null;
+			if (!params.get('upmbps') || !params.get('downmbps'))
+				return null;
 
 			config = {
 				label: url.hash ? decodeURIComponent(url.hash.slice(1)) : null,
@@ -250,7 +252,7 @@ function parseShareLink(uri, features) {
 			url = new URL('http://' + uri[1]);
 			params = url.searchParams;
 
-			if (!features.with_quic)
+			if (!features.with_quic || !url.username)
 				return null;
 
 			config = {
@@ -403,7 +405,7 @@ function parseShareLink(uri, features) {
 			/* Unsupported protocol */
 			if (params.get('type') === 'kcp')
 				return null;
-			else if (params.get('type') === 'quic' && ((params.get('quicSecurity') && params.get('quicSecurity') !== 'none') || !features.with_quic))
+			else if (params.get('type') === 'quic' && params.get('quicSecurity') && params.get('quicSecurity') !== 'none')
 				return null;
 			config = {
 				label: url.hash ? decodeURIComponent(url.hash.slice(1)) : null,
@@ -459,7 +461,7 @@ function parseShareLink(uri, features) {
 			/* Unsupported protocols */
 			else if (uri.net === 'kcp')
 				return null;
-			else if (uri.net === 'quic' && ((uri.type && uri.type !== 'none') || uri.path || !features.with_quic))
+			else if (uri.net === 'quic' && ((uri.type && uri.type !== 'none') || uri.path))
 				return null;
 			/* https://www.v2fly.org/config/protocols/vmess.html#vmess-md5-%E8%AE%A4%E8%AF%81%E4%BF%A1%E6%81%AF-%E6%B7%98%E6%B1%B0%E6%9C%BA%E5%88%B6
 			 * else if (uri.aid && parseInt(uri.aid) !== 0)
@@ -524,6 +526,8 @@ function parseShareLink(uri, features) {
 			config.websocket_early_data = early[2];
 		}
 		config.tls_utls = hp.realityFingerprint(config, !!features.with_utls);
+		if (config.transport === 'quic' && !features.with_quic)
+			return null;
 		if (['vless', 'vmess', 'trojan'].includes(config.type) && config.transport &&
 		    !['tcp', 'http', 'ws', 'grpc', 'httpupgrade', 'quic'].includes(config.transport))
 			throw new TypeError(_('Unsupported transport: %s.').format(config.transport));
@@ -673,9 +677,12 @@ function createNodeLatencyRowStateModel(config) {
 	return {
 		get: id => rows.get(id)?.row || untested,
 		set,
+		reconcileRow(id) {
+			const entry = rows.get(id);
+			if (entry && entry.connection !== connection(id)) rows.delete(id);
+		},
 		reconcile() {
-			for (const [id, entry] of rows)
-				if (entry.connection !== connection(id)) rows.delete(id);
+			for (const id of rows.keys()) this.reconcileRow(id);
 		},
 		current(id, token) {
 			const entry = rows.get(id);
@@ -701,6 +708,7 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	s.modaltitle = L.bind(hp.loadModalTitle, this, _('Node'), _('Add a node'), data[0]);
 	s.sectiontitle = L.bind(hp.loadDefaultLabel, this, data[0]);
 	s.node_latency_row_state = node_latency_row_state;
+	s.onModalSaved = id => node_latency_row_state.reconcileRow(id);
 	s.getNodeLatencyRowState = function(section_id) {
 		return node_latency_row_state.get(section_id);
 	}
@@ -869,7 +877,7 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	o.validate = function(section_id, value) {
 		if (section_id) {
 			let type = this.section.formvalue(section_id, 'type');
-			let required_type = [ 'anytls', 'shadowsocks', 'shadowtls', 'trojan' ];
+			let required_type = [ 'anytls', 'hysteria2', 'shadowsocks', 'shadowtls', 'trojan' ];
 
 			if (required_type.includes(type)) {
 				if (type === 'shadowsocks') {
@@ -1150,7 +1158,8 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	o.value('grpc', _('gRPC'));
 	o.value('http', _('HTTP'));
 	o.value('httpupgrade', _('HTTPUpgrade'));
-	o.value('quic', _('QUIC'));
+	if (features.with_quic) o.value('quic', _('QUIC'));
+	else hp.retainUnavailableChoice(o, { quic: _('QUIC') }, !!data[1]);
 	o.value('ws', _('WebSocket'));
 	o.depends('type', 'trojan');
 	o.depends('type', 'vless');

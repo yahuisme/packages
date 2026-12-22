@@ -1,6 +1,6 @@
 # WiFi 7
 
-`luci-app-wifi7`（`20261222-r2`）是面向 OpenWrt / ImmortalWrt 的 LuCI 无线管理应用，支持 W1700K（MT7996）与 SBE1V1K（ath12k，3 × QCN9274 hw2.0）的三频与 MLO 配置。
+`luci-app-wifi7`（`20261223-r1`）是面向 OpenWrt / ImmortalWrt 的 LuCI 无线管理应用，支持 W1700K（MT7996）与 SBE1V1K（ath12k，3 × QCN9274 hw2.0）的三频与 MLO 配置。
 
 入口：**网络 → WiFi 7**。
 

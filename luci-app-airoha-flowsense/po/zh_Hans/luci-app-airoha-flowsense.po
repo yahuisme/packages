@@ -89,6 +89,9 @@ msgstr "本次探测失败"
 msgid "Probe target"
 msgstr "探测目标"
 
+msgid "Window packet loss"
+msgstr "采样窗口丢包率"
+
 msgid "Replies / probes"
 msgstr "收到应答 / 探测次数"
 

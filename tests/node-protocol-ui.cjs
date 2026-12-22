@@ -44,6 +44,7 @@ const watchdog = setTimeout(() => { console.error('FAIL protocol paths stalled')
    const protocols = Array.from(field('type').keylist);
    for (const protocol of protocols) {
     set('type', protocol);
+    if (protocol === 'hysteria2') assert.notEqual(field('password').validate(sid, ''), true, 'Hysteria2 requires a password');
     if (protocol === 'hysteria' || protocol === 'hysteria2') {
      for (const key of ['hysteria_down_mbps', 'hysteria_up_mbps']) {
       const rate = field(key);

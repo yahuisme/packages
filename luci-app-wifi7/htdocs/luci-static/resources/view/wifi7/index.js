@@ -768,7 +768,6 @@ return view.extend({
 			.wifi7-map .wifi7-link-label { color:var(--cbi-muted-color,var(--text-muted,inherit)); margin-bottom:8px; }
 			.wifi7-map .wifi7-link-box .wifi7-row { max-width:640px; }
 			.wifi7-map .wifi7-mlo-content { margin:0; padding:0; }
-			.wifi7-map .wifi7-mlo-content > .cbi-map-descr { display:none; }
 			.wifi7-map .wifi7-mlo-content > .cbi-section { margin:0 0 16px; }
 			@container(max-width:600px){.wifi7-map .wifi7-settings-card .cbi-value{flex-direction:column;align-items:stretch;gap:8px}.wifi7-map .wifi7-settings-card .cbi-value-title{width:auto;flex:none;text-align:start;padding:0}.wifi7-map .wifi7-settings-card .cbi-value-field{width:100%;min-width:0;padding:0}.wifi7-map .wifi7-settings-card .cbi-input-select{max-width:100%}}
 			@media (max-width:640px) {

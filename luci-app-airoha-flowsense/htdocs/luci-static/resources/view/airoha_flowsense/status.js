@@ -168,7 +168,7 @@ return view.extend({
 		function ensureQuality() {
 			if (qualityCells) return qualityCells;
 			quality.appendChild(E('h3', { 'class': 'cbi-section-title' }, _('Link Quality')));
-			qualityCells = [ _('Probe target'), _('Replies / probes'), _('RTT mean absolute deviation') ].map(function(label) {
+			qualityCells = [ _('Probe target'), _('Replies / probes'), _('Latest RTT'), _('RTT mean absolute deviation'), _('Window packet loss') ].map(function(label) {
 				var value = E('span');
 				quality.appendChild(E('div', { 'class': 'cbi-value' }, [
 					E('span', { 'class': 'cbi-value-title' }, label),
@@ -187,12 +187,15 @@ return view.extend({
 			var loss = jitter && number(jitter.loss, 0, 100);
 			var deviation = jitter && number(jitter.deviation, 0, 60000);
 			var failed = countsKnown && received < samples && jitter.last_ping === null;
-			text(cell.value, rtt != null ? rtt + ' ms' : failed ? _('Probe failed') : '—');
+			var latest = rtt != null ? rtt + ' ms' : failed ? _('Probe failed') : '—';
+			text(cell.value, latest);
 			text(cell.sub, loss != null ? _('Loss') + ': ' + loss + '%' :
 				state === 'disabled' ? _('Probe disabled') : state === 'no_sample' ? _('Not yet sampled') : _('Probe data unavailable'));
 			text(details[0], jitter && typeof jitter.target === 'string' && jitter.target && jitter.target !== 'unknown' ? jitter.target : '—');
 			text(details[1], countsKnown ? received + ' / ' + samples : '—');
-			text(details[2], deviation != null ? deviation + ' ms' : '—');
+			text(details[2], latest);
+			text(details[3], deviation != null ? deviation + ' ms' : '—');
+			text(details[4], loss != null ? loss + '%' : '—');
 		}
 		function paint(data, receivedAt = performance.now()) {
 				data = data && typeof data === 'object' ? data : {};

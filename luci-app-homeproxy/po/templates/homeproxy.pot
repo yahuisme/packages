@@ -2334,6 +2334,14 @@ msgstr ""
 msgid "Update already in progress."
 msgstr ""
 
+#: luci-app-homeproxy/htdocs/luci-static/resources/homeproxy/resources.js:119
+msgid "HomeProxy is busy. Existing resources were not changed."
+msgstr ""
+
+#: luci-app-homeproxy/htdocs/luci-static/resources/homeproxy/resources.js:121
+msgid "Could not verify the service state. Existing resources were not changed."
+msgstr ""
+
 #: luci-app-homeproxy/htdocs/luci-static/resources/homeproxy/resources.js:76
 msgid "Update failed."
 msgstr ""
@@ -2720,6 +2728,9 @@ msgid "Unable to verify diversion changes. Reload the page before retrying."
 msgstr ""
 
 msgid "%s (unavailable in this core)"
+msgstr ""
+
+msgid "Tailscale is unavailable in this core."
 msgstr ""
 
 msgid "Import in progress."

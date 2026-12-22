@@ -74,14 +74,17 @@ async function tick(ms = 3000) {
   assert.equal(node.querySelector('#npu-summary-npu .npu-card-title').textContent, w._('NPU Status'));
   assert.equal(node.querySelector('#npu-summary-flow .npu-card-title').textContent, w._('Firewall Offload Setting'));
   assert.deepEqual([...node.querySelectorAll('.npu-detail-value')].map(el=>el.textContent),
-   ['airoha,test','v1.2','npu.bin'], 'details retain only unique identification and firmware data');
+   ['airoha,test', '2', '500 MHz', '1200 MHz', w._('Scheduler utilization'),
+    w._('Driver bound'), '800 MHz', 'v1.2', 'npu.bin', w._('Enabled')]);
+  assert.deepEqual([...node.querySelectorAll('.npu-detail-group')].map(group => group.querySelectorAll('.npu-detail-row').length), [5, 5]);
   assert.equal(node.querySelector('#npu-summary-flow .npu-card-value').textContent,w._('Enabled'));
   assert.equal(node.querySelector('#npu-summary-npu .npu-card-value').textContent,w._('Driver bound'));
   assert.equal(node.querySelector('#npu-summary-npu .npu-card-sub').textContent,w._('Clock:')+' 800 MHz');
   assert.equal(node.querySelector('#npu-summary-freq .npu-card-sub').textContent,w._('Max limit:')+' 1200 MHz');
-  assert.equal(node.querySelector('#npu-chart-value'),null,'current frequency already has its own card');
+  assert.equal(node.querySelector('#npu-chart-value').textContent, '500 MHz');
   assert.equal(node.querySelector('#npu-summary-flow .npu-card-sub').textContent, w._('Bound PPE entries:') + ' 23');
   if (process.env.NPU_ZH) {
+   assert.deepEqual([...node.querySelectorAll('.npu-detail-group-title')].map(el => el.textContent), ['SoC 与 CPU 架构', 'NPU 与加速引擎']);
    assert.equal(w._('Firewall Offload Setting'), '防火墙卸载配置');
    assert.equal(node.querySelector(':scope > .cbi-map-descr').textContent,'查看 CPU 和 NPU 状态。防火墙卸载配置和已绑定的 PPE 表项数分别读取，均不代表实际加速流量。');
    assert.equal(w._('Bound PPE entries:'), '已绑定 PPE 表项:');
@@ -197,7 +200,11 @@ async function tick(ms = 3000) {
   fail = false; await tick(); assert.equal(segments(), 2, 'failure breaks path');
   assert.equal((node.querySelector('.npu-chart-area').getAttribute('d').match(/Z/g) || []).length, 2, 'area closes separately across null');
   flowFail = true; await tick(); await tick(); assert.equal(points().at(-1).getAttribute('data-time'), String(now), 'flow failure does not discard CPU reading'); assert.equal(node.querySelector('#npu-summary-flow .npu-card-value').textContent, w._('Unknown')); flowFail = false;
-  value = Infinity; await tick(); assert.equal(w.document.querySelector('#npu-summary-freq .npu-card-value').textContent, w._('Unknown')); value = 600000; await tick(); assert.equal(segments(), 3);
+  assert.equal(node.querySelector('#npu-offload').textContent, w._('Unknown'));
+  value = Infinity; await tick(); assert.equal(w.document.querySelector('#npu-summary-freq .npu-card-value').textContent, w._('Unknown'));
+  for (const id of ['npu-current', 'npu-chart-value']) assert.equal(node.querySelector('#'+id).textContent, w._('Unknown'));
+  value = 600000; await tick(); assert.equal(segments(), 3);
+  for (const id of ['npu-current', 'npu-chart-value']) assert.equal(node.querySelector('#'+id).textContent, '600 MHz');
   await tick(15000); assert.equal(segments(), 4, 'missed intervals break path');
   assert.equal((node.querySelector('.npu-chart-area').getAttribute('d').match(/Z/g) || []).length, 4, 'area respects missing intervals');
   for (let i = 0; i < 41; i++) { value = [600000, 800000, 1000000, 800000][Math.floor(i / 6) % 4]; await tick(); }
@@ -250,6 +257,7 @@ async function tick(ms = 3000) {
   ppeFail = true; await tick(6000); assert.equal(flowSub(), w._('Bound PPE entries:') + ' ' + w._('Unknown'));
   ppeFail = false; await tick(6000); assert.equal(flowSub(), w._('Bound PPE entries:') + ' 23');
   flowEnabled = false; await tick(6000);
+  assert.equal(again.querySelector('#npu-offload').textContent, w._('Disabled'));
   assert.equal(again.querySelector('#npu-summary-flow .npu-card-value').textContent, w._('Disabled'));
   assert.equal(flowSub(),w._('Bound PPE entries:')+' 23','a disabled firewall setting cannot override observed PPE entries');
   flowEnabled = true;

@@ -209,7 +209,7 @@ return view.extend({
 		o.validate = function(section_id, value) {
 			if (section_id) {
 				let type = this.section.formvalue(section_id, 'type');
-				let required_type = [ 'anytls', 'http', 'mixed', 'naive', 'socks', 'shadowsocks', 'trojan' ];
+				let required_type = [ 'anytls', 'http', 'hysteria2', 'mixed', 'naive', 'socks', 'shadowsocks', 'trojan' ];
 
 				if (required_type.includes(type)) {
 					if (type === 'shadowsocks') {
@@ -354,7 +354,8 @@ return view.extend({
 		o.value('grpc', _('gRPC'));
 		o.value('http', _('HTTP'));
 		o.value('httpupgrade', _('HTTPUpgrade'));
-		o.value('quic', _('QUIC'));
+		if (features.with_quic) o.value('quic', _('QUIC'));
+		else hp.retainUnavailableChoice(o, { quic: _('QUIC') }, !!data[1]);
 		o.value('ws', _('WebSocket'));
 		o.depends('type', 'trojan');
 		o.depends('type', 'vless');

@@ -106,6 +106,30 @@ msgstr "设置已应用"
 msgid "Settings applied, but the current status could not be refreshed."
 msgstr "设置已应用，当前状态刷新失败"
 
+msgid "SoC & CPU Architecture"
+msgstr "SoC 与 CPU 架构"
+
+msgid "Online CPUs"
+msgstr "在线 CPU 核心"
+
+msgid "Current Frequency"
+msgstr "当前运行频率"
+
+msgid "Frequency Limit"
+msgstr "频率上限"
+
+msgid "Current Governor"
+msgstr "当前调速策略"
+
+msgid "NPU & Acceleration Engine"
+msgstr "NPU 与加速引擎"
+
+msgid "Driver Binding"
+msgstr "驱动绑定状态"
+
+msgid "Clock Rate"
+msgstr "时钟频率"
+
 msgid "SoC & NPU Details"
 msgstr "SoC 与 NPU 详情"
 

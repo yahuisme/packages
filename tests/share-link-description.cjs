@@ -25,6 +25,10 @@ for (const [link, quicOnly] of [
 	assert(api.parseShareLink(link, { with_quic: true }), `${link} must match the full description`);
 	assert.equal(!!api.parseShareLink(link, { with_quic: false }), !quicOnly, `${link} capability gating`);
 }
+assert.equal(api.parseShareLink('hysteria://example.com:443', { with_quic: true }), null, 'Hysteria import requires both bandwidths');
+assert.equal(api.parseShareLink('hysteria2://example.com:443', { with_quic: true }), null, 'Hysteria2 import requires a password');
+assert.equal(api.parseShareLink('trojan://secret@example.com:443?type=quic', { with_quic: false }), null, 'Trojan QUIC respects core capability');
+assert(api.parseShareLink('trojan://secret@example.com:443?type=quic', { with_quic: true }), 'Trojan QUIC remains importable when supported');
 // gettext permits a msgid to wrap over several quoted lines.
 function messages(catalog) {
  const result=new Set();let current=null;

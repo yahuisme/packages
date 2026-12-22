@@ -16,14 +16,15 @@ const details=()=>[...root.querySelectorAll('.flowsense-section:not(.flowsense-a
 sample.jitter={target:'test.example',last_ping:12,deviation:3,loss:10,samples:10,received:9};await refresh();
 assert.equal(quality().querySelector('.flowsense-value').textContent,'12 ms');
 assert.equal(quality().querySelector('.flowsense-sub').textContent,'Loss: 10%');
-assert.deepEqual(details(),['test.example','9 / 10','3 ms'],'details must not repeat RTT or packet loss');
+assert.deepEqual(details(),['test.example','9 / 10','12 ms','3 ms','10%'],'full probe window with current RTT and packet loss');
 sample.jitter.last_ping=null;await refresh();
 assert.equal(quality().querySelector('.flowsense-value').textContent,'Probe failed');
 assert.equal(quality().querySelector('.flowsense-sub').textContent,'Loss: 10%');
+assert.deepEqual(details(),['test.example','9 / 10','Probe failed','3 ms','10%']);
 sample.jitter=null;
 for(const [state,label] of [['disabled','Probe disabled'],['no_sample','Not yet sampled'],[null,'Probe data unavailable']]) {
  sample.probe_state=state;await refresh();assert(quality().textContent.includes(label));
- assert.deepEqual(details(),['—','—','—']);
+ assert.deepEqual(details(),Array(5).fill('—'));
 }
 assert(count('getAccelerationStatus')>0);assert.equal(count('getAcceleration'),0);
 function assertDots(){const states=[...root.querySelectorAll('.flowsense-acceleration-state')];assert.equal(states.length,4);for(const state of states){const dot=state.querySelector('.flowsense-acceleration-dot');assert(dot);assert.equal(dot.getAttribute('aria-hidden'),'true');assert.equal(dot.textContent,'');assert.equal(state.children.length,2);assert.equal(w.getComputedStyle(dot).backgroundColor,w.getComputedStyle(state).color);assert.equal(w.getComputedStyle(dot).width,'6px');assert.equal(w.getComputedStyle(state).gap,'8px');}}

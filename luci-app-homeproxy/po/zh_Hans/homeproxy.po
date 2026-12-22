@@ -1496,6 +1496,12 @@ msgstr "更新"
 msgid "Update already in progress."
 msgstr "正在更新中"
 
+msgid "HomeProxy is busy. Existing resources were not changed."
+msgstr "HomeProxy 正忙，原资源未更改"
+
+msgid "Could not verify the service state. Existing resources were not changed."
+msgstr "无法确认服务状态，原资源未更改"
+
 msgid "Update failed."
 msgstr "更新失败"
 
@@ -1786,6 +1792,9 @@ msgstr "无法确认分流变更是否已保存，请重新加载页面后再重
 
 msgid "%s (unavailable in this core)"
 msgstr "%s（当前核心不支持）"
+
+msgid "Tailscale is unavailable in this core."
+msgstr "当前核心不支持 Tailscale。"
 
 msgid "Import in progress."
 msgstr "正在导入。"

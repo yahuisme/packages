@@ -12,9 +12,9 @@ var themeCSS = '\
 .npu-dashboard{--npu-chart-accent:var(--success,light-dark(#15803d,#16a34a))}\
 .npu-dashboard .npu-summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:16px 0}\
 .npu-dashboard .npu-summary-card,.npu-dashboard .npu-panel{background:var(--cbi-section-bg,transparent);border:1px solid var(--cbi-border-color,var(--hairline,#ddd));border-radius:6px;box-sizing:border-box}\
-.npu-dashboard .npu-summary-card{min-width:0;min-height:96px;padding:8px 16px;display:flex;flex-direction:column;justify-content:center;gap:4px;line-height:1.5;overflow-wrap:anywhere}.npu-dashboard .npu-card-title{color:var(--cbi-muted-color,var(--text-muted,inherit))}.npu-dashboard .npu-card-value{display:block;font-size:1.125em;font-weight:600;font-variant-numeric:tabular-nums}.npu-dashboard .npu-card-sub{color:var(--cbi-muted-color,var(--text-muted,inherit))}\
-.npu-dashboard .npu-frequency-chart{margin:16px 0;min-width:0}.npu-dashboard .npu-frequency-chart svg{display:block;width:100%;height:200px;color:inherit}.npu-dashboard .npu-chart-caption{text-align:center}.npu-dashboard .npu-chart-grid{stroke:currentColor;stroke-width:1;opacity:.12}.npu-dashboard .npu-chart-line{fill:none;stroke:var(--npu-chart-accent);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}.npu-dashboard .npu-chart-point{fill:var(--npu-chart-accent)}.npu-dashboard .npu-chart-area{fill:var(--npu-chart-accent);fill-opacity:.10;stroke:none}\
-.npu-dashboard .npu-panel{padding:16px;margin:16px 0}.npu-dashboard .npu-panel-title{padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--cbi-border-color,var(--hairline,#ddd))}.npu-dashboard .npu-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:0 24px}.npu-dashboard .npu-detail-row{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid var(--cbi-border-color,var(--hairline,rgba(128,128,128,.12)))}.npu-dashboard .npu-detail-label{color:var(--cbi-muted-color,var(--text-muted,inherit))}.npu-dashboard .npu-detail-value{min-width:0;text-align:right;overflow-wrap:anywhere}\
+.npu-dashboard .npu-summary-card{min-width:0;min-height:96px;padding:8px 16px;display:flex;flex-direction:column;justify-content:center;gap:4px;line-height:1.5;overflow-wrap:anywhere}.npu-dashboard .npu-card-title,.npu-dashboard .npu-detail-group-title{color:var(--cbi-muted-color,var(--text-muted,inherit))}.npu-dashboard .npu-card-value{display:block;font-size:1.125em;font-weight:600;font-variant-numeric:tabular-nums}.npu-dashboard .npu-card-sub{color:var(--cbi-muted-color,var(--text-muted,inherit))}\
+.npu-dashboard .npu-frequency-chart{margin:16px 0;min-width:0}.npu-dashboard .npu-chart-header{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.npu-dashboard .npu-frequency-chart svg{display:block;width:100%;height:200px;color:inherit}.npu-dashboard .npu-chart-caption{text-align:center}.npu-dashboard .npu-chart-grid{stroke:currentColor;stroke-width:1;opacity:.12}.npu-dashboard .npu-chart-line{fill:none;stroke:var(--npu-chart-accent);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}.npu-dashboard .npu-chart-point{fill:var(--npu-chart-accent)}.npu-dashboard .npu-chart-area{fill:var(--npu-chart-accent);fill-opacity:.10;stroke:none}\
+.npu-dashboard .npu-panel{padding:16px;margin:16px 0}.npu-dashboard .npu-panel-title{padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--cbi-border-color,var(--hairline,#ddd))}.npu-dashboard .npu-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:0 24px}.npu-dashboard .npu-detail-group-title{margin:8px 0;font-weight:600}.npu-dashboard .npu-detail-row{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid var(--cbi-border-color,var(--hairline,rgba(128,128,128,.12)))}.npu-dashboard .npu-detail-label{flex-shrink:0;color:var(--cbi-muted-color,var(--text-muted,inherit))}.npu-dashboard .npu-detail-group{min-width:0}.npu-dashboard .npu-detail-value{min-width:0;text-align:right;overflow-wrap:anywhere}\
 @media(max-width:760px){.npu-dashboard .npu-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.npu-dashboard .npu-detail-grid{grid-template-columns:1fr}}@media(max-width:480px){.npu-dashboard .npu-summary-grid{grid-template-columns:1fr}.npu-dashboard .npu-panel{padding:8px}}\
 ';
 
@@ -34,13 +34,6 @@ function governor(value) {
 }
 
 function setText(node, value) { if (node.textContent !== value) node.textContent = value; }
-
-function detailRow(label, id, value) {
-	return E('div', { 'class': 'npu-detail-row' }, [
-		E('span', { 'class': 'npu-detail-label' }, label),
-		E('span', { id: id, 'class': 'npu-detail-value' }, [text(value)])
-	]);
-}
 
 return view.extend({
 	load: function() {
@@ -185,25 +178,45 @@ return view.extend({
 			if (chart.isConnected) drawChart();
 		}
 
+		var chartValue = E('span', { id: 'npu-chart-value' });
+		var details = {};
+		function detailRow(label, key, value) {
+			var node = E('span', { id: 'npu-' + key, 'class': 'npu-detail-value' }, [text(value)]);
+			details[key] = node;
+			return E('div', { 'class': 'npu-detail-row' }, [
+				E('span', { 'class': 'npu-detail-label' }, label), node
+			]);
+		}
+
 		function updateStatus(s) {
 			s = s || {};
 
 			var curFreqStr = frequency(s.cpu_cur_freq);
 			var maxFreqStr = frequency(s.cpu_max_freq);
 			var govStr = governor(s.cpu_governor);
+			var online = text(s.cpu_count);
 			var npuClockStr = typeof s.npu_clock === 'number' && s.npu_clock > 0 ? (s.npu_clock / 1000000) + ' MHz' : _('Unknown');
 			var npuBoundStr = s.npu_bound === true ? _('Driver bound') : s.npu_bound === false ? _('Driver not bound') : _('Unknown');
 
 			setText(cards.freq.val, curFreqStr);
 			setText(cards.freq.sub, _('Max limit:') + ' ' + maxFreqStr);
 			setText(cards.gov.val, govStr);
-			setText(cards.gov.sub, _('Online CPUs:') + ' ' + text(s.cpu_count));
+			setText(cards.gov.sub, _('Online CPUs:') + ' ' + online);
 			setText(cards.npu.val, npuBoundStr);
 			setText(cards.npu.sub, _('Clock:') + ' ' + npuClockStr);
+			setText(chartValue, curFreqStr);
+			setText(details.online, online);
+			setText(details.current, curFreqStr);
+			setText(details.maximum, maxFreqStr);
+			setText(details.governor, govStr);
+			setText(details.driver, npuBoundStr);
+			setText(details.clock, npuClockStr);
 		}
 		function updateFlow(f) {
 			var enabled = f && f.enabled;
-			setText(cards.flow.val, enabled === true ? _('Enabled') : enabled === false ? _('Disabled') : _('Unknown'));
+			var setting = enabled === true ? _('Enabled') : enabled === false ? _('Disabled') : _('Unknown');
+			setText(cards.flow.val, setting);
+			setText(details.offload, setting);
 		}
 		function updatePpe(p) {
 			var count = p && p.bound_entries;
@@ -221,16 +234,31 @@ return view.extend({
 				summaryCard('flow', _('Firewall Offload Setting'), cards.flow)
 			]),
 			E('div', { 'class': 'npu-frequency-chart' }, [
-				E('h3', { 'class': 'cbi-section-title' }, _('CPU Frequency Changes')),
+				E('h3', { 'class': 'npu-chart-header cbi-section-title' }, [
+					E('span', {}, _('CPU Frequency Changes')), chartValue
+				]),
 				chart,
 				E('div', { 'class': 'npu-chart-caption' }, _('Last 120 seconds'))
 			]),
 			E('div', { 'class': 'npu-panel' }, [
 				E('h3', { 'class': 'npu-panel-title cbi-section-title' }, _('SoC & NPU Details')),
 				E('div', { 'class': 'npu-detail-grid' }, [
-					detailRow(_('SoC Compatible'), 'npu-soc', info.soc_compat),
-					detailRow(_('Firmware Version'), 'npu-version', info.firmware_file_version),
-					detailRow(_('Firmware File'), 'npu-firmware', info.firmware_file)
+					E('div', { 'class': 'npu-detail-group' }, [
+						E('div', { 'class': 'npu-detail-group-title' }, _('SoC & CPU Architecture')),
+						detailRow(_('SoC Compatible'), 'soc', info.soc_compat),
+						detailRow(_('Online CPUs'), 'online'),
+						detailRow(_('Current Frequency'), 'current'),
+						detailRow(_('Frequency Limit'), 'maximum'),
+						detailRow(_('Current Governor'), 'governor')
+					]),
+					E('div', { 'class': 'npu-detail-group' }, [
+						E('div', { 'class': 'npu-detail-group-title' }, _('NPU & Acceleration Engine')),
+						detailRow(_('Driver Binding'), 'driver'),
+						detailRow(_('Clock Rate'), 'clock'),
+						detailRow(_('Firmware Version'), 'version', info.firmware_file_version),
+						detailRow(_('Firmware File'), 'firmware', info.firmware_file),
+						detailRow(_('Firewall Offload Setting'), 'offload')
+					])
 				])
 			])
 		]);

@@ -37,6 +37,9 @@ const source=fs.readFileSync(path.join(app,'htdocs/luci-static/resources/wifi7/m
     assert.equal(description.getAttribute('style'),null);
     console.log('PASS native Chinese page description between original title and tabs');
     await parent.tab(2);
+    const guidance=parent.q('.wifi7-mlo-content > .cbi-map-descr');
+    assert(guidance.textContent.includes('客户端的实际链路请查看“已连接客户端”'));
+    assert.notEqual(parent.w.getComputedStyle(guidance).display,'none','embedded MLO explanation must be visible');
     const post=parent.mods.request.post;
     let confirmed=false;
     parent.mods.request.post=async(url,req)=>{

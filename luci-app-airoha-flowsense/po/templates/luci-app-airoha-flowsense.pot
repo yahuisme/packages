@@ -89,6 +89,9 @@ msgstr ""
 msgid "Probe target"
 msgstr ""
 
+msgid "Window packet loss"
+msgstr ""
+
 msgid "Replies / probes"
 msgstr ""
 

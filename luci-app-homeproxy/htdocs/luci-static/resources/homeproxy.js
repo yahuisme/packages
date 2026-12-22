@@ -147,6 +147,7 @@ return baseclass.extend({
 			// Keep the native row renderer, without rebuilding sibling rows or
 			// replacing their editable flags. Only the saved row needs reloading.
 			const id = modal.section;
+			this.onModalSaved?.(id);
 			const values = await this.loadChildren(id);
 			values.forEach((value, i) => this.children[i].cfgvalue(id, value));
 			const current = this.map.root.querySelector('.cbi-tblsection[id="cbi-%s-%s"]'.format(this.map.config, this.sectiontype));

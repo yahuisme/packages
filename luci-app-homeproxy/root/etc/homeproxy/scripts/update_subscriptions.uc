@@ -1332,6 +1332,10 @@ function parse_uri(uri) {
 			log(sprintf('Skipping invalid REALITY node %s: %s', config.label || config.address, e.message));
 			return null;
 		}
+		if (config.type in ['vless', 'vmess', 'trojan'] && config.transport === 'quic' && !sing_features.with_quic) {
+			log_missing_quic(config.type, config.label || config.address);
+			return null;
+		}
 		if (config.type in ['vless', 'vmess', 'trojan'] && !isEmpty(config.transport) &&
 		    !(config.transport in ['tcp', 'http', 'ws', 'grpc', 'httpupgrade', 'quic'])) {
 			log(sprintf('Skipping unsupported %s transport: %s (%s).', config.type, config.transport, config.label || config.address));

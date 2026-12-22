@@ -53,10 +53,18 @@ async function until(p) { const end = performance.now()+3000; while (!p() && per
    const draft=h.map.lookupOption(key,parent)[0];
    const widget=draft.getUIElement(parent);widget.setValue(value);draft.triggerValidation(parent);
    h.mods.uci.set('homeproxy','config','pending','unrelated');
+   if(name==='node') h.app.node_latency_row_state.set(id,'success',{latency_ms:17});
    await grid.handleModalSave(await open('Editor saved','1081'),{});
+   if(name==='node') {
+    const latency=()=>h.w.document.getElementById('cbi-homeproxy-n1-_latency').textContent;
+    assert.equal(latency(),'Not tested','changing port invalidates the result without a reset');
+    grid.setNodeLatencyRowState(id,'success',{latency_ms:23});
+    await grid.handleModalSave(await open('Renamed','1081'),{});
+    assert.equal(latency(),'23 ms','renaming alone preserves the measurement');
+   }
    assert(!grid.getActiveModalMap());
-   assert.equal(persisted[id].label,'Editor saved');
-   assert(h.root().querySelector(`[data-sid="${id}"]`).textContent.includes('Editor saved'));
+   assert.equal(persisted[id].label,name==='node'?'Renamed':'Editor saved');
+   assert(h.root().querySelector(`[data-sid="${id}"]`).textContent.includes(persisted[id].label));
    assert.equal(draft.getUIElement(parent),widget,'modal Save must not redraw unrelated controls');
    assert.equal(draft.formvalue(parent),value);
    assert.notEqual(persisted[parent][key],value,'modal Save must not submit the parent form');
@@ -89,6 +97,8 @@ async function until(p) { const end = performance.now()+3000; while (!p() && per
    console.log('PASS '+name+' validation/RPC failure→Dismiss, parent drafts isolated, native Add/Save persists and reloads grouped editor, Cancel discards new section, Remove refreshes grid');
   } finally {h.w.close();}
  }
+ // Keep the stall guard per phase as the native form suite grows.
+ watchdog.refresh();
  const multi=await pageBoot('node');
  try {
   const urls=['https://one.invalid/sub#One','https://two.invalid/sub#Two'];
@@ -153,9 +163,18 @@ async function until(p) { const end = performance.now()+3000; while (!p() && per
  for(const name of ['node','server']) {
   const h=await pageBoot(name);
   try {
-   h.root().remove();h.w.document.querySelector('#view').append(await h.app.render(['homeproxy',{}]));
+   const sid=name==='node'?'n1':'s1';
+   h.mods.uci.set('homeproxy',sid,'type','trojan');
+   h.mods.uci.set('homeproxy',sid,'transport','quic');
+   h.root().remove();h.w.document.querySelector('#view').append(await h.app.render(['homeproxy',{version:'fixture'}]));
    const fields=walk(h.mods.dom.findClassInstance(h.root())), types=fields.find(o=>o.option==='type'&&o.section.sectiontype===name).keylist;
    for(const type of ['hysteria','hysteria2','tuic','wireguard','naive'])assert(!types.includes(type),'feature-off excludes '+type);
+   const transport=fields.find(o=>o.option==='transport');
+   assert(!transport.keylist.includes('quic'),'missing tag excludes new QUIC choices');
+   await transport.section.renderMoreOptionsModal(sid);
+   const widget=h.w.document.getElementById('widget.'+transport.cbid(sid));
+   assert.equal(widget.value,'quic');
+   assert.match(widget.selectedOptions[0].textContent,/unavailable/i);
    for(const key of ['tls_utls','tls_acme','grpc_permit_without_stream'])
     assert(!fields.some(o=>o.option===key),'feature-off excludes '+key);
    console.log('PASS '+name+' feature-off native form gates QUIC/WireGuard/uTLS/ACME/gRPC options');

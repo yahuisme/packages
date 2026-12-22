@@ -262,6 +262,18 @@ async function capabilities() {
    payload={version:'fixture-cropped-core'};
    h.mods.uci.unload('homeproxy');map=await reopen();
    assert(!map.readonly,'known core without optional tags allows editing');
+   if(name==='client') {
+    const flag=()=>map.lookupOption('enabled','tailscale')[0];
+    const checkbox=()=>h.w.document.getElementById(flag().cbid('tailscale')).querySelector('input[type=checkbox]');
+    assert.match(h.root().textContent,/Tailscale is unavailable/);
+    assert.equal(flag().formvalue('tailscale'),'1');
+    assert(!checkbox().disabled,'existing setting can be disabled');
+    assert(!walk(map).find(o=>o.option==='node'&&o.section.sectiontype==='domain_route').keylist.includes('tailscale'));
+    flag().getUIElement('tailscale').setValue('0');map.checkDepends();
+    await map.save(null,true);
+    assert.equal(sections.tailscale.enabled,'0');
+    assert(checkbox().disabled,'cannot re-enable after save on a cropped core');
+   }
    let editor=map,sid='config',key='tcpip_stack',saved='gvisor',replacement='system';
    if(name!=='client') {
     sid=name==='node'?'n1':'s1';key='type';saved='hysteria2';replacement='socks';
