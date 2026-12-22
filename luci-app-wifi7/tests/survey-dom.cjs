@@ -2,7 +2,8 @@
 const assert=require('assert/strict');
 const {boot}=require('./integration.cjs');
 (async()=>{
- const h=await boot();
+ let now=0;
+ const h=await boot({setup(w){w.performance.now=()=>now;}});
  try {
   const previous=h.mods.request.post;let generation=0,missing=false,additional='';
   h.mods.request.post=async(url,req)=>{
@@ -19,6 +20,19 @@ const {boot}=require('./integration.cjs');
   missing=true;await h.poll();assert.deepEqual(values(),['—','—','—']);
   missing=false;generation++;await h.poll();assert.deepEqual(values(),['—','—','—']);
   generation++;await h.poll();assert.deepEqual(values(),['0%','20%','50%']);
+  const visibility=value=>{
+   Object.defineProperty(h.w.document,'visibilityState',{configurable:true,value});
+   h.w.document.dispatchEvent(new h.w.Event('visibilitychange'));
+  };
+  visibility('hidden');
+  now+=600000;generation+=100;
+  await h.poll();
+  visibility('visible');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(values(),['—','—','—'],'do not average across a suspended page');
+  now+=5000;generation++;await h.poll();assert.deepEqual(values(),['0%','20%','50%']);
+  now+=600000;generation++;await h.poll();assert.deepEqual(values(),['—','—','—'],'discard stale deltas even without visibility events');
+  now+=5000;generation++;await h.poll();assert.deepEqual(values(),['0%','20%','50%']);
   // A newly added BSS has no delta yet, unlike the existing same-channel BSS.
   additional='@@ survey guest 0\n frequency: 5180 MHz [in use]\n channel active time: 10 ms\n channel busy time: 1 ms\n';
   generation++;await h.poll();assert.deepEqual(values(),['0%','20%','50%'],'a new BSS must not erase a valid same-channel delta');

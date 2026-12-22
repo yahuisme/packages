@@ -113,6 +113,18 @@ const opts = (h, id, key) => Array.from(h.field(id,key).options, o => o.value);
   await h.poll();
   assert.match(h.q('.mlo-summary').textContent,/Inactive/);
   raw = snapshot;
+  delete mld.ifname;
+  for (const explicit of [false, true]) {
+   mld.mld = explicit;
+   await h.poll();
+   assert.match(h.q('.mlo-summary').textContent,/Unavailable/,'a nameless live MLO interface is not evidence of inactivity');
+  }
+  delete mld.mld;
+  mld.iwinfo = {ifname:'shared'};
+  await h.poll();
+  assert.match(h.q('.mlo-summary').textContent,/shared/);
+  delete mld.iwinfo;
+  mld.ifname = 'shared';
   mld.error = 'setup failed';
   await h.poll();
   assert.match(h.q('.mlo-overview').textContent,/Down/,'netifd interface error overrides parent up');

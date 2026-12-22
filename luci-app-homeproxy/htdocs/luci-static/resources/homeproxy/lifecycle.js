@@ -31,19 +31,31 @@ return baseclass.extend({
 	watch: watch,
 
 	poll(node, key, read, update, interval, immediate, enabled = () => true) {
+		let pane, observer;
+		const visible = () => alive() && document.visibilityState !== 'hidden' &&
+			(!pane || pane.dataset.tabActive === 'true') && enabled();
 		const alive = watch(node, () => {
+			pane = node.closest('[data-tab]');
+			if (pane) {
+				// Unlike the deferred initial tab event, only watch actual switches.
+				observer = new MutationObserver(refresh);
+				observer.observe(pane, { attributes: true, attributeFilter: ['data-tab-active'] });
+			}
 			poll.add(refresh, interval);
 			if (immediate)
 				refresh();
-		}, () => poll.remove(refresh));
+		}, () => {
+			observer?.disconnect();
+			poll.remove(refresh);
+		});
 		const refresh = () => {
-			if (!alive() || document.visibilityState === 'hidden' || pending[key] || !enabled())
+			if (pending[key] || !visible())
 				return Promise.resolve();
 			pending[key] = true;
 			return Promise.resolve().then(async () => {
-				if (!alive() || !enabled()) return;
+				if (!visible()) return;
 				const value = await read();
-				if (alive() && enabled()) update(value);
+				if (visible()) update(value);
 			}).finally(() => { delete pending[key]; });
 		};
 	}

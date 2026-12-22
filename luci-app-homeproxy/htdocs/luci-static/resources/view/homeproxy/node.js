@@ -179,7 +179,7 @@ function parseShareLink(uri, features) {
 			/* https://github.com/anytls/anytls-go/blob/v0.0.8/docs/uri_scheme.md */
 			url = new URL('http://' + uri[1]);
 			params = url.searchParams;
-			let anytls_fp = params.get('fp');
+			let anytls_fp = params.get('fp') || params.get('fingerprint');
 			if (['none', 'disable', 'disabled'].includes(anytls_fp))
 				anytls_fp = null;
 			else if (!anytls_fp)
@@ -527,6 +527,8 @@ function parseShareLink(uri, features) {
 		if (['vless', 'vmess', 'trojan'].includes(config.type) && config.transport &&
 		    !['tcp', 'http', 'ws', 'grpc', 'httpupgrade', 'quic'].includes(config.transport))
 			throw new TypeError(_('Unsupported transport: %s.').format(config.transport));
+		if (config.hysteria_hopping_port?.some(range => hp.validatePortRange('import', range) !== true))
+			return null;
 		if (!config.address || !config.port || (Number(config.port) === 0 && !config.hysteria_hopping_port))
 			return null;
 		else if (!config.label)
@@ -629,8 +631,18 @@ function getNodeLatencyActionTitle(row_state) {
 	return (row_state?.state === NODE_LATENCY_ROW_STATES.TESTING) ? _('Testing') : _('Test');
 }
 
-function createNodeLatencyRowStateModel() {
-	let rows = Object.create(null);
+function createNodeLatencyRowStateModel(config) {
+	const rows = new Map();
+	// Subscriptions can replace a connection without replacing its section ID.
+	// Do not use uci.get(config, id): it merges drafts into the base section.
+	function connection(id) {
+		const { values, creates, changes, deletes } = uci.state;
+		const node = creates[config]?.[id] || values[config]?.[id];
+		if (node?.['.type'] !== 'node' || deletes[config]?.[id] === true) return null;
+		const keys = Object.keys({ ...node, ...changes[config]?.[id] }).filter(k =>
+			!k.startsWith('.') && k !== 'label' && k !== 'grouphash' && !deletes[config]?.[id]?.[k]);
+		return JSON.stringify(keys.sort().map(k => [k, uci.get(config, id, k)]));
+	}
 
 	const buildRowState = (state, result) => {
 		let resolved_result = resolveNodeLatencyResult(result);
@@ -650,35 +662,31 @@ function createNodeLatencyRowStateModel() {
 		return NODE_LATENCY_ROW_STATES.ERROR;
 	};
 
-	const ensure = (section_id) => {
-		if (!section_id)
-			return buildRowState(NODE_LATENCY_ROW_STATES.UNTESTED, null);
-
-		if (!rows[section_id])
-			rows[section_id] = buildRowState(NODE_LATENCY_ROW_STATES.UNTESTED, null);
-
-		return rows[section_id];
+	const untested = buildRowState(NODE_LATENCY_ROW_STATES.UNTESTED, null);
+	const set = (id, state, result) => {
+		if (!id) return null;
+		const row = buildRowState(normalizeState(state), result);
+		rows.set(id, { row, connection: connection(id) });
+		return row;
 	};
 
 	return {
-		get: (section_id) => ensure(section_id),
-
-		set: (section_id, state, result) => {
-			if (!section_id)
-				return null;
-
-			rows[section_id] = buildRowState(normalizeState(state), result);
-			return rows[section_id];
+		get: id => rows.get(id)?.row || untested,
+		set,
+		reconcile() {
+			for (const [id, entry] of rows)
+				if (entry.connection !== connection(id)) rows.delete(id);
 		},
-
-		setFromProbeResult: (section_id, result) => {
-			if (!section_id)
-				return null;
-
-			let resolved_result = resolveNodeLatencyResult(result);
-			let state = resolved_result.state ? normalizeState(resolved_result.state) : NODE_LATENCY_ROW_STATES.ERROR;
-			rows[section_id] = buildRowState(state, result);
-			return rows[section_id];
+		current(id, token) {
+			const entry = rows.get(id);
+			if (!entry || entry.row !== token) return false;
+			if (entry.connection === connection(id)) return true;
+			// A new snapshot may be installed before the async grid redraw.
+			rows.delete(id);
+			return false;
+		},
+		setFromProbeResult(id, result) {
+			return set(id, resolveNodeLatencyResult(result).state, result);
 		}
 	};
 }
@@ -721,22 +729,26 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 		// A row test may already be in flight when a bulk run starts.
 		section_ids = Array.from(new Set(section_ids || [])).filter((sid) =>
 			sid && this.getNodeLatencyRowState(sid).state !== NODE_LATENCY_ROW_STATES.TESTING);
+		const tokens = new Map();
+		const current = sid => node_latency_row_state.current(sid, tokens.get(sid));
 		for (let sid of section_ids) {
-			this.setNodeLatencyRowState(sid, NODE_LATENCY_ROW_STATES.TESTING, null);
+			tokens.set(sid, this.setNodeLatencyRowState(sid, NODE_LATENCY_ROW_STATES.TESTING, null));
 			this.refreshNodeLatencyRow(sid);
 		}
 
 		onProgress?.(0, section_ids.length);
 		for (let offset = 0; offset < section_ids.length; offset += 16) {
 			if (!this.map.root.isConnected) break;
-			const batch = section_ids.slice(offset, offset + 16);
-			await callNodeLatencyTest(batch).then((response) => {
+			const group = section_ids.slice(offset, offset + 16);
+			const batch = offset ? group.filter(current) : group;
+			if (batch.length) await callNodeLatencyTest(batch).then((response) => {
 				let results = Object.create(null);
 				for (let result of response?.results || [])
 					if (result?.node)
 						results[result.node] = result;
 
 				for (let sid of batch) {
+					if (!current(sid)) continue;
 					if (results[sid])
 						this.setNodeLatencyRowStateFromProbeResult(sid, results[sid]);
 					else
@@ -748,18 +760,16 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 						});
 				}
 			}).catch((err) => {
-				for (let sid of batch)
+				for (let sid of batch.filter(current))
 					this.setNodeLatencyRowState(sid, NODE_LATENCY_ROW_STATES.ERROR, {
 						error: {
 							code: 'rpc_failed',
 							message: String(err)
 						}
 					});
-			}).then(() => {
-				if (!this.map.root.isConnected) return;
-				for (let sid of batch)
-					this.refreshNodeLatencyRow(sid);
 			});
+			if (this.map.root.isConnected)
+				for (let sid of group) this.refreshNodeLatencyRow(sid);
 			onProgress?.(Math.min(offset + 16, section_ids.length), section_ids.length);
 		}
 	}
@@ -1562,7 +1572,7 @@ return view.extend({
 	render(data) {
 		let m, s, o, ss;
 		let features = data[1] || {};
-		let node_latency_row_state = createNodeLatencyRowStateModel();
+		let node_latency_row_state = createNodeLatencyRowStateModel(data[0]);
 		let removalUncertain = false;
 		let draftRevision = 0, renderedRevision = 0;
 		let importPending = false;
@@ -1639,6 +1649,7 @@ return view.extend({
 			return el;
 		};
 		ss.render = async function() {
+			node_latency_row_state.reconcile();
 			const previous = nodeSource;
 			const groups = nodeSources();
 			if (previous !== nodeSource) await this.load(); // Reset after source removal

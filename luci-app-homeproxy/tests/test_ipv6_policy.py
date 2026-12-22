@@ -90,6 +90,7 @@ class IPv6Policy(unittest.TestCase):
                             ',controller_port=19090,dns_strategy=' + json.dumps('prefer_ipv6' if switch == '1' else 'ipv4_only') +
                             ',session_dir=' + json.dumps(str(f.root / 'unused-session')) + ',config_path=' + json.dumps(str(target)) + ';\n' +
                             'for (let e in entries) e.outbound = renderOutbound(e.section);\n' +
+                            'const formatResult=(node,state,ms,error)=>({error}),error_codes={invalid_outbound:"invalid_outbound"};\n' +
                             'function build(){' + rpc[start:end] + '\nreturn null;}print(sprintf("%J",build()));')
                         run = subprocess.run(['ucode', str(script)], capture_output=True, text=True, timeout=15)
                         self.assertEqual(run.returncode, 0, run.stderr)
@@ -107,6 +108,74 @@ class IPv6Policy(unittest.TestCase):
                                 checked = subprocess.run([os.environ['SING_BOX_CHECK'], 'check', '-c', str(target)],
                                                          capture_output=True, text=True, timeout=15)
                                 self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+    def test_latency_batch_rejects_only_bad_ech_and_reports_dns_conflicts(self):
+        rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
+        method = rpc[rpc.index('node_latency_test: {'):rpc.index('log_read: {')]
+        # Keep request/slot handling, builder, lock, config and queue. Replace
+        # port allocation, process and network boundaries; never launch a core.
+        start = method.index('const port_output =')
+        stop = method.index('const controller_port =', start)
+        method = method[:start] + "const port_output='19090';\n" + method[stop:]
+        start = method.index('const launchProbeRuntime =')
+        stop = method.index('let requested_nodes =', start)
+        method = method[:start] + """
+            const launchProbeRuntime = meta => { launched++; return !fail; };
+            const waitControllerReady = () => true, cleanupProbeRuntime = () => {};
+            const probeDelays = (meta, entries) => {
+                for (let entry in entries) {
+                    push(queue, entry.node);
+                    entry.result = formatResult(entry.node, 'ok', 23, null);
+                }
+            };
+        """ + method[stop:]
+        with ClientGenerator() as f:
+            plain = f.sections['node1']
+            ech = dict(plain, type='vless', uuid='11111111-1111-4111-8111-111111111111', tls='1',
+                       tls_sni='ech.example', tls_ech='1', tls_ech_query_server='udp://192.0.2.54')
+            nodes = {'plain': plain, 'bad': dict(ech, tls_ech_query_server='udp://[2001:db8::54]:5353'),
+                     'first': ech, 'conflict': dict(ech, tls_ech_query_server='udp://192.0.2.55'),
+                     'same': ech, 'last': plain}
+            script = f.root / 'batch.uc'
+            script.write_text("import {open,writefile,readfile,popen} from 'fs';\n"
+                "import {renderOutbound,renderEndpoint,removeBlankAttrs,addECHDNS,shellQuote,RUN_DIR} from " +
+                json.dumps(str(f.root / 'homeproxy.uc')) + ';\nconst nodes=' + json.dumps(nodes) + """;
+const cursor=()=>({load:()=>true,get:()=>null,get_all:(c,id)=>nodes[id]});
+const fail=ARGV[0]==='fail', queue=[];
+let launched=0;
+const makeTempDir=()=>RUN_DIR+'/latency-test';
+const rpc={""" + method + """};
+const result=rpc.node_latency_test.call({args:{nodes:json(ARGV[1])}});
+print(sprintf('%J',{result,queue,launched}));""")
+            target = f.run / 'latency-test/sing-box.json'
+            for requested, fail in [(['bad'], False), (list(nodes), False), (list(nodes), True)]:
+                with self.subTest(requested=requested, fail=fail):
+                    target.unlink(missing_ok=True)
+                    run = subprocess.run(['ucode', str(script), 'fail' if fail else 'ok', json.dumps(requested)],
+                                         capture_output=True, text=True, timeout=15)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    data = json.loads(run.stdout)
+                    results = data['result']['results']
+                    self.assertEqual([r['node'] for r in results], requested)
+                    allowed = [n for n in requested if n not in ('bad', 'conflict')]
+                    self.assertEqual(data['queue'], [] if fail else allowed)
+                    self.assertEqual(data['launched'], int(bool(allowed)))
+                    for row in results:
+                        if row['node'] not in allowed:
+                            self.assertEqual(row['error']['code'], 'invalid_outbound')
+                            self.assertIn('IPv6' if row['node'] == 'bad' else 'Conflicting', row['error']['message'])
+                        elif fail:
+                            self.assertEqual(row['error']['code'], 'runtime_launch_failed')
+                        else:
+                            self.assertEqual(row['latency_ms'], 23)
+                    if not allowed:
+                        self.assertFalse(target.exists())
+                        continue
+                    config = json.loads(target.read_text())
+                    self.assertEqual([o['type'] for o in config['outbounds']],
+                                     ['direct'] + [nodes[n]['type'] for n in allowed])
+                    self.assertEqual(len(config['dns']['rules']), 1)
+                    self.assertEqual([s.get('server') for s in config['dns']['servers']], [None, '192.0.2.54'])
 
     def test_probe_strategy_obeys_actual_ipv6_switch(self):
         rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()

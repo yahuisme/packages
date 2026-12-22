@@ -648,7 +648,7 @@ return baseclass.extend({
 
 				const start = Number(value[1]), end = Number(value[2]);
 				if (Number.isInteger(start) && Number.isInteger(end) &&
-					start >= 0 && start <= 65535 && end >= 0 && end <= 65535 && start < end)
+					start >= 0 && end <= 65535 && (start < end || (start === end && start > 0)))
 					return true;
 			}
 

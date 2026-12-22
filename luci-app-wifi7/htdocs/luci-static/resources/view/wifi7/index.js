@@ -165,7 +165,7 @@ return view.extend({
 			if (band === '2g' || band === '5g' || band === '6g')
 				uniqueByBand[band] = band in uniqueByBand ? null : id;
 		});
-		var cells = Object.create(null), controls = [], previous = Object.create(null), busy = false, channelLists = Object.create(null), clientNodes = {};
+		var cells = Object.create(null), controls = [], previous = Object.create(null), lastSurvey = 0, busy = false, channelLists = Object.create(null), clientNodes = {};
 		var wirelessSnapshot, linkDevices;
 		var activeTab = 0, clientCache = { rows: [], empty: _('Client data unavailable') };
 		var operation = {
@@ -487,6 +487,7 @@ return view.extend({
 			if (activeTab === 1 || (!initial && !root.isConnected) || document.visibilityState === 'hidden') return Promise.resolve();
 			if (busy) return busy;
 			var includeClients = activeTab === 3, mloOnly = activeTab === 2;
+			var sampled = performance.now();
 			var clientsSkipped = !includeClients, clientReadFinished = false;
 			busy = Promise.all([
 				settled(telemetry.guard(wireless())),
@@ -517,6 +518,9 @@ return view.extend({
 				var parsed = telemetry.parse(shell.ok && shell.value.code === 0 ? shell.value.stdout : '');
 				linkDevices = parsed.devices;
 				if (mloOnly || activeTab === 1 || activeTab === 2) return;
+				// Do not average utilization over missed polls or a suspended page.
+				if (sampled - lastSurvey > 10000) previous = Object.create(null);
+				lastSurvey = sampled;
 				var ifaceInfo = Object.create(null);
 				var ssids = Object.create(null), ifaceRadio = Object.create(null), runtimeRadios = Object.create(null), nativeByName = Object.create(null), stats = Object.create(null), rows = [], nextPrevious = Object.create(null);
 				if (runtime.ok && runtime.value && typeof runtime.value === 'object' && !Array.isArray(runtime.value)) {

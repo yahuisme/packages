@@ -776,15 +776,25 @@ const methods = {
 					}
 				};
 
-				try {
-					for (let entry in entries) {
-						push(entry.endpoint ? config.endpoints : config.outbounds, entry.outbound);
+				// Slots and entries share objects. Reject only the offending node;
+				// never append it to the core config or send it to the controller.
+				let rejected = 0;
+				for (let entry in entries) {
+					try {
 						addECHDNS(config, entry.outbound, entry.section.tls_ech_query_server,
 							{ server: 'local-dns', strategy: dns_strategy });
+					} catch (e) {
+						entry.result = formatResult(entry.node, 'error', null, {
+							code: error_codes.invalid_outbound, message: e.message
+						});
+						rejected++;
+						continue;
 					}
-				} catch (e) {
+					push(entry.endpoint ? config.endpoints : config.outbounds, entry.outbound);
+				}
+				if (rejected && rejected === length(entries)) {
 					system(`/bin/rm -rf ${shellQuote(session_dir)}`);
-					return { error: e.message };
+					return { error: entries[0].result.error.message };
 				}
 
 				if (!writefile(config_path, sprintf('%.J\n', removeBlankAttrs(config)))) {
@@ -992,7 +1002,7 @@ const methods = {
 				else if (!waitControllerReady(runtime_meta))
 					setPendingError('timeout', error_codes.runtime_timeout, 'temporary sing-box runtime did not become ready in time');
 				else
-					probeDelays(runtime_meta, entries);
+					probeDelays(runtime_meta, filter(entries, entry => !entry.result));
 			} catch (e) {
 				setPendingError('error', error_codes.backend_execution_failed, 'unexpected backend error during latency test');
 			}

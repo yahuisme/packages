@@ -28,5 +28,11 @@ for (const type of ['trojan', 'vmess', 'http', 'hysteria2', 'socks']) {
 for (const node of [{type: 'vless', tls: '0', tls_reality: '1'}, {type: 'anytls', tls: '1', tls_reality: '0'}])
  assert.equal(hp.realityFingerprint(node, false), undefined);
 assert.equal(parse(link.replace('security=reality', 'security=tls'), {with_utls: false}).tls_utls, null);
+for (const [query, expected] of [['fingerprint=firefox', 'firefox'], ['fp=chrome&fingerprint=firefox', 'chrome'],
+ ['fp=none&fingerprint=firefox', null], ['fingerprint=disabled', null]]) {
+ const uri = 'anytls://secret@example.com:443?' + query;
+ assert.equal(parse(uri, {with_utls: true}).tls_utls, expected);
+ assert.equal(parse(uri, {with_utls: false}).tls_utls, null);
+}
 assert.equal(parse('anytls://secret@example.com:443?fp=none', {with_utls: true}).tls_utls, null);
 console.log('PASS: REALITY defaults, disable/capability rejection and inactive protocol preservation');

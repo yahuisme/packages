@@ -40,7 +40,8 @@ class RuntimeInitNative(unittest.TestCase):
         self.script.chmod(0o755)
         module = self.root / 'etc/homeproxy/scripts/runtime-files.uc'
         module.parent.mkdir(parents=True)
-        module.write_bytes((APP / 'root/etc/homeproxy/scripts/runtime-files.uc').read_bytes())
+        for name in ('runtime-files.uc', 'config-files.uc'):
+            (module.parent / name).write_bytes((APP / 'root/etc/homeproxy/scripts' / name).read_bytes())
         digest = Path(os.environ.get('OPENWRT_DIGEST', str(
             Path(os.environ['OPENWRT_ROOTFS']).parent / 'runtime/usr/lib/ucode/digest.so')))
         (self.root / 'usr/lib/ucode/digest.so').write_bytes(digest.read_bytes())
@@ -94,6 +95,130 @@ class RuntimeInitNative(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before, str(path))
         self.assertEqual(list((self.root / 'tmp').glob('homeproxy-runtime.*')), [])
         self.assertEqual(list((self.root / 'etc/config').glob('.homeproxy-upgrade.*')), [])
+
+    def install_urltest(self):
+        source = APP / 'root/etc/homeproxy/scripts'
+        modules = self.root / 'etc/homeproxy/scripts'
+        helper = (source / 'homeproxy.uc').read_text()
+        (modules / 'urltest-helper.uc').write_text(
+            "export const RUN_DIR = '/var/run/homeproxy';\n" +
+            helper[helper.index('export function isEmpty'):helper.index('export function normalizeDomainList')] +
+            helper[helper.index('export function filterExistingNodes'):helper.index('export function strToBool')])
+        script = modules / 'cleanup_urltest.uc'
+        script.write_text((source / script.name).read_text().replace(
+            "from 'homeproxy'", "from '/etc/homeproxy/scripts/urltest-helper.uc'"))
+        self.config.write_text("config homeproxy 'config'\n option main_node 'urltest'\n option log_level 'warn'\n"
+                               " list main_urltest_nodes 'missing'\nconfig node 'keep'\n option label 'original'\n"
+                               "config domain_route 'route'\n list urltest_nodes 'missing'\n list urltest_nodes 'keep'\n")
+        return ('/usr/bin/ucode', '-S', '/etc/homeproxy/scripts/cleanup_urltest.uc')
+
+    def test_urltest_pending_changes_refuse_repair_without_touching_drafts(self):
+        command = self.install_urltest()
+        before = self.config.read_bytes()
+        external = self.seed_external()
+        result = self.run_native(*command)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('pending', result.stderr)
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assert_external_unchanged(external)
+        (self.root / 'tmp/.uci/homeproxy').unlink()
+        override = self.root / 'var/run/uci/homeproxy'
+        override.write_bytes(before.replace(b'warn', b'override'))
+        result = self.run_native(*command)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('pending', result.stderr)
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assert_external_unchanged({override: before.replace(b'warn', b'override')})
+
+    def test_urltest_repairs_only_persistent_references_and_checks_io(self):
+        command = self.install_urltest()
+        before = self.config.read_bytes()
+        result = self.run_native(*command, readonly=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('reached-native-commit', result.stderr)
+        self.assertEqual(self.config.read_bytes(), before)
+        result = self.run_native(*command)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("option main_node 'keep'", self.config.read_text())
+        self.assertIn("list urltest_nodes 'keep'", self.config.read_text())
+        self.assertNotIn('missing', self.config.read_text())
+        self.assertNotIn('main_urltest_nodes', self.config.read_text())
+        after = self.config.stat().st_ino
+        result = self.run_native(*command, readonly=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.config.stat().st_ino, after)
+        self.config.write_text('invalid syntax\n')
+        result = self.run_native(*command)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('load', result.stderr)
+
+    def test_urltest_native_mutation_failure_never_commits_partial_repairs(self):
+        command = self.install_urltest()
+        script = self.root / command[-1].lstrip('/')
+        original = script.read_text()
+        before = self.config.read_bytes()
+        for fault in ('set', 'delete', 'false-success'):
+            with self.subTest(fault=fault):
+                wrapper = """import {cursor as native} from 'uci';
+function cursor(dir) {
+    const c = native(dir);
+    return {
+        load: (...a) => c.load(...a), get: (...a) => c.get(...a),
+        get_first: (...a) => c.get_first(...a), foreach: (...a) => c.foreach(...a),
+        set: (...a) => FAULT === 'set' ? null : c.set(...a),
+        delete: (...a) => FAULT === 'delete' ? null : c.delete(...a),
+        commit: (...a) => FAULT === 'false-success' ? true : c.commit(...a)
+    };
+}
+""".replace('FAULT', repr(fault))
+                script.write_text(original.replace("import { cursor } from 'uci';", wrapper))
+                result = self.run_native(*command)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('URLTest', result.stderr)
+                self.assertEqual(self.config.read_bytes(), before)
+
+    def test_urltest_reload_reverts_repair_only_on_confirmed_failure(self):
+        self.install_urltest()
+        self.config.chmod(0o640)
+        original = self.config.read_bytes()
+        # Run init in chroot up to an injected generator failure. No core,
+        # network, procd or DNS operations; use real libuci and rollback.
+        init = (APP / 'root/etc/init.d/homeproxy').read_text()
+        script = self.root / 'tmp/reload-urltest'
+        script.write_text(init[init.index('_homeproxy_start_service() {'):init.index('\nstart_service() {')] + r"""
+HP_DIR=/etc/homeproxy
+RUN_DIR=/var/run/homeproxy
+LOG_PATH=$RUN_DIR/homeproxy.log
+CONF=homeproxy
+log() { printf '%s\n' "$*"; }
+homeproxy_prepare_runtime() { :; }
+dnsmasq_discover() { :; }
+dnsmasq_previous() { :; }
+dnsmasq_snapshot() { :; }
+backup_dnsmasq_path() { :; }
+config_load() { :; }
+config_get() { eval "$1=node"; }
+config_get_bool() { eval "$1=0"; }
+procd_open_service() { :; }
+homeproxy_transaction reload
+""")
+        generator = self.root / 'etc/homeproxy/scripts/generate_client.uc'
+        generator.write_text("import {readfile,writefile} from 'fs';\n"
+                             "const path='/etc/config/homeproxy';\n"
+                             "writefile('/tmp/generated-from',readfile(path));\n"
+                             "if (readfile('/tmp/concurrent')) writefile(path, 'foreign');\nexit(1);\n")
+        self.script.write_text("#!/bin/sh\nprintf '1.14.4 1\\n'\n")
+        for concurrent in (False, True):
+            if concurrent:
+                (self.root / 'tmp/concurrent').write_text('yes')
+            result = self.run_native('/bin/sh', '/tmp/reload-urltest')
+            self.assertIn('failed to generate client', result.stdout, result.stderr)
+            self.assertIn("option main_node 'keep'", (self.root / 'tmp/generated-from').read_text())
+            self.assertEqual(result.returncode, 3 if concurrent else 1, result.stdout + result.stderr)
+            self.assertEqual(self.config.read_bytes(), b'foreign' if concurrent else original)
+            self.assertEqual((self.root / 'var/run/homeproxy/.reload.pending').exists(), concurrent)
+            if not concurrent:
+                self.assertEqual(self.config.stat().st_mode & 0o777, 0o640)
 
     def install_defaults(self):
         hook = self.root / 'tmp/defaults'

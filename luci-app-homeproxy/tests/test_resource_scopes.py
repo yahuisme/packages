@@ -200,6 +200,10 @@ function popen(s, mode) { push(calls,s); return {
                     bad[0]=next(iter(sorted(selected)))
                     run(1); self.assertEqual(snapshot(),after,'download/digest/archive failure retains all')
                     self.assertEqual(item_results(),dict.fromkeys(expected,1))
+                    summary = dict(line.split('=', 1) for line in result_file.read_text().splitlines())
+                    self.assertIn(bad[0] if bad[0] == 'dashboard' else bad[0] + '_cn', summary['failed'])
+                    self.assertEqual((summary['status'], summary['core_updated'],
+                                      summary['dashboard_updated'], summary['updated']), ('1', '0', '0', ''))
                     bad[0]='NO_FAILURE'; env['FAIL_RELOAD']='1'
                     run(1); self.assertEqual(snapshot(),after,'reload failure rolls back selected transaction')
                     self.assertIn('apply_failed=1',(root/'run/update_resources.result').read_text())

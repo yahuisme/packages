@@ -1,6 +1,7 @@
 """Isolated real BusyBox/jshn/UCI tests; every kernel/service path is redirected."""
 import json
 import os
+import re
 from contextlib import contextmanager
 import fcntl
 from pathlib import Path
@@ -208,6 +209,18 @@ else:
 
         (self.d / 'etc/sysctl.conf').write_text('net.bridge.bridge-nf-filter-vlan-tagged=1\n')
         self.assertIs(self.call()['vlan']['configured'], True)
+
+    def test_status_process_budget(self):
+        trace = self.d / 'process.trace'
+        for filtering in ('0', '1'):
+            (self.d / 'sys/class/net/br-lan/bridge/vlan_filtering').write_text(filtering)
+            result = subprocess.run([shutil.which('strace'), '-f', '-qq', '-e', 'trace=process', '-o', str(trace),
+                                     self.busybox, 'ash', str(self.d / 'rpc'), 'call', 'getAccelerationStatus'],
+                                    input='{}', text=True, capture_output=True, env=self.env, timeout=15, check=True)
+            self.assertEqual(json.loads(result.stdout), self.call('getAccelerationStatus'))
+            children = re.findall(r'\b(?:clone3?|v?fork)\(.*(?:= [1-9]\d*|<unfinished \.\.\.>)', trace.read_text())
+            self.assertGreater(len(children), 0)
+            self.assertLessEqual(len(children), 16, 'bridge checks must not spawn shells per knob')
 
     def test_runtime_snapshot_reads_each_file_once_without_cat(self):
         log = self.d / 'runtime-reads'

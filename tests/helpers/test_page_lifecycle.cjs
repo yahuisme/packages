@@ -32,6 +32,7 @@ if(require.main===module){
    Object.defineProperty(h.w.document,'visibilityState',{configurable:true,value:'visible'});
    await Promise.all(h.polls().map(f=>f()));await tick();
    assert(h.calls.length>hiddenCalls,name+' foreground polls resume');
+   if(name==='client'){ h.root().querySelector('li[data-tab="tailscale"] a').click();await tick(); }
    // Hold all transport while repeatedly ticking, resetting and leaving/re-entering.
    const held=[];h.setHandler((obj,method)=>new Promise((resolve,reject)=>held.push({obj,method,resolve,reject})));
    const old=[h.root().querySelector('#service_status'),h.root().querySelector('[data-name="_tailscale_status"]')].filter(Boolean),oldHTML=old.map(e=>e.innerHTML),callbacks=h.polls(),requests=callbacks.map(f=>f());await tick();
@@ -64,8 +65,16 @@ if(require.main===module){
   assert.equal(reads(),0,'disabled Tailscale does not make a status RPC');
   disabled.mods.uci.set('homeproxy','tailscale','enabled','1');
   await disabled.map.load();await disabled.map.reset();await tick();
+  await Promise.all(disabled.polls().map(poll=>poll()));
+  assert.equal(reads(),0,'enabled but hidden Tailscale must not poll');
+  const tab=async name=>{disabled.root().querySelector(`li[data-tab="${name}"] a`).click();await tick();};
+  await tab('tailscale');
+  assert.equal(reads(),1,'opening Tailscale refreshes immediately');
   const before=reads();await Promise.all(disabled.polls().map(poll=>poll()));
   assert.equal(reads()-before,1,'enabled Tailscale retains its ordinary refresh');
+  await tab('routing');await Promise.all(disabled.polls().map(poll=>poll()));
+  assert.equal(reads(),2,'switching away pauses Tailscale');
+  await tab('tailscale');assert.equal(reads(),3,'opening again retrieves fresh status');
  } finally {disabled.w.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>clearTimeout(watchdog));
 }

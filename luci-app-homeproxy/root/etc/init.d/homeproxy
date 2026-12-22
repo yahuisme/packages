@@ -666,45 +666,48 @@ filter_subscription_cron() {
 	fi
 }
 
-configure_subscription_cron() {
-	local enabled="$1" schedule="$2"
-	# BusyBox crond skips dot-named files when scanning the crontab directory.
-	local tmp status=0 pending="${CRON_FILE%/*}/.homeproxy-notify-pending"
-
-	mkdir -p "${CRON_FILE%/*}" "${CRON_LOCK%/*}" || return 1
-	lock "$CRON_LOCK" || return 1
-	tmp="$(mktemp "${CRON_FILE%/*}/.homeproxy-cron.XXXXXX")" || {
-		lock -u "$CRON_LOCK"
-		return 1
-	}
+update_subscription_crontab() {
+	local enabled="$1" schedule="$2" pending="$3" tmp listing
 
 	if [ "$enabled" -eq 1 ] && ! validate_cron "$schedule"; then
 		log "Error: invalid client subscription update schedule."
 		enabled=0
 	fi
+	# In the common disabled case, inspect the existing table under lock
+	# without allocating a flash staging file. Only 1 means no match.
+	if [ "$enabled" -eq 0 ] && [ -f "$CRON_FILE" ]; then
+		grep -q "[[:space:]]${CRON_TAG}[[:space:]]*$" "$CRON_FILE" || {
+			[ "$?" -eq 1 ] || return 1
+			# Stock OpenWrt lacks stat. Only skip chmod on an exact 0600
+			# regular-file prefix; unknown formats still get corrected.
+			listing="$(LC_ALL=C ls -ld "$CRON_FILE")" || return 1
+			case "$listing" in '-rw------- '*) return 0 ;; esac
+			chmod 600 "$CRON_FILE"
+			return $?
+		}
+	fi
+
+	# BusyBox crond skips dot-named files when scanning the crontab directory.
+	tmp="$(mktemp "${CRON_FILE%/*}/.homeproxy-cron.XXXXXX")" || return 1
 	if [ -f "$CRON_FILE" ]; then
 		filter_subscription_cron "$enabled" > "$tmp" || {
 			rm -f "$tmp"
-			lock -u "$CRON_LOCK"
 			return 1
 		}
 	fi
 
 	if [ "$enabled" -eq 1 ] && ! printf '%s %s %s\n' "$schedule" "$HP_DIR/scripts/update_crond.sh" "$CRON_TAG" >> "$tmp"; then
 		rm -f "$tmp"
-		lock -u "$CRON_LOCK"
 		return 1
 	fi
 
 	chmod 600 "$tmp" || {
 		rm -f "$tmp"
-		lock -u "$CRON_LOCK"
 		return 1
 	}
 	if [ -f "$CRON_FILE" ] && cmp -s "$tmp" "$CRON_FILE"; then
 		chmod 600 "$CRON_FILE" || {
 			rm -f "$tmp"
-			lock -u "$CRON_LOCK"
 			return 1
 		}
 		rm -f "$tmp"
@@ -713,11 +716,19 @@ configure_subscription_cron() {
 		# If append fails (or this process is interrupted), the next sync retries.
 		if ! command : >> "$pending" || ! mv -f "$tmp" "$CRON_FILE"; then
 			rm -f "$tmp"
-			lock -u "$CRON_LOCK"
 			return 1
 		fi
 	fi
-	if [ -f "$pending" ]; then
+}
+
+configure_subscription_cron() {
+	local status=0 pending="${CRON_FILE%/*}/.homeproxy-notify-pending"
+
+	mkdir -p "${CRON_FILE%/*}" "${CRON_LOCK%/*}" || return 1
+	lock "$CRON_LOCK" || return 1
+	if ! update_subscription_crontab "$1" "$2" "$pending"; then
+		status=1
+	elif [ -f "$pending" ]; then
 		notify_cron && rm -f "$pending" || status=1
 	fi
 	lock -u "$CRON_LOCK" || return 1
@@ -854,7 +865,7 @@ $core_settings
 EOF
 		case "$with_clash_api" in 0|1) ;; *) return 1 ;; esac
 		[ -n "$HP_CORE_VERSION" ] || return 1
-		if ! ucode -S "$HP_DIR/scripts/cleanup_urltest.uc" >>"$LOG_PATH" 2>&1; then
+		if ! ucode -S "$HP_DIR/scripts/cleanup_urltest.uc" transaction >>"$LOG_PATH" 2>&1; then
 			log "Error: failed to clean unavailable URLTest nodes."
 			return 1
 		fi
@@ -1239,6 +1250,11 @@ homeproxy_transaction() {
 		;;
 	esac
 
+	# Only a confirmed rejection may undo our URLTest repair. An unknown
+	# procd outcome above retains both generations for manual recovery.
+	if [ -e "$backup/urltest.before" ]; then
+		ucode -S "$HP_DIR/scripts/cleanup_urltest.uc" restore >>"$LOG_PATH" 2>&1 || status=1
+	fi
 	if [ "$HP_CONFIG_CHANGED" -eq 1 ]; then
 		for file in sing-box-c.json sing-box-s.json; do
 			homeproxy_restore "$backup/$file" "$RUN_DIR/$file" || status=1

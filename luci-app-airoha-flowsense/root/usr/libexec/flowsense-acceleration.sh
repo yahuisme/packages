@@ -9,17 +9,13 @@ acc_bit_file() {
     # Match cat's trailing-newline removal without accepting extra data lines.
     { IFS= read -r v || [ -n "$v" ]
       while IFS= read -r line || [ -n "$line" ]; do [ -z "$line" ] || invalid=1; done
-    } < "$1" 2>/dev/null || { printf null; return; }
-    case "$invalid:$v" in 0:0|0:1) printf %s "$v";; *) printf null;; esac
+    } 2>/dev/null < "$1" || { acc_bit=null; return; }
+    case "$invalid:$v" in 0:0|0:1) acc_bit=$v;; *) acc_bit=null;; esac
 }
 acc_read() {
-    local entry
-    if [ -n "$acc_runtime_snapshot" ]; then
-        for entry in $acc_runtime_snapshot; do
-            case "$entry" in "$1="*) printf %s "${entry#*=}"; return;; esac
-        done
-    fi
+    local acc_bit
     acc_bit_file "/proc/sys/net/bridge/bridge-nf-$1"
+    printf %s "$acc_bit"
 }
 acc_config_load() {
     local f
@@ -48,12 +44,12 @@ acc_config() {
     printf null
 }
 acc_vlan_filtering() {
-    local f v result=0
+    local f acc_bit result=0
     if [ -n "$acc_filtering_snapshot" ]; then printf %s "$acc_filtering_snapshot"; return; fi
     for f in /sys/class/net/*/bridge/vlan_filtering; do
         [ -e "$f" ] || continue
-        v=$(acc_bit_file "$f")
-        case "$v" in 1) result=1;; 0) :;; *) printf null; return;; esac
+        acc_bit_file "$f"
+        case "$acc_bit" in 1) result=1;; 0) :;; *) printf null; return;; esac
     done
     printf %s "$result"
 }
@@ -135,24 +131,32 @@ acc_ap() {
         *) printf null;;
     esac
 }
-acc_support() {
-    local key result=true
-    for key in "$@"; do
-        [ -e "/proc/sys/net/bridge/bridge-nf-$key" ] || { printf false; return; }
-        [ "$(acc_read "$key")" != null ] || result=null
-    done
-    printf %s "$result"
-}
 get_acceleration() {
-    local hw=null apkeys='call-iptables call-ip6tables call-arptables' acc_config_snapshot acc_runtime_snapshot= acc_filtering_snapshot= key
+    local hw=null acc_config_snapshot acc_filtering_snapshot key path acc_bit support
     local hardware_config= vlan_config= pppoe_config= ap_config=
-    # Getter-local snapshots only; setters and rollback always read fresh.
+    local vlan vlan_support pppoe pppoe_support ap_support=true ap
+    # One pass, no per-knob subshells. Missing overrides unreadable for support.
     acc_filtering_snapshot=$(acc_vlan_filtering)
-    acc_runtime_snapshot=$(for key in $acc_keys; do printf '%s=%s\n' "$key" "$(acc_read "$key")"; done)
+    local mode=${1:-}
+    set --
+    for key in $acc_keys; do
+        path="/proc/sys/net/bridge/bridge-nf-$key"
+        acc_bit_file "$path"
+        support=true
+        if [ ! -e "$path" ]; then support=false
+        elif [ "$acc_bit" = null ]; then support=null; fi
+        case "$key" in
+            filter-pppoe-tagged) pppoe=$acc_bit; pppoe_support=$support; continue;;
+            filter-vlan-tagged) vlan=$acc_bit; vlan_support=$support;;
+        esac
+        case "$key:$acc_filtering_snapshot" in filter-vlan-tagged:0|pass-vlan-input-dev:0) continue;; esac
+        set -- "$@" "$acc_bit"
+        case "$support:$ap_support" in false:*) ap_support=false;; null:true) ap_support=null;; esac
+    done
+    case "$acc_filtering_snapshot" in 0|1) ap=$(acc_and "$@");; *) ap=null;; esac
     [ ! -d /sys/kernel/debug/ppe ] || { command -v nft >/dev/null && hw=true; }
-    [ "$(acc_vlan_filtering)" = 0 ] || apkeys="$apkeys filter-vlan-tagged pass-vlan-input-dev"
     # Only the full settings/legacy getter needs committed configuration.
-    if [ "${1:-}" != status ]; then
+    if [ "$mode" != status ]; then
         acc_config_snapshot=$(acc_config_load) || acc_config_snapshot=null
         hardware_config=',"configured":'$(boolean "$(acc_hw_config)")
         vlan_config=',"configured":'$(boolean "$(acc_config filter-vlan-tagged)")
@@ -160,9 +164,9 @@ get_acceleration() {
         ap_config=',"configured":'$(boolean "$(acc_ap acc_config)")
     fi
     printf '{"hardware":{"supported":%s,"enabled":%s%s},' "$hw" "$(boolean "$(acc_hardware)")" "$hardware_config"
-    printf '"vlan":{"supported":%s,"enabled":%s%s},' "$(acc_support filter-vlan-tagged)" "$(boolean "$(acc_read filter-vlan-tagged)")" "$vlan_config"
-    printf '"pppoe":{"supported":%s,"enabled":%s%s},' "$(acc_support filter-pppoe-tagged)" "$(boolean "$(acc_read filter-pppoe-tagged)")" "$pppoe_config"
-    printf '"ap":{"supported":%s,"enabled":%s%s}}' "$(acc_support $apkeys)" "$(boolean "$(acc_ap acc_read)")" "$ap_config"
+    printf '"vlan":{"supported":%s,"enabled":%s%s},' "$vlan_support" "$(boolean "$vlan")" "$vlan_config"
+    printf '"pppoe":{"supported":%s,"enabled":%s%s},' "$pppoe_support" "$(boolean "$pppoe")" "$pppoe_config"
+    printf '"ap":{"supported":%s,"enabled":%s%s}}' "$ap_support" "$(boolean "$ap")" "$ap_config"
 }
 acc_error() { printf '{"success":false,"error":"%s"}' "$1"; }
 acc_put() { printf '%s\n' "$2" > "/proc/sys/net/bridge/bridge-nf-$1" && [ "$(acc_read "$1")" = "$2" ]; }

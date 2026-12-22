@@ -30,6 +30,24 @@ print(sprintf('%J', { calls, valid: length(filter(nodes, (node) => node?.port ==
                                 text=True, capture_output=True, check=True, timeout=10)
         self.assertEqual(json.loads(result.stdout), {'calls': 5, 'valid': 1000})
 
+    def test_import_aliases_and_single_hopping_ports(self):
+        for query, expected in [('fingerprint=firefox', 'firefox'), ('fp=&fingerprint=firefox', 'firefox'),
+                                ('fp=safari&fingerprint=firefox', 'safari'), ('fp=none&fingerprint=firefox', None),
+                                ('sni=example.com', 'chrome')]:
+            link = 'anytls://secret@example.com:443?' + query
+            for utls in (True, False):
+                node = self.parse('parse_uri(' + json.dumps(link) + ')', with_utls=utls)
+                self.assertEqual(node['tls_utls'], expected if utls else None)
+        for scheme in ('hysteria', 'hysteria2', 'hy2'):
+            link = scheme + '://secret@example.com:443?upmbps=10&downmbps=20&mport='
+            for value in ('443', '443:443', '443-443', '443,8443-8444'):
+                node = self.parse('parse_uri(' + json.dumps(link + value) + ')')
+                self.assertEqual(node['hysteria_hopping_port'],
+                                 ['443:443', '8443:8444'] if ',' in value else ['443:443'])
+            for value in ('0', '0:0', '65536', '8444:8443'):
+                self.assertIsNone(self.parse('parse_uri(' + json.dumps(link + value) + ')'), value)
+        self.assertEqual(self.parse('normalize_mihomo_ports([443, "8443-8444"])'), ['443:443', '8443:8444'])
+
     def test_vmess_tls_verification_flags(self):
         node_id = '11111111-1111-4111-8111-111111111111'
         for active, flags, expected in (

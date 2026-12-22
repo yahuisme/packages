@@ -27,7 +27,8 @@ class Migration(unittest.TestCase):
             config = root / 'config/homeproxy'
             config.write_text(original)
             source = (SCRIPTS / 'migrate_config.uc').read_text().replace(
-                "'/etc/config'", repr(str(config.parent)))
+                "'/etc/config'", repr(str(config.parent))).replace(
+                "'/etc/homeproxy/scripts/config-files.uc'", repr(str(SCRIPTS / 'config-files.uc')))
             source = source.replace("import { cursor } from 'uci';", "import { cursor as native_cursor } from 'uci';")
             # Substitute the cursor location and inject faults only at the I/O
             # boundaries. Migration checks, native libuci and commit remain real.

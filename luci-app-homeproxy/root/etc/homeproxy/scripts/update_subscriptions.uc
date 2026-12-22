@@ -294,7 +294,7 @@ function option_value(value) {
 }
 
 function values_equal(left, right) {
-	if (!has_value(left) && !has_value(right))
+	if ((type(left) === 'string' && left === right) || (!has_value(left) && !has_value(right)))
 		return true;
 	return sprintf('%J', option_value(left)) === sprintf('%J', option_value(right));
 }
@@ -353,6 +353,19 @@ function normalize_hysteria_hopping_port(mport) {
 	}
 
 	return length(ports) ? ports : null;
+}
+
+// Keep open-ended ranges; a single port is encoded as a positive N:N.
+function valid_hopping_ports(ports) {
+	for (let port in ports) {
+		const range = match(port, /^(\d*):(\d*)$/);
+		if (!range || (!range[1] && !range[2]))
+			return false;
+		const start = int(range[1] || '0', 10), end = int(range[2] || '65535', 10);
+		if (!(start >= 0 && start <= end && end > 0 && end <= 65535))
+			return false;
+	}
+	return true;
 }
 
 function normalize_mihomo_ports(ports) {
@@ -1116,7 +1129,7 @@ function parse_uri(uri) {
 				tls_sni: params.sni,
 				tls_alpn: params.alpn ? split(params.alpn, ',') : null,
 				tls_utls: sing_features.with_utls ? params.fp : null,
-				...parseECHConfig(params.ech)
+				...parseECHConfig(params.ech, validate_subscription_value)
 			};
 			switch(params.type) {
 			case 'grpc':
@@ -1198,7 +1211,7 @@ function parse_uri(uri) {
 				tls_reality_short_id: params.sid,
 				tls_utls: sing_features.with_utls ? params.fp : null,
 				vless_flow: (params.security in ['tls', 'reality']) ? params.flow : null,
-				...parseECHConfig(params.ech)
+				...parseECHConfig(params.ech, validate_subscription_value)
 			};
 			switch(params.type) {
 			case 'grpc':
@@ -1276,7 +1289,7 @@ function parse_uri(uri) {
 				tls_sni: uri.sni || uri.host,
 				tls_alpn: uri.alpn ? split(uri.alpn, ',') : null,
 				tls_utls: sing_features.with_utls ? uri.fp : null,
-				...parseECHConfig(uri.ech)
+				...parseECHConfig(uri.ech, validate_subscription_value)
 			};
 			switch (uri.net) {
 			case 'grpc':
@@ -1335,7 +1348,8 @@ function parse_uri(uri) {
 		if (config.type in ['trojan', 'anytls', 'hysteria2'] && isEmpty(config.password))
 			return null;
 
-		if (!has_required_hysteria_bandwidth(config))
+		if (!has_required_hysteria_bandwidth(config) ||
+		    (config.hysteria_hopping_port && !valid_hopping_ports(config.hysteria_hopping_port)))
 			return null;
 
 		if (config.address)

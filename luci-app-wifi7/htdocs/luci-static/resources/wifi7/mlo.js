@@ -87,17 +87,17 @@ function flattenRuntime(status, hasMloLinks) {
 			let section = runtime.sections[iface.section] ||= { up: false };
 			let up = radio.up === true && iface.up !== false && !iface.error;
 			section.up ||= up;
-			let ifname = iface.ifname || (iface.iwinfo || {}).ifname;
-			if (!up || !ifname) continue;
-
-			let linked = hasMloLinks && hasMloLinks(ifname);
+			if (!up) continue;
+			let ifname = iface.ifname || iface.iwinfo?.ifname;
+			let named = typeof ifname === 'string' && ifname.trim();
+			let linked = named ? hasMloLinks && hasMloLinks(ifname) : null;
 			let mldDetected = iface.mld === true || linked ||
 				(Array.isArray(iface.mld_links) && iface.mld_links.length > 1) ||
 				(Array.isArray(iface.links) && iface.links.length > 1);
 
-			if (!mldDetected && linked === null && iface.config?.mlo_bands)
+			if (linked === null && (mldDetected || iface.config?.mlo_bands))
 				runtime.linksUnknown = true;
-			if (mldDetected && !runtime.activeMldIfnames.includes(ifname))
+			if (named && mldDetected && !runtime.activeMldIfnames.includes(ifname))
 				runtime.activeMldIfnames.push(ifname);
 		}
 	}

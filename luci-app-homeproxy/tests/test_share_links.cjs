@@ -3,9 +3,20 @@ const src = fs.readFileSync(path.join(__dirname, '../htdocs/luci-static/resource
 const helper = fs.readFileSync(path.join(__dirname, '../htdocs/luci-static/resources/homeproxy.js'), 'utf8');
 // Compile only tracked repository helper source, never share-link input.
 const passthrough = { extend: data => data };
-const hp = new Function('baseclass', 'rpc', 'form', helper)(passthrough, {declare: () => () => {}}, {DynamicList: passthrough});
+const hp = new Function('baseclass', 'rpc', 'form', '_', helper)(passthrough, {declare: () => () => {}}, {DynamicList: passthrough}, s => s);
 const parse = new Function('hp', '_', src.slice(src.indexOf('function normalizeHysteriaHoppingPort'), src.indexOf('const NODE_LATENCY_ROW_STATES')) + ';return parseShareLink;')(hp, s => s);
 const features = {with_quic: true};
+String.prototype.format = function(v) { return this.replace('%s', v); };
+for (const port of ['1', '443', '65535']) {
+ const [range] = parse('hy2://secret@example.com:0?mport=' + port, features).hysteria_hopping_port;
+ assert.equal(range, `${port}:${port}`);
+ assert.equal(hp.validatePortRange('n1', range), true, 'an imported single port must be editable');
+}
+for (const range of ['0:0', '2:1', '65536:65536', ':', 'x:443']) {
+ assert.notEqual(hp.validatePortRange('n1', range), true);
+ assert.equal(parse('hy2://secret@example.com:443?mport=443,' + range, features), null,
+  'a malformed range must not enter UCI through manual import');
+}
 for (const [query, expected] of [ ['', null], ['&alpn=h3', ['h3']], ['&alpn=h3%2Chysteria', ['h3', 'hysteria']] ]) {
  const node = parse('hysteria://example.com:443?upmbps=10&downmbps=20' + query, features);
  assert.deepEqual(node.tls_alpn, expected, 'Hysteria ALPN uses the same list as the native editor');

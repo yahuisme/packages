@@ -36,6 +36,46 @@ class SubscriptionEfficiency(unittest.TestCase):
         evidence(name, {'source_sha256': hashlib.sha256(source.encode()).hexdigest(), 'data': data, 'source': source})
         return data
 
+    def test_equal_strings_skip_serialization_without_coercing_other_types(self):
+        updater = (BASE / 'update_subscriptions.uc').read_text()
+        source = updater[updater.index('function has_value'):updater.index('function normalize_list')]
+        source = source.replace("sprintf('%J',", "encode('%J',")
+        output = self.run_ucode('equal-fields', '''
+let count = 0;
+function encode(fmt, value) { count++; return sprintf(fmt, value); }
+''' + source + '''
+let rows = [];
+for (let pair in [['a','a'], ['0','0'], ['a','b'], [443,'443'], [['a'],'a'],
+                  [['a','b'],['b','a']], ['',null], ['nil',null], [[],null]]) {
+    count = 0;
+    const equal = values_equal(pair[0], pair[1]);
+    push(rows, [equal, count]);
+}
+print(sprintf('%J', rows));''')
+        self.assertEqual(output, [[True, 0], [True, 0], [False, 2], [True, 2], [True, 2],
+                                  [False, 2], [True, 0], [True, 0], [False, 2]])
+
+    def test_nested_ech_resolvers_share_job_validation_cache(self):
+        h = (BASE / 'homeproxy.uc').read_text()
+        updater = (BASE / 'update_subscriptions.uc').read_text()
+        preamble = PREAMBLE.replace('function parseECHConfig(v) { return {}; }', '')
+        preamble = preamble.replace('function validation(t,v) {', '''let checks=[];
+function validation(t,v) {
+    if (v === 'resolver.example') { push(checks,t); return t === 'hostname'; }''')
+        helper = h[h.index('export function decodeBase64Str'):h.index('export function addECHDNS')]
+        functions = updater[updater.index('function has_value'):updater.index('function main()')]
+        output = self.run_ucode('ech-validation', preamble + helper.replace('export function', 'function') + functions + '''
+const query = 'https://resolver.example/dns-query';
+const id = '11111111-1111-4111-8111-111111111111';
+const links = ['trojan://secret@node.example:443?ech=' + query,
+    'vless://' + id + '@node.example:443?security=tls&ech=' + query,
+    'vmess://' + b64enc(sprintf('%J', {v:'2',add:'node.example',port:443,id,aid:0,net:'tcp',tls:'tls',ech:query}))];
+for (let i = 0; i < 10; i++)
+    for (let link in links)
+        if (parse_uri(link)?.tls_ech_query_server !== query) die('lost nested ECH query');
+print(sprintf('%J', checks));''')
+        self.assertEqual(output, ['ip4addr', 'ip6addr', 'hostname'])
+
     def test_json_once_preserves_formats_and_fallbacks(self):
         helper = (BASE / 'homeproxy.uc').read_text()
         updater = (BASE / 'update_subscriptions.uc').read_text()

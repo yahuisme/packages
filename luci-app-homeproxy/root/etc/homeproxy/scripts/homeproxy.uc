@@ -770,12 +770,12 @@ export function realityFingerprint(node, with_utls) {
 };
 /* String parser end */
 
-export function parseECHConfig(value) {
+export function parseECHConfig(value, validate) {
 	if (isEmpty(value) || value in ['0', 'false', 'none'])
 		return {};
 	const query = match(value, /^(([^+]+)\+)?((https|udp):\/\/.+)$/);
 	if (query) {
-		const server = parseURL(query[3]);
+		const server = parseURL(query[3], validate);
 		if (!server || server.username || server.password || server.hash ||
 		    (query[2] && !validateHostname(query[2])))
 			die('Invalid ECH DNS query settings.');

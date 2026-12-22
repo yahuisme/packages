@@ -14,6 +14,7 @@ const performanceFailures = [];
    // Use the native readonly Map render, not a substituted status callback.
    h.map.readonly = readonly;
    await h.map.reset(); await tick();
+   if (name === 'client') { h.root().querySelector('li[data-tab="tailscale"] a').click(); await tick(); }
    let running = true, fail = false;
    let current = { mode: 'urltest', active: { id: 'external', label: 'Stable node', type: 'socks' } };
    h.setHandler((obj, method) => {

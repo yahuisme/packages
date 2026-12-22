@@ -57,6 +57,31 @@ const {walk}=require('./homeproxy-editor-parity.cjs');
   while(!row.textContent.includes('Timeout')){assert(performance.now()<deadline,'requested row receives its own result');await new Promise(r=>setTimeout(r,5));}
   assert(!button.disabled,'row action recovers after request');
   release=null;
+  const uci=h.mods.uci;
+  const state=()=>grid.getNodeLatencyRowState('n1').state;
+  uci.set('homeproxy','n1','label','renamed');await h.map.reset();
+  assert.equal(state(),'timeout','non-connection changes preserve results');
+  uci.set('homeproxy','n1','address','replacement.example.invalid');await h.map.reset();
+  assert.equal(state(),'untested','a reused section ID is not a connection identity');
+  const late=grid.handleNodeLatencyTest('n1');
+  await tick();assert(release);
+  uci.set('homeproxy','n1','port','1081');await h.map.reset();
+  assert.equal(state(),'untested');
+  h.app.node_latency_row_state.set('n1','success',{latency_ms:17});
+  release();await late;
+  assert.equal(state(),'success','a late timeout cannot overwrite a new result');
+  release=null;
+  const duringLoad=grid.handleNodeLatencyTest('n1');
+  await tick();assert(release);
+  // Subscription refresh installs a new UCI snapshot before the async map redraw.
+  const base=h.mods.uci.state.values.homeproxy;
+  const previous=base.n1;
+  base.n1={...previous,tls:'1'};
+  release();await duringLoad;
+  assert.equal(state(),'untested','a reply during reload must release the old test state');
+  base.n1=previous;
+  await h.map.reset();assert.equal(state(),'untested','restoring the old settings cannot revive a pending test');
+  release=null;
   const before=calls.length,pending=grid.handleNodeLatencyTests(nodes);
   const detachDeadline=performance.now()+3000;
   while(!release){assert(performance.now()<detachDeadline,'detached test reaches the first RPC');await tick();}

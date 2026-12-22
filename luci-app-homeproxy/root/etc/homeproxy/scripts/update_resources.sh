@@ -68,6 +68,13 @@ finish() {
 	fi
 	exit "$status"
 }
+# Until publication, successful downloads are only staged. Do not use this
+# for uncertain reloads or cleanup failures after a confirmed publication.
+fail_staging() {
+	[ -z "$1" ] || mark_failed "$1"
+	CORE_UPDATED=0 DASHBOARD_UPDATED=0 UPDATED_BRANCHES=""
+	finish 1
+}
 download() {
 	if [ -n "$UPDATE_PROXY" ]; then
 		/usr/bin/curl --proxy "$UPDATE_PROXY" -fsSL --compressed --retry 3 --retry-all-errors --retry-delay 1 \
@@ -430,8 +437,7 @@ for kind in geoip geosite; do
 	# Keep the directory transaction. Link unchanged managed blobs, so a
 	# metadata-only publication keeps their inodes and uses no extra flash.
 	if [ "$CORE_UPDATED" -eq 0 ] && ! stage_resources; then
-		mark_failed "$resource"
-		finish 1
+		fail_staging "$resource"
 	fi
 	# Only a fully staged directory is installed, keeping SRS and version paired.
 	if { [ -n "$downloaded" ] && ! (rm -f "$RESOURCE_STAGE/$resource.srs" &&
@@ -440,9 +446,7 @@ for kind in geoip geosite; do
 	   ! chmod 0644 "$RESOURCE_STAGE/$resource.ver" ||
 	   ! verify_staged "$RESOURCE_STAGE/$resource.srs" ||
 	   [ "$(cat "$RESOURCE_STAGE/$resource.ver" 2>/dev/null)" != "$version" ]; then
-		mark_failed "$resource"
-		CORE_UPDATED=0 UPDATED_BRANCHES=""
-		finish 1
+		fail_staging "$resource"
 	fi
 	CORE_UPDATED=1
 	set_result "$resource" 0
@@ -455,7 +459,7 @@ if [ "$MODE" = dashboard-remove ]; then
 	mark_updated dashboard
 elif [ "$MODE" = dashboard-update ] || { [ "$SCOPE" = manual ] && dashboard_index_ready "$DASHBOARD_DIR/index.html"; }; then
 	DASHBOARD_RESULT=1
-	version="$(fetch_version "$DASHBOARD_VERSION_URL")" || { mark_failed dashboard; finish 1; }
+	version="$(fetch_version "$DASHBOARD_VERSION_URL")" || fail_staging dashboard
 	if [ "$(cat "$DASHBOARD_DIR/dashboard.ver" 2>/dev/null)" = "$version" ] && dashboard_index_ready "$DASHBOARD_DIR/index.html"; then
 		DASHBOARD_RESULT=3 # Keep any staged rule updates.
 	else
@@ -477,11 +481,11 @@ elif [ "$MODE" = dashboard-update ] || { [ "$SCOPE" = manual ] && dashboard_inde
 		   ' "$TMP_DIR/entries" ||
 		   ! mkdir "$TMP_DIR/dashboard" ||
 		   ! unzip -q "$TMP_DIR/dashboard.zip" -d "$TMP_DIR/dashboard"; then
-			mark_failed dashboard; finish 1
+			fail_staging dashboard
 		fi
 		# Reject symlinks and special files; only a single complete web root is valid.
 		if [ -n "$(find "$TMP_DIR/dashboard" ! -type f ! -type d -print)" ]; then
-			mark_failed dashboard; finish 1
+			fail_staging dashboard
 		fi
 		for index in "$TMP_DIR"/dashboard/*/index.html; do
 			dashboard_index_ready "$index" || continue
@@ -491,23 +495,18 @@ elif [ "$MODE" = dashboard-update ] || { [ "$SCOPE" = manual ] && dashboard_inde
 			fi
 			break
 		done
-		[ "$DASHBOARD_UPDATED" -eq 1 ] || { mark_failed dashboard; finish 1; }
+		[ "$DASHBOARD_UPDATED" -eq 1 ] || fail_staging dashboard
 		DASHBOARD_RESULT=0
 		mark_updated dashboard
 	fi
 fi
 
 # Fail closed: never publish a partial resource generation.
-if [ -n "$FAILED_BRANCHES" ]; then
-	CORE_UPDATED=0 DASHBOARD_UPDATED=0 UPDATED_BRANCHES=""
-	finish 1
-fi
+[ -z "$FAILED_BRANCHES" ] || fail_staging
 [ -n "$UPDATED_BRANCHES" ] || finish 3
 if ! lock_service; then
 	APPLY_FAILED=1
-	mark_failed service-lock
-	CORE_UPDATED=0 DASHBOARD_UPDATED=0 UPDATED_BRANCHES=""
-	finish 1
+	fail_staging service-lock
 fi
 # Confirm procd's definition before changing any public paths. A
 # metadata-only publication keeps the verified SRS inodes and needn't reload.
@@ -517,9 +516,7 @@ case "$service_state" in
 10|11|12) ;;
 *)
 	APPLY_FAILED=1
-	mark_failed service-state
-	CORE_UPDATED=0 DASHBOARD_UPDATED=0 UPDATED_BRANCHES=""
-	finish 1
+	fail_staging service-state
 	;;
 esac
 install_failed=0

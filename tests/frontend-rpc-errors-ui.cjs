@@ -174,6 +174,7 @@ async function reads() {
   };
   let status=0;const post=h.mods.request.post;
   h.mods.request.post=async(url,req)=>Object.hasOwn(replies,req.params[2])?response(h,req,replies[req.params[2]],status):post(url,req);
+  h.root().querySelector('li[data-tab="tailscale"] a').click();await tick();
   const direct=h.map.lookupOption('_direct_list','diversion')[0];
   const refresh=async()=>{
    await Promise.all(h.polls().map(p=>p()));

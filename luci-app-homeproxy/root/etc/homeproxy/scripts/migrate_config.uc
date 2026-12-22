@@ -8,7 +8,8 @@
 'use strict';
 
 import { cursor } from 'uci';
-import { chmod, chown, glob, lstat, mkdir, open, popen, readfile, rename, rmdir, stat, unlink, writefile } from 'fs';
+import { glob, mkdir, readfile, rename, rmdir, stat, unlink, writefile } from 'fs';
+import { publishConfig, withConfigStage } from '/etc/homeproxy/scripts/config-files.uc';
 import { HP_DIR, domainListPath, isEmpty, normalizeDomainList } from 'homeproxy';
 
 function loadPackage(path, dir) {
@@ -19,49 +20,12 @@ function loadPackage(path, dir) {
 	return c;
 }
 
-function inodeMatches(a, b) {
-	return a?.type === 'file' && b?.type === 'file' && a.inode === b.inode &&
-		a.dev.major === b.dev.major && a.dev.minor === b.dev.minor;
-}
-
-function publishConfig(path, staged, before, after) {
-	const fd = open(path, 'r');
-	if (!fd || fd.lock('xn') !== true)
-		die('HomeProxy: configuration is busy; retry the upgrade.\n');
-	const file = stat(`/proc/self/fd/${fd.fileno()}`);
-	if (!inodeMatches(file, lstat(path)) || fd.read('all') !== before)
-		die('HomeProxy: configuration changed during migration; retry the upgrade.\n');
-	const replacement = open(staged, 'r');
-	if (!replacement || replacement.lock('xn') !== true ||
-	    !chown(staged, file.uid, file.gid) || !chmod(staged, file.mode))
-		die('HomeProxy: failed to preserve configuration permissions.\n');
-	// rpcd Apply uses libuci's flock on the opened package inode. libuci
-	// releases that lock BEFORE its rename. There is no pathname CAS:
-	// a writer already past unlock can still rename between this final
-	// check and our publication, and a waiter may have opened the old
-	// inode before our rename. rpcd rollback's file copy is not locked.
-	if (readfile(path) !== before || !inodeMatches(file, lstat(path)))
-		die('HomeProxy: configuration changed during migration; retry the upgrade.\n');
-	if (!rename(staged, path) || readfile(path) !== after)
-		die('HomeProxy: failed to publish migrated UCI values.\n');
-	replacement.close();
-	fd.close();
-}
-
 function updateConfig(pkg, update) {
 	const dir = '/etc/config', path = `${dir}/${pkg}`;
 	const before = readfile(path);
 	if (before === null)
 		die('HomeProxy: failed to load configuration for migration.\n');
-	// Keep staging on the same filesystem; unpublished config may contain credentials.
-	const command = popen(`/bin/mktemp -d ${dir}/.homeproxy-upgrade.XXXXXX`, 'r');
-	if (!command)
-		die('HomeProxy: failed to create configuration staging.\n');
-	const stage = trim(command.read('all') ?? '');
-	if (command.close() !== 0 || !stage)
-		die('HomeProxy: failed to create configuration staging.\n');
-	const staged = `${stage}/${pkg}`;
-	try {
+	withConfigStage(dir, pkg, (staged, stage) => {
 		if (writefile(staged, before) !== length(before) || readfile(staged) !== before)
 			die('HomeProxy: failed to stage configuration for migration.\n');
 		const c = loadPackage(staged, stage);
@@ -76,13 +40,7 @@ function updateConfig(pkg, update) {
 				die('HomeProxy: failed to read migrated UCI values.\n');
 			publishConfig(path, staged, before, after);
 		}
-	} catch (e) {
-		unlink(staged);
-		rmdir(stage);
-		die(e.message);
-	}
-	unlink(staged);
-	rmdir(stage);
+	});
 }
 
 function updateFirewall(c) {

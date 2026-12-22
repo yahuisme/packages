@@ -31,6 +31,8 @@ CRON_TAG='#homeproxy_autosetup'
 HP_DIR='/etc/homeproxy'
 awk() { busybox awk "$@"; }
 sed() { busybox sed "$@"; }
+grep() { busybox grep "$@"; }
+ls() { busybox ls "$@"; }
 lock() { printf '%s\n' "$*" >> "$ROOT/lock-trace"; }
 log() { printf '%s\n' "$*" >> "$ROOT/log"; }
 cron_service() { printf '%s\n' "$*" >> "$ROOT/service-calls"; return 0; }
@@ -58,6 +60,28 @@ config_get() { eval "$1=\"\${SCHEDULE:-0 */6 * * *}\""; }
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.table.read_text(), OTHER.rstrip('\n'))
         self.assertFalse(self.notice.exists())
+
+    def test_disabled_fast_path_preserves_permissions_notification_and_errors(self):
+        pending = self.root / '.homeproxy-notify-pending'
+        pending.touch()
+        self.table.write_text(OTHER.rstrip() + ' #homeproxy_autosetup_extra')
+        self.table.chmod(0o644)
+        inode = self.table.stat().st_ino
+        result = self.run_cron("mktemp() { return 1; }; configure_subscription_cron 0 ''")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table.stat().st_ino, inode)
+        self.assertEqual(self.table.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(pending.exists())
+        self.assertEqual(self.notice.read_text(), 'root\n')
+        result = self.run_cron("mktemp() { return 1; }; chmod() { return 1; }; configure_subscription_cron 0 ''")
+        self.assertEqual(result.returncode, 0, 'an already-private table must not be rewritten or chmodded')
+        self.table.chmod(0o644)
+        for fault in ('grep() { return 2; }', 'ls() { return 1; }', 'chmod() { return 1; }'):
+            result = self.run_cron(fault + "; configure_subscription_cron 0 ''")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.table.stat().st_ino, inode)
+            self.assertEqual((self.root / 'lock-trace').read_text().splitlines()[-1],
+                             '-u ' + str(self.root / 'lock'))
 
     def test_add_after_unterminated_unrelated_job(self):
         self.table.write_text(OTHER.rstrip('\n'))
