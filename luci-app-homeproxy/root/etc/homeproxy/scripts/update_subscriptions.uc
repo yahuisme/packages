@@ -1551,8 +1551,7 @@ function connection_key(node) {
 	const options = [];
 	for (let option in sort(keys(node))) {
 		if (option === 'label' || option === 'subscription_source_label' ||
-		    option === 'grouphash' || option === 'isExisting' ||
-		    match(option, /^(\.|__)/) || !has_value(node[option]))
+		    option === 'grouphash' || match(option, /^(\.|__)/) || !has_value(node[option]))
 			continue;
 		// Match the ALPN interpreted by the outbound renderer for old HY1 imports.
 		const value = option_value(node.type === 'hysteria' && option === 'tls_alpn'
@@ -1949,20 +1948,19 @@ function main() {
 				}
 
 			for (let option in keys(next))
-				if (!match(option, /^__/) && option !== 'isExisting' && next[option] !== null &&
+				if (!match(option, /^__/) && next[option] !== null &&
 				    !values_equal(cfg[option], next[option])) {
 					writer.set(uciconfig, cfg['.name'], option, next[option]);
 					changed = true;
 				}
 
-			next.isExisting = true;
 			if (changed)
 				updated++;
 		}
 	});
 
 	for (let node in node_result) {
-		if (node.isExisting)
+		if (existing_ids[node.__section_id])
 			continue;
 
 		const nameHash = node.__section_id;

@@ -6,7 +6,7 @@ import struct
 import subprocess
 import unittest
 
-from client_generator_fixture import APP, ClientGenerator
+from client_generator_fixture import APP, ClientGenerator, probe_config_body
 
 # Structurally valid ECHConfigList (X25519/HKDF-SHA256/AES-128-GCM).
 # Only parsing/schema is tested, never an ECH handshake or private key.
@@ -45,9 +45,7 @@ class IPv6Policy(unittest.TestCase):
                 self.assertFalse(any('2001:db8' in s.get('server', '') for s in f.generate()['dns']['servers']))
 
     def test_ech_dns_literals_match_client_and_probe_family_policy(self):
-        rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
-        start = rpc.index('\t\t\t\tconst config = {', rpc.index('const buildProbeRuntime'))
-        end = rpc.index('\n\t\t\t\treturn {', start)
+        config_body = probe_config_body()
         for switch in ('0', '1'):
             for address in ('udp://[2001:db8::54]:5353', 'https://[2001:db8::54]/dns-query',
                             'udp://192.0.2.54', 'https://dns.example/dns-query'):
@@ -91,7 +89,7 @@ class IPv6Policy(unittest.TestCase):
                             ',session_dir=' + json.dumps(str(f.root / 'unused-session')) + ',config_path=' + json.dumps(str(target)) + ';\n' +
                             'for (let e in entries) e.outbound = renderOutbound(e.section);\n' +
                             'const formatResult=(node,state,ms,error)=>({error}),error_codes={invalid_outbound:"invalid_outbound"};\n' +
-                            'function build(){' + rpc[start:end] + '\nreturn null;}print(sprintf("%J",build()));')
+                            'function build(){' + config_body + '\nreturn null;}print(sprintf("%J",build()));')
                         run = subprocess.run(['ucode', str(script)], capture_output=True, text=True, timeout=15)
                         self.assertEqual(run.returncode, 0, run.stderr)
                         if rejected:
@@ -180,8 +178,7 @@ print(sprintf('%J',{result,queue,launched}));""")
     def test_probe_strategy_obeys_actual_ipv6_switch(self):
         rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
         policy = rpc[rpc.index('const dns_strategy ='):rpc.index('const reserved_controller_port')]
-        start = rpc.index('\t\t\t\tconst config = {', rpc.index('const buildProbeRuntime'))
-        end = rpc.index('\n\t\t\t\treturn {', start)
+        config_body = probe_config_body()
         for switch, expected in [('0', 'ipv4_only'), (None, 'ipv4_only'),
                                  ('1', 'prefer_ipv6')]:
             with self.subTest(ipv6=switch), ClientGenerator() as fixture:
@@ -192,7 +189,7 @@ print(sprintf('%J',{result,queue,launched}));""")
                     json.dumps(str(fixture.root / 'homeproxy.uc')) + ';\n' +
                     'const hpuci={get:()=> ' + json.dumps(switch) + '};\n' + policy +
                     '\nconst entries=[],controller_port=19090,config_path=' +
-                    json.dumps(str(config_path)) + ';\n' + rpc[start:end])
+                    json.dumps(str(config_path)) + ';\n' + config_body)
                 subprocess.run(['ucode', str(script)], capture_output=True, text=True,
                                check=True, timeout=15)
                 config = json.loads(config_path.read_text())

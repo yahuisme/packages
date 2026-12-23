@@ -7,12 +7,11 @@
 
 'use strict';
 
-import { open, readfile, unlink } from 'fs';
 import { cursor } from 'uci';
 
 import {
 	isEmpty, strToBool, strToInt, strToTime,
-	removeBlankAttrs, renderHysteriaRates, renderV2RayTransport, HP_DIR, RUN_DIR
+	removeBlankAttrs, renderHysteriaRates, renderV2RayTransport, writeConfigFile, HP_DIR, RUN_DIR
 } from 'homeproxy';
 
 /* UCI config start */
@@ -212,20 +211,5 @@ uci.foreach(uciconfig, uciserver, (cfg) => {
 if (length(config.inbounds) === 0)
 	exit(1);
 
-if (system('mkdir -p ' + RUN_DIR) !== 0)
+if (!writeConfigFile('sing-box-s.json.new', sprintf('%.J\n', removeBlankAttrs(config))))
 	exit(1);
-const output = RUN_DIR + '/sing-box-s.json.new';
-const content = sprintf('%.J\n', removeBlankAttrs(config));
-unlink(output);
-const fd = open(output, 'wx', 0600);
-if (!fd)
-	exit(1);
-const written = fd.write(content);
-// Older fs bindings invert flush()'s status and ignore fclose() errors.
-// Always flush/close, then check the actual bytes, not their wrapper status.
-fd.flush();
-const closed = fd.close();
-if (written !== length(content) || closed !== true || readfile(output) !== content) {
-	unlink(output);
-	exit(1);
-}

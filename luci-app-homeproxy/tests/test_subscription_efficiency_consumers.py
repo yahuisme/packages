@@ -8,7 +8,7 @@ import json
 import subprocess
 import unittest
 
-from client_generator_fixture import APP, ClientGenerator, SCRIPTS
+from client_generator_fixture import ClientGenerator, SCRIPTS, probe_config_body
 from test_subscription_efficiency import evidence
 
 OLD_CLEANER = '''export function removeBlankAttrs(res) {
@@ -76,12 +76,7 @@ export function cursor(){return {load:()=>true,get:(c,s,o)=>o?data[s]?.[o]:data[
                     return (fixture.run / 'sing-box-s.json.new').read_text()
                 compare('server-' + protocol, server)
 
-            rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
-            start = rpc.index('\t\t\t\tconst config = {', rpc.index('const buildProbeRuntime'))
-            end = rpc.index('\n\t\t\t\treturn {', start)
-            # Execute the actual config construction/entry loop/writefile; path
-            # allocation/controller process launching are outside this boundary.
-            config_body = rpc[start:end]
+            config_body = probe_config_body()
             rpc_script = fixture.root / 'latency-config.uc'
             for strategy in ('ipv4_only', 'prefer_ipv6'):
                 nodes = [dict(fixture.sections['node1'], **{'.name': 'vless', 'type': 'vless', 'packet_encoding': 'none'}),

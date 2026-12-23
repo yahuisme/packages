@@ -76,6 +76,9 @@ const watchdog = setTimeout(() => { console.error('FAIL protocol paths stalled')
    set('type', 'vmess');
    for (const [transport, active] of [['grpc', 'grpc_servicename'], ['http', 'http_host'], ['httpupgrade', 'httpupgrade_host'], ['ws', 'ws_host'], ['quic', 'tls']]) {
     set('transport', transport);
+    field('transport').onchange(null, sid, transport);
+    const help = modal.findElement('id', `cbid.homeproxy.${sid}.transport`).nextElementSibling.textContent;
+    assert.match(help, transport === 'http' ? /plain HTTP 1.1/ : transport === 'quic' ? /duplicate encryption/ : /No TCP transport/);
     if (transport !== 'quic') set('tls', '0');
     assert(field(active).isActive(sid), name + ' activates ' + transport);
     if (active !== 'ws_host') assert(!field('ws_host').isActive(sid));

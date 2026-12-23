@@ -348,27 +348,7 @@ return view.extend({
 		/* VMess config end */
 
 		/* Transport config start */
-		o = s.option(form.ListValue, 'transport', _('Transport'),
-			_('No TCP transport, plain HTTP is merged into the HTTP transport.'));
-		o.value('', _('None'));
-		o.value('grpc', _('gRPC'));
-		o.value('http', _('HTTP'));
-		o.value('httpupgrade', _('HTTPUpgrade'));
-		if (features.with_quic) o.value('quic', _('QUIC'));
-		else hp.retainUnavailableChoice(o, { quic: _('QUIC') }, !!data[1]);
-		o.value('ws', _('WebSocket'));
-		o.depends('type', 'trojan');
-		o.depends('type', 'vless');
-		o.depends('type', 'vmess');
-		o.onchange = function(ev, section_id, value) {
-			let desc = this.map.findElement('id', 'cbid.homeproxy.%s.transport'.format(section_id)).nextElementSibling;
-			if (value === 'http')
-				desc.innerHTML = _('TLS is not enforced. If TLS is not configured, plain HTTP 1.1 is used.');
-			else if (value === 'quic')
-				desc.innerHTML = _('No additional encryption support: It\'s basically duplicate encryption.');
-			else
-				desc.innerHTML = _('No TCP transport, plain HTTP is merged into the HTTP transport.');
-
+		hp.buildTransportOptions(s, features, !!data[1], function(section_id, value) {
 			let tls_element = this.map.findElement('id', 'cbid.homeproxy.%s.tls'.format(section_id)).firstElementChild;
 			if ((value === 'http' && tls_element.checked) || (value === 'grpc' && !features.with_grpc))
 				this.map.findElement('id', 'cbid.homeproxy.%s.http_idle_timeout'.format(section_id)).nextElementSibling.innerHTML =
@@ -376,31 +356,9 @@ return view.extend({
 			else if (value === 'grpc' && features.with_grpc)
 				this.map.findElement('id', 'cbid.homeproxy.%s.http_idle_timeout'.format(section_id)).nextElementSibling.innerHTML =
 					_('If the transport doesn\'t see any activity after a duration of this time (in seconds), it pings the client to check if the connection is still active.');
-		}
-		o.modalonly = true;
-
-		/* gRPC config start */
-		o = s.option(form.Value, 'grpc_servicename', _('gRPC service name'));
-		o.depends('transport', 'grpc');
-		o.modalonly = true;
-
-		/* gRPC config end */
-
+		});
 		/* HTTP(Upgrade) config start */
-		o = s.option(form.DynamicList, 'http_host', _('Host'));
-		o.datatype = 'hostname';
-		o.depends('transport', 'http');
-		o.modalonly = true;
-
-		o = s.option(form.Value, 'httpupgrade_host', _('Host'));
-		o.datatype = 'hostname';
-		o.depends('transport', 'httpupgrade');
-		o.modalonly = true;
-
-		o = s.option(form.Value, 'http_path', _('Path'));
-		o.depends('transport', 'http');
-		o.depends('transport', 'httpupgrade');
-		o.modalonly = true;
+		hp.buildHttpOptions(s);
 
 		o = s.option(form.Value, 'http_method', _('Method'));
 		o.depends('transport', 'http');
@@ -423,20 +381,7 @@ return view.extend({
 		/* HTTP config end */
 
 		/* WebSocket config start */
-		o = s.option(form.Value, 'ws_host', _('Host'));
-		o.depends('transport', 'ws');
-		o.modalonly = true;
-
-		o = s.option(form.Value, 'ws_path', _('Path'));
-		o.depends('transport', 'ws');
-		o.modalonly = true;
-
-		o = s.option(form.Value, 'websocket_early_data', _('Early data'),
-			_('Allowed payload size is in the request.'));
-		o.datatype = 'uinteger';
-		o.value('2048');
-		o.depends('transport', 'ws');
-		o.modalonly = true;
+		hp.buildWebSocketOptions(s);
 
 		o = s.option(form.Value, 'websocket_early_data_header', _('Early data header name'),
 			_('Early data is sent in path instead of header by default.') +

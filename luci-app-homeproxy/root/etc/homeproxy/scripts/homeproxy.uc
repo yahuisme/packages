@@ -4,7 +4,7 @@
  * Copyright (C) 2023 ImmortalWrt.org
  */
 
-import { popen, readfile } from 'fs';
+import { open, popen, readfile, unlink } from 'fs';
 import { md5 } from 'digest';
 import { urldecode_params } from 'luci.http';
 
@@ -14,6 +14,26 @@ export const RUN_DIR = '/var/run/homeproxy';
 /* Global variables end */
 
 /* Utilities start */
+export function writeConfigFile(name, content) {
+	const output = `${RUN_DIR}/${name}`;
+	if (system('mkdir -p ' + RUN_DIR) !== 0)
+		return false;
+	unlink(output);
+	const fd = open(output, 'wx', 0600);
+	if (!fd)
+		return false;
+	const written = fd.write(content);
+	// Always close after flush: the selected ucode ABI has inverted flush
+	// status in some releases, so verify the closed bytes as the final proof.
+	fd.flush();
+	const closed = fd.close();
+	if (written !== length(content) || closed !== true || readfile(output) !== content) {
+		unlink(output);
+		return false;
+	}
+	return true;
+};
+
 /* Kanged from luci-app-commands */
 export function shellQuote(s) {
 	return `'${replace(s, "'", "'\\''")}'`;

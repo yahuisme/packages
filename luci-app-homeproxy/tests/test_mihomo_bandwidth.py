@@ -9,7 +9,7 @@ import json
 import subprocess
 import unittest
 
-from client_generator_fixture import APP, ClientGenerator
+from client_generator_fixture import ClientGenerator, probe_config_body
 import test_subscription_parsing as parsing
 import test_subscription_efficiency_native as native
 
@@ -21,16 +21,14 @@ def proxy(protocol, **rates):
 
 
 def latency_config(fixture, nodes):
-    rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
-    start = rpc.index('\t\t\t\tconst config = {', rpc.index('const buildProbeRuntime'))
-    end = rpc.index('\n\t\t\t\treturn {', start)
+    config_body = probe_config_body()
     target = fixture.root / 'latency.json'
     script = fixture.root / 'latency.uc'
     script.write_text("import {writefile} from 'fs'; import {renderOutbound, removeBlankAttrs, addECHDNS, shellQuote} from " +
                       json.dumps(str(fixture.root / 'homeproxy.uc')) + ';\nconst nodes=' + json.dumps(nodes) +
                       ',entries=map(nodes,(section)=>({endpoint:false,section,outbound:renderOutbound(section)}));\n' +
                       'const controller_port=19090,dns_strategy="ipv4_only",session_dir=' +
-                      json.dumps(str(fixture.root)) + ',config_path=' + json.dumps(str(target)) + ';\n' + rpc[start:end])
+                      json.dumps(str(fixture.root)) + ',config_path=' + json.dumps(str(target)) + ';\n' + config_body)
     run = subprocess.run(['ucode', str(script)], text=True, capture_output=True, timeout=15)
     if run.returncode or run.stderr:
         raise AssertionError(run.stderr)

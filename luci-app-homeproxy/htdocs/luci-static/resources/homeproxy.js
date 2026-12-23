@@ -92,6 +92,70 @@ return baseclass.extend({
 		}
 	}),
 
+	buildTransportOptions(s, features, known, updateTimeouts) {
+		const option = s.option(form.ListValue, 'transport', _('Transport'),
+			_('No TCP transport, plain HTTP is merged into the HTTP transport.'));
+		option.value('', _('None'));
+		option.value('grpc', _('gRPC'));
+		option.value('http', _('HTTP'));
+		option.value('httpupgrade', _('HTTPUpgrade'));
+		if (features.with_quic) option.value('quic', _('QUIC'));
+		else this.retainUnavailableChoice(option, { quic: _('QUIC') }, known);
+		option.value('ws', _('WebSocket'));
+		option.depends('type', 'trojan');
+		option.depends('type', 'vless');
+		option.depends('type', 'vmess');
+		option.onchange = function(ev, section_id, value) {
+			const desc = this.map.findElement('id', 'cbid.homeproxy.%s.transport'.format(section_id)).nextElementSibling;
+			if (value === 'http')
+				desc.innerHTML = _('TLS is not enforced. If TLS is not configured, plain HTTP 1.1 is used.');
+			else if (value === 'quic')
+				desc.innerHTML = _('No additional encryption support: It\'s basically duplicate encryption.');
+			else
+				desc.innerHTML = _('No TCP transport, plain HTTP is merged into the HTTP transport.');
+			updateTimeouts.call(this, section_id, value);
+		};
+		option.modalonly = true;
+
+		const o = s.option(form.Value, 'grpc_servicename', _('gRPC service name'));
+		o.depends('transport', 'grpc');
+		o.modalonly = true;
+	},
+
+	buildHttpOptions(s) {
+		let o = s.option(form.DynamicList, 'http_host', _('Host'));
+		o.datatype = 'hostname';
+		o.depends('transport', 'http');
+		o.modalonly = true;
+
+		o = s.option(form.Value, 'httpupgrade_host', _('Host'));
+		o.datatype = 'hostname';
+		o.depends('transport', 'httpupgrade');
+		o.modalonly = true;
+
+		o = s.option(form.Value, 'http_path', _('Path'));
+		o.depends('transport', 'http');
+		o.depends('transport', 'httpupgrade');
+		o.modalonly = true;
+	},
+
+	buildWebSocketOptions(s) {
+		let o = s.option(form.Value, 'ws_host', _('Host'));
+		o.depends('transport', 'ws');
+		o.modalonly = true;
+
+		o = s.option(form.Value, 'ws_path', _('Path'));
+		o.depends('transport', 'ws');
+		o.modalonly = true;
+
+		o = s.option(form.Value, 'websocket_early_data', _('Early data'),
+			_('Allowed payload size is in the request.'));
+		o.datatype = 'uinteger';
+		o.value('2048');
+		o.depends('transport', 'ws');
+		o.modalonly = true;
+	},
+
 	// GridSection normally saves the shared UCI cache and resets every parent
 	// widget. Give each save its own native cursor and refresh just this grid.
 	configureGrid(grid, modalClass, setup) {
@@ -320,10 +384,13 @@ return baseclass.extend({
 		});
 	},
 
-	getSubscriptionGroups(uciconfig) {
+	getSubscriptionGroups(uciconfig, snapshot) {
+		const raw = uci.get(uciconfig, 'subscription', 'subscription_url');
+		const urls = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+		if (snapshot?.urls?.length === urls.length && urls.every((url, i) => url === snapshot.urls[i]))
+			return snapshot.groups;
 		const groups = [], seen = Object.create(null);
-		const urls = uci.get(uciconfig, 'subscription', 'subscription_url');
-		for (const suburl of (Array.isArray(urls) ? urls : (urls ? [ urls ] : []))) {
+		for (const suburl of urls) {
 			const hash = this.calcStringMD5(suburl.replace(/#.*$/, ''));
 			if (seen[hash])
 				continue;
@@ -341,6 +408,7 @@ return baseclass.extend({
 			} catch (e) { }
 			groups.push({ hash, title });
 		}
+		if (snapshot) Object.assign(snapshot, { urls: urls.slice(), groups });
 		return groups;
 	},
 

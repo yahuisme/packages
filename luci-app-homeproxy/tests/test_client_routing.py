@@ -5,6 +5,13 @@ from client_generator_fixture import ClientGenerator
 
 
 class ClientRouting(unittest.TestCase):
+    def test_fixed_main_does_not_scan_nodes(self):
+        with ClientGenerator() as fixture:
+            fixture.sections['unused'] = dict(fixture.sections['node1'], address='192.0.2.11')
+            config = fixture.generate(forbid_node_scan=True)
+            main = next(o for o in config['outbounds'] if o['tag'] == 'main-out')
+            self.assertEqual(main['server'], '192.0.2.10')
+
     def test_common_ports_follow_package_and_keep_explicit_list(self):
         for custom in (None, '80,17443'):
             with self.subTest(custom=custom), ClientGenerator() as fixture:

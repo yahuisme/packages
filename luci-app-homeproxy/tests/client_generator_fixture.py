@@ -6,6 +6,7 @@ and validate_data are adapted; route/DNS/outbound generation is unmodified.
 import copy
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -14,6 +15,16 @@ from typing import Any
 
 APP = Path(__file__).resolve().parents[1]
 SCRIPTS = APP / 'root/etc/homeproxy/scripts'
+
+
+def probe_config_body():
+    """Run the RPC config builder without allocating ports or starting a core."""
+    rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
+    builder = rpc[rpc.index('const buildProbeRuntime'):rpc.index('const launchProbeRuntime')]
+    body = re.search(r'const config\s*=\s*\{.*?(?=return\s*\{\s*session_dir\s*,)', builder, re.S)
+    if not body:
+        raise AssertionError('Missing latency config builder or runtime metadata')
+    return body.group()
 
 
 class ClientGenerator:
@@ -71,7 +82,8 @@ except (ValueError, AssertionError):
     def __exit__(self, *args):
         self.temp.cleanup()
 
-    def generate(self, sections=None, domains=None, system_config=None, ubus_data=None, with_clash_api=True):
+    def generate(self, sections=None, domains=None, system_config=None, ubus_data=None, with_clash_api=True,
+                 forbid_node_scan=False):
         configs = {'homeproxy': copy.deepcopy(self.sections if sections is None else sections),
                    'system': copy.deepcopy(system_config or {})}
         for data in configs.values():
@@ -97,6 +109,7 @@ export function cursor() { return {
     get: function(c, s, o) { return o ? configs[c]?.[s]?.[o] : configs[c]?.[s]?.['.type']; },
     get_all: function(c, s) { return configs[c]?.[s]; },
     foreach: function(c, t, cb) {
+        if (t === 'node' && getenv('HP_FORBID_NODE_SCAN') === '1') die('Unexpected full node scan');
         for (let name, value in (configs[c] || {})) if (value['.type'] === t) cb(value);
     }
 }; };
@@ -112,7 +125,8 @@ export function cursor() { return {
         proc = subprocess.run(['ucode', '-L', str(self.root), '-L',
                                os.environ.get('UCODE_LIB_DIR', '/opt/test-tools/ucode/build'),
                                str(script)], capture_output=True, text=True, timeout=15,
-                              env=dict(os.environ, HOMEPROXY_WITH_CLASH_API=str(int(with_clash_api))))
+                              env=dict(os.environ, HOMEPROXY_WITH_CLASH_API=str(int(with_clash_api)),
+                                       HP_FORBID_NODE_SCAN=str(int(forbid_node_scan))))
         if proc.returncode:
             raise AssertionError(proc.stderr)
         if proc.stderr:

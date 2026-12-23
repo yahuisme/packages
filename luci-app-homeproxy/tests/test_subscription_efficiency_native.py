@@ -370,7 +370,7 @@ exit(code);'''
             end = before.index('\n\treconcileUrltestNodes', start)
             old = '''
 	map(node_result, (node) => {
-		if (node.isExisting)
+		if (existing_ids[node.__section_id])
 			return null;
 
 		const nameHash = node.__section_id;

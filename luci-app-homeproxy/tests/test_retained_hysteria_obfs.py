@@ -8,7 +8,7 @@ import os
 import subprocess
 import unittest
 
-from client_generator_fixture import APP, SCRIPTS, ClientGenerator
+from client_generator_fixture import SCRIPTS, ClientGenerator, probe_config_body
 
 
 class RetainedHysteriaObfs(unittest.TestCase):
@@ -33,9 +33,7 @@ class RetainedHysteriaObfs(unittest.TestCase):
                     self.assertEqual(client['tls']['alpn'], expected)
 
     def test_all_consumers_obey_hysteria2_obfs_selector(self):
-        rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
-        start = rpc.index('\t\t\t\tconst config = {', rpc.index('const buildProbeRuntime'))
-        end = rpc.index('\n\t\t\t\treturn {', start)
+        config_body = probe_config_body()
         for protocol in ('hysteria', 'hysteria2'):
             for selector in (None, '', 'salamander', 'gecko'):
                 with self.subTest(protocol=protocol, selector=selector), ClientGenerator() as f:
@@ -67,7 +65,7 @@ export function cursor() { return {
                     script.write_text("import {writefile} from 'fs'; import {renderOutbound, removeBlankAttrs, addECHDNS, shellQuote} from " +
                         json.dumps(str(f.root / 'homeproxy.uc')) + ';\nconst section=' + json.dumps(node) +
                         ',entries=[{section,outbound:renderOutbound(section)}],controller_port=19090,dns_strategy="ipv4_only",session_dir=' +
-                        json.dumps(str(f.root)) + ',config_path=' + json.dumps(str(latency)) + ';\n' + rpc[start:end])
+                        json.dumps(str(f.root)) + ',config_path=' + json.dumps(str(latency)) + ';\n' + config_body)
                     result = subprocess.run(['ucode', str(script)], capture_output=True, text=True, timeout=10)
                     self.assertEqual((result.returncode, result.stderr), (0, ''))
                     probe = next(o for o in json.loads(latency.read_text())['outbounds'] if o.get('server'))

@@ -19,7 +19,12 @@ async function until(predicate) {
   uci.add('homeproxy', 'node', 'subnode');
   for (const [key,value] of Object.entries({ type:'socks',label:'Subscription node',address:'example.invalid',port:'1080',grouphash:hash })) uci.set('homeproxy','subnode',key,value);
   uci.set('homeproxy','subscription','subscription_url',['https://example.invalid/sub#' + encodeURIComponent('<img src=x onerror=alert(1)> 中文')]);
+  const md5=h.mods.homeproxy.calcStringMD5;
+  let hashes=0;
+  h.mods.homeproxy.calcStringMD5=function(url){hashes++;return md5.call(this,url);};
   await h.map.load(); await h.map.reset();
+  h.mods.homeproxy.calcStringMD5=md5;
+  assert.equal(hashes,1,'load and render share one parse of the changed URL');
 
   const options = section => section.children.flatMap(option => option.subsection ? options(option.subsection) : option.children?.length ? options(option) : [option]);
   const schedule=options(h.map).find(option=>option.option==='auto_update_time');
@@ -111,6 +116,10 @@ async function until(predicate) {
   assert.equal(actions.querySelector('.hp-bulk-latency-test').style.display,'');
   uci.set('homeproxy','subscription','subscription_url',[]);await h.mods.dom.findClassInstance(h.root()).reset();
   assert.equal(sources().value,'','removed source falls back to manual nodes');
+  for(const tab of ['subscription','node']) {
+   h.root().querySelector(`.cbi-tabmenu [data-tab="${tab}"] a`).click();await tick();
+   assert.equal(actions.querySelector('.hp-bulk-latency-test').style.display,tab==='node'?'':'none','rebind on Reset');
+  }
   assert(visible('n1'));assert(!visible('subnode'));
   // Exercise LuCI's real TableSection sorter, including its UCI move calls.
   const emptyHash = h.mods.homeproxy.calcStringMD5('https://example.invalid/empty');

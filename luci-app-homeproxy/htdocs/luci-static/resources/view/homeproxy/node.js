@@ -554,19 +554,21 @@ const NODE_LATENCY_ROW_STATES = Object.freeze({
 
 const NODE_LATENCY_ROW_STATE_VALUES = Object.freeze(Object.values(NODE_LATENCY_ROW_STATES));
 
-function resolveNodeLatencyResult(result) {
+function resolveNodeLatencyResult(result, explicitState) {
 	let state = result?.state;
 	let latency_ms = (result?.latency_ms != null) ? result.latency_ms : null;
 	let error = result?.error || null;
 
-	if (error?.code?.endsWith('_timeout'))
+	if (typeof error?.code === 'string' && error.code.endsWith('_timeout'))
 		state = NODE_LATENCY_ROW_STATES.TIMEOUT;
 	else if (error)
 		state = NODE_LATENCY_ROW_STATES.ERROR;
 	else if (latency_ms != null)
 		state = NODE_LATENCY_ROW_STATES.SUCCESS;
 
-	return { state, latency_ms, error };
+	state = explicitState ?? state;
+	if (!NODE_LATENCY_ROW_STATE_VALUES.includes(state)) state = NODE_LATENCY_ROW_STATES.ERROR;
+	return { state, latency_ms, measured_at: result?.measured_at || null, error };
 }
 
 function getNodeLatencyErrorText(error_code) {
@@ -648,35 +650,15 @@ function createNodeLatencyRowStateModel(config) {
 		return JSON.stringify(keys.sort().map(k => [k, uci.get(config, id, k)]));
 	}
 
-	const buildRowState = (state, result) => {
-		let resolved_result = resolveNodeLatencyResult(result);
-
-		return {
-			state: state,
-			latency_ms: resolved_result.latency_ms,
-			measured_at: (result && result.measured_at) ? result.measured_at : null,
-			error: resolved_result.error
-		};
-	};
-
-	const normalizeState = (state) => {
-		if (NODE_LATENCY_ROW_STATE_VALUES.includes(state))
-			return state;
-
-		return NODE_LATENCY_ROW_STATES.ERROR;
-	};
-
-	const untested = buildRowState(NODE_LATENCY_ROW_STATES.UNTESTED, null);
-	const set = (id, state, result) => {
-		if (!id) return null;
-		const row = buildRowState(normalizeState(state), result);
-		rows.set(id, { row, connection: connection(id) });
-		return row;
-	};
-
+	const untested = resolveNodeLatencyResult(null, NODE_LATENCY_ROW_STATES.UNTESTED);
 	return {
 		get: id => rows.get(id)?.row || untested,
-		set,
+		set(id, state, result) {
+			if (!id) return null;
+			const row = resolveNodeLatencyResult(result, state);
+			rows.set(id, { row, connection: connection(id) });
+			return row;
+		},
 		reconcileRow(id) {
 			const entry = rows.get(id);
 			if (entry && entry.connection !== connection(id)) rows.delete(id);
@@ -685,15 +667,13 @@ function createNodeLatencyRowStateModel(config) {
 			for (const id of rows.keys()) this.reconcileRow(id);
 		},
 		current(id, token) {
-			const entry = rows.get(id);
-			if (!entry || entry.row !== token) return false;
-			if (entry.connection === connection(id)) return true;
-			// A new snapshot may be installed before the async grid redraw.
-			rows.delete(id);
-			return false;
+			if (rows.get(id)?.row !== token) return false;
+			this.reconcileRow(id);
+			return rows.has(id);
 		},
-		setFromProbeResult(id, result) {
-			return set(id, resolveNodeLatencyResult(result).state, result);
+		finish(id, token, result) {
+			// Only replace the row after rechecking its token and connection.
+			if (this.current(id, token)) rows.get(id).row = resolveNodeLatencyResult(result);
 		}
 	};
 }
@@ -715,9 +695,6 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	s.setNodeLatencyRowState = function(section_id, state, result) {
 		return node_latency_row_state.set(section_id, state, result);
 	}
-	s.setNodeLatencyRowStateFromProbeResult = function(section_id, result) {
-		return node_latency_row_state.setFromProbeResult(section_id, result);
-	}
 	s.refreshNodeLatencyRow = function(section_id) {
 		let row_state = this.getNodeLatencyRowState(section_id);
 		// IDs are indexed by the document. Do not scan the whole map per result.
@@ -738,7 +715,6 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 		section_ids = Array.from(new Set(section_ids || [])).filter((sid) =>
 			sid && this.getNodeLatencyRowState(sid).state !== NODE_LATENCY_ROW_STATES.TESTING);
 		const tokens = new Map();
-		const current = sid => node_latency_row_state.current(sid, tokens.get(sid));
 		for (let sid of section_ids) {
 			tokens.set(sid, this.setNodeLatencyRowState(sid, NODE_LATENCY_ROW_STATES.TESTING, null));
 			this.refreshNodeLatencyRow(sid);
@@ -748,34 +724,20 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 		for (let offset = 0; offset < section_ids.length; offset += 16) {
 			if (!this.map.root.isConnected) break;
 			const group = section_ids.slice(offset, offset + 16);
-			const batch = offset ? group.filter(current) : group;
-			if (batch.length) await callNodeLatencyTest(batch).then((response) => {
-				let results = Object.create(null);
-				for (let result of response?.results || [])
-					if (result?.node)
-						results[result.node] = result;
-
-				for (let sid of batch) {
-					if (!current(sid)) continue;
-					if (results[sid])
-						this.setNodeLatencyRowStateFromProbeResult(sid, results[sid]);
-					else
-						this.setNodeLatencyRowState(sid, NODE_LATENCY_ROW_STATES.ERROR, {
-							error: {
-								code: 'invalid_response',
-								message: 'missing node latency result'
-							}
-						});
+			const batch = offset ? group.filter(sid => node_latency_row_state.current(sid, tokens.get(sid))) : group;
+			if (batch.length) {
+				const results = Object.create(null);
+				let error = { code: 'invalid_response', message: 'missing node latency result' };
+				try {
+					const response = await callNodeLatencyTest(batch);
+					for (const result of response?.results || [])
+						if (result?.node) results[result.node] = result;
+				} catch (err) {
+					error = { code: 'rpc_failed', message: String(err) };
 				}
-			}).catch((err) => {
-				for (let sid of batch.filter(current))
-					this.setNodeLatencyRowState(sid, NODE_LATENCY_ROW_STATES.ERROR, {
-						error: {
-							code: 'rpc_failed',
-							message: String(err)
-						}
-					});
-			});
+				for (const sid of batch)
+					node_latency_row_state.finish(sid, tokens.get(sid), results[sid] || { error });
+			}
 			if (this.map.root.isConnected)
 				for (let sid of group) this.refreshNodeLatencyRow(sid);
 			onProgress?.(Math.min(offset + 16, section_ids.length), section_ids.length);
@@ -1152,27 +1114,7 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	/* VMess config end */
 
 	/* Transport config start */
-	o = s.option(form.ListValue, 'transport', _('Transport'),
-		_('No TCP transport, plain HTTP is merged into the HTTP transport.'));
-	o.value('', _('None'));
-	o.value('grpc', _('gRPC'));
-	o.value('http', _('HTTP'));
-	o.value('httpupgrade', _('HTTPUpgrade'));
-	if (features.with_quic) o.value('quic', _('QUIC'));
-	else hp.retainUnavailableChoice(o, { quic: _('QUIC') }, !!data[1]);
-	o.value('ws', _('WebSocket'));
-	o.depends('type', 'trojan');
-	o.depends('type', 'vless');
-	o.depends('type', 'vmess');
-	o.onchange = function(ev, section_id, value) {
-		let desc = this.map.findElement('id', 'cbid.homeproxy.%s.transport'.format(section_id)).nextElementSibling;
-		if (value === 'http')
-			desc.innerHTML = _('TLS is not enforced. If TLS is not configured, plain HTTP 1.1 is used.');
-		else if (value === 'quic')
-			desc.innerHTML = _('No additional encryption support: It\'s basically duplicate encryption.');
-		else
-			desc.innerHTML = _('No TCP transport, plain HTTP is merged into the HTTP transport.');
-
+	hp.buildTransportOptions(s, features, !!data[1], function(section_id, value) {
 		let tls = this.map.findElement('id', 'cbid.homeproxy.%s.tls'.format(section_id)).firstElementChild;
 		if ((value === 'http' && tls.checked) || (value === 'grpc' && !features.with_grpc)) {
 			this.map.findElement('id', 'cbid.homeproxy.%s.http_idle_timeout'.format(section_id)).nextElementSibling.innerHTML =
@@ -1189,37 +1131,16 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 			this.map.findElement('id', 'cbid.homeproxy.%s.http_ping_timeout'.format(section_id)).nextElementSibling.innerHTML =
 				_('The timeout (in seconds) that after performing a keepalive check, the client will wait for activity. If no activity is detected, the connection will be closed.');
 		}
-	}
-	o.modalonly = true;
-
-	/* gRPC config start */
-	o = s.option(form.Value, 'grpc_servicename', _('gRPC service name'));
-	o.depends('transport', 'grpc');
-	o.modalonly = true;
-
+	});
 	if (features.with_grpc) {
 		o = s.option(form.Flag, 'grpc_permit_without_stream', _('gRPC permit without stream'),
 			_('If enabled, the client transport sends keepalive pings even with no active connections.'));
 		o.depends('transport', 'grpc');
 		o.modalonly = true;
 	}
-	/* gRPC config end */
 
 	/* HTTP(Upgrade) config start */
-	o = s.option(form.DynamicList, 'http_host', _('Host'));
-	o.datatype = 'hostname';
-	o.depends('transport', 'http');
-	o.modalonly = true;
-
-	o = s.option(form.Value, 'httpupgrade_host', _('Host'));
-	o.datatype = 'hostname';
-	o.depends('transport', 'httpupgrade');
-	o.modalonly = true;
-
-	o = s.option(form.Value, 'http_path', _('Path'));
-	o.depends('transport', 'http');
-	o.depends('transport', 'httpupgrade');
-	o.modalonly = true;
+	hp.buildHttpOptions(s);
 
 	o = s.option(form.Value, 'http_method', _('Method'));
 	o.value('GET', _('GET'));
@@ -1245,20 +1166,7 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	/* HTTP config end */
 
 	/* WebSocket config start */
-	o = s.option(form.Value, 'ws_host', _('Host'));
-	o.depends('transport', 'ws');
-	o.modalonly = true;
-
-	o = s.option(form.Value, 'ws_path', _('Path'));
-	o.depends('transport', 'ws');
-	o.modalonly = true;
-
-	o = s.option(form.Value, 'websocket_early_data', _('Early data'),
-		_('Allowed payload size is in the request.'));
-	o.datatype = 'uinteger';
-	o.value('2048');
-	o.depends('transport', 'ws');
-	o.modalonly = true;
+	hp.buildWebSocketOptions(s);
 
 	o = s.option(form.Value, 'websocket_early_data_header', _('Early data header name'));
 	o.value('Sec-WebSocket-Protocol');
@@ -1600,10 +1508,12 @@ return view.extend({
 			return () => locked.forEach(el => el.removeAttribute('inert'));
 		}
 
-		let nodeSource;
+		let nodeSource, bindBulkButton;
+		const sourceSnapshot = {};
 		function nodeSources() {
-			const groups = hp.getSubscriptionGroups(data[0]);
-			if (nodeSource == null || (nodeSource && !groups.some(info => info.hash === nodeSource))) {
+			const groups = hp.getSubscriptionGroups(data[0], sourceSnapshot);
+			if (!groups.length) nodeSource = '';
+			else if (nodeSource == null || (nodeSource && !groups.some(info => info.hash === nodeSource))) {
 				const populated = new Set(uci.sections(data[0], 'node').map(node => node.grouphash));
 				nodeSource = groups.find(info => populated.has(info.hash))?.hash || '';
 			}
@@ -1615,6 +1525,7 @@ return view.extend({
 		m.renderContents = function() {
 			return renderMap.call(this).then(el => {
 				renderedRevision = draftRevision;
+				bindBulkButton?.();
 				return el;
 			});
 		};
@@ -2151,6 +2062,7 @@ return view.extend({
 								error.textContent = message;
 								if (staged) {
 									this.map.readonly = true;
+									bindBulkButton?.();
 									setSubscriptionResult(message, 'error');
 								}
 							} finally {
@@ -2173,7 +2085,6 @@ return view.extend({
 				if (ev.target.closest('.hp-node-list th[data-sortable-row]')) markDraft();
 			}, true);
 			let bulk_testing = false;
-			let tabmenu_observer = null;
 			let bulk_button = E('button', {
 				'class': 'cbi-button cbi-button-action hp-bulk-latency-test',
 				'click': ui.createHandlerFn(this, async () => {
@@ -2202,38 +2113,29 @@ return view.extend({
 				})
 			}, [ _('Test current list') ]);
 
-			let updateBulkButtonVisibility = () => {
-				bulk_button.style.display = el.querySelector('[data-tab="node"][data-tab-active="true"]') ? '' : 'none';
+			if (features.with_clash_api === false)
+				bulk_button.title = _('Latency tests require Clash API support.');
+			let pane;
+			const syncButton = () => {
+				bulk_button.style.display = pane?.dataset.tabActive === 'true' ? '' : 'none';
 				bulk_button.disabled = bulk_testing || !!m.readonly || features.with_clash_api === false;
-				if (features.with_clash_api === false)
-					bulk_button.title = _('Latency tests require Clash API support.');
 			};
-
-			let attachBulkButton = () => {
-				const actions = pageActions();
-				if (!actions)
-					return false;
-
-				if (!actions.querySelector('.hp-bulk-latency-test'))
-					actions.insertBefore(bulk_button, actions.firstChild);
-
-				updateBulkButtonVisibility();
-
-				return true;
-			};
-
+			const observer = new MutationObserver(syncButton);
 			lifecycle.watch(el, () => {
-				attachBulkButton();
-				// Map.reset replaces the tabmenu, but preserves the Map root.
-				tabmenu_observer = new MutationObserver(updateBulkButtonVisibility);
-				tabmenu_observer.observe(el, {
-					childList: true,
-					subtree: true,
-					attributes: true,
-					attributeFilter: [ 'class', 'aria-selected', 'data-tab-active' ]
-				});
+				const actions = pageActions();
+				if (actions && !actions.querySelector('.hp-bulk-latency-test'))
+					actions.insertBefore(bulk_button, actions.firstChild);
+				// A native reset replaces the pane, not the Map root.
+				bindBulkButton = () => {
+					observer.disconnect();
+					pane = el.querySelector('div[data-tab="node"]');
+					if (pane) observer.observe(pane, { attributeFilter: ['data-tab-active'] });
+					syncButton();
+				};
+				bindBulkButton();
 			}, () => {
-				tabmenu_observer.disconnect();
+				bindBulkButton = null;
+				observer.disconnect();
 				bulk_button.remove();
 			});
 

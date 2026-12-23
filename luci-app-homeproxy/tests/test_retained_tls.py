@@ -6,7 +6,7 @@ or network is started and the retained certificate file is not deleted.
 import json
 import subprocess
 import unittest
-from client_generator_fixture import APP, ClientGenerator
+from client_generator_fixture import ClientGenerator, probe_config_body
 
 
 class RetainedTLS(unittest.TestCase):
@@ -40,9 +40,7 @@ class RetainedTLS(unittest.TestCase):
 
 
     def test_latency_json_obeys_retained_certificate_switch(self):
-        rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
-        start = rpc.index('\t\t\t\tconst config = {', rpc.index('const buildProbeRuntime'))
-        end = rpc.index('\n\t\t\t\treturn {', start)
+        config_body = probe_config_body()
         for flag in ('0', '1'):
             with self.subTest(flag=flag), ClientGenerator() as fixture:
                 node = dict(fixture.sections['node1'], **{
@@ -55,7 +53,7 @@ class RetainedTLS(unittest.TestCase):
                     'const nodes=' + json.dumps([node]) +
                     ',entries=map(nodes,(section)=>({endpoint:false,section,outbound:renderOutbound(section)}));\n' +
                     'const controller_port=19090,dns_strategy="ipv4_only",session_dir=' +
-                    json.dumps(str(fixture.root)) + ',config_path=' + json.dumps(str(path)) + ';\n' + rpc[start:end])
+                    json.dumps(str(fixture.root)) + ',config_path=' + json.dumps(str(path)) + ';\n' + config_body)
                 result = subprocess.run(['ucode', str(script)], capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr, '')

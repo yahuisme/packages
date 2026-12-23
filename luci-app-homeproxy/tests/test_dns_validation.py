@@ -1,7 +1,7 @@
 import json
 import subprocess
 import unittest
-from client_generator_fixture import APP, ClientGenerator
+from client_generator_fixture import ClientGenerator, probe_config_body
 
 class DnsValidation(unittest.TestCase):
     def test_persisted_dns_urls_fail_closed_before_publication(self):
@@ -37,9 +37,7 @@ class DnsValidation(unittest.TestCase):
                         self.assertEqual(server.get('path'), expected)
 
     def test_ech_dns_preserves_path_presence_for_client_and_probe(self):
-        rpc = (APP / 'root/usr/share/rpcd/ucode/luci.homeproxy').read_text()
-        start = rpc.index('\t\t\t\tconst config = {', rpc.index('const buildProbeRuntime'))
-        end = rpc.index('\n\t\t\t\treturn {', start)
+        config_body = probe_config_body()
         for suffix, expected in (('/resolver', '/resolver'), ('/', '/'), ('', None)):
             with self.subTest(suffix=suffix), ClientGenerator() as f:
                 node = f.sections['node1']
@@ -55,7 +53,7 @@ class DnsValidation(unittest.TestCase):
                     'const section=' + json.dumps(node) + ';\n' +
                     'const entries=[{ section, outbound: renderOutbound(section) }], ' +
                     'controller_port=19090, dns_strategy="ipv4_only", config_path=' +
-                    json.dumps(str(target)) + ';\n' + rpc[start:end])
+                    json.dumps(str(target)) + ';\n' + config_body)
                 run = subprocess.run(['ucode', str(script)], capture_output=True, text=True, timeout=15)
                 self.assertEqual(run.returncode, 0, run.stderr)
                 for surface, generated in (('client', config), ('probe', json.loads(target.read_text()))):

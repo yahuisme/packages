@@ -7,7 +7,7 @@
 
 'use strict';
 
-import { open, readfile, unlink } from 'fs';
+import { readfile } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 
@@ -16,7 +16,7 @@ import {
 	isEmpty, normalizeDomainList, normalizeList, parseURL,
 	readDomainList, resolveLanPolicy, splitDomainList,
 	strToBool, strToInt, strToTime,
-	removeBlankAttrs, renderEndpoint, renderOutbound, validation, HP_DIR, RUN_DIR
+	removeBlankAttrs, renderEndpoint, renderOutbound, validation, writeConfigFile, HP_DIR, RUN_DIR
 } from 'homeproxy';
 
 const ubus = connect();
@@ -39,8 +39,10 @@ if (!(routing_mode in ['bypass_mainland_china', 'global']))
 
 const lan_policy = resolveLanPolicy(uci, uciconfig);
 
-const node_outbound_tags = createNodeOutboundTags(uci, uciconfig);
+let node_outbound_tags;
 function get_node_outbound_tag(section_id) {
+	if (!node_outbound_tags)
+		node_outbound_tags = createNodeOutboundTags(uci, uciconfig);
 	return node_outbound_tags[section_id] || `cfg-${section_id}-out`;
 }
 
@@ -965,20 +967,5 @@ if (dashboard_enabled || tailscale_enabled)
 		}
 	];
 
-if (system('mkdir -p ' + RUN_DIR) !== 0)
+if (!writeConfigFile('sing-box-c.json.new', sprintf('%.J\n', removeBlankAttrs(config))))
 	exit(1);
-const output = RUN_DIR + '/sing-box-c.json.new';
-const content = sprintf('%.J\n', removeBlankAttrs(config));
-unlink(output);
-const fd = open(output, 'wx', 0600);
-if (!fd)
-	exit(1);
-const written = fd.write(content);
-// Older fs bindings invert flush()'s status and ignore fclose() errors.
-// Always flush/close, then check the actual bytes, not their wrapper status.
-fd.flush();
-const closed = fd.close();
-if (written !== length(content) || closed !== true || readfile(output) !== content) {
-	unlink(output);
-	exit(1);
-}
