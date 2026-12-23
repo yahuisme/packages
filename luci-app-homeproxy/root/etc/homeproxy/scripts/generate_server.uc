@@ -12,7 +12,7 @@ import { cursor } from 'uci';
 
 import {
 	isEmpty, strToBool, strToInt, strToTime,
-	removeBlankAttrs, renderV2RayTransport, HP_DIR, RUN_DIR
+	removeBlankAttrs, renderHysteriaRates, renderV2RayTransport, HP_DIR, RUN_DIR
 } from 'homeproxy';
 
 /* UCI config start */
@@ -153,8 +153,7 @@ uci.foreach(uciconfig, uciserver, (cfg) => {
 		break;
 	case 'hysteria':
 	case 'hysteria2':
-		inbound.up_mbps = strToInt(cfg.hysteria_up_mbps);
-		inbound.down_mbps = strToInt(cfg.hysteria_down_mbps);
+		renderHysteriaRates(cfg, inbound);
 		inbound.stream_receive_window = !isEmpty(cfg.hysteria_stream_receive_window) ? `${cfg.hysteria_stream_receive_window} B` : null;
 		inbound.connection_receive_window = !isEmpty(cfg.hysteria_connection_receive_window) ? `${cfg.hysteria_connection_receive_window} B` : null;
 		inbound.max_concurrent_streams = strToInt(cfg.hysteria_max_concurrent_streams);

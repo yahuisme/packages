@@ -1,3 +1,9 @@
+msgid "Cannot access saved settings. Check storage space and permissions, then refresh."
+msgstr ""
+
+msgid "The saved CPU settings could not be read. Ask an administrator to check /etc/airoha-npu/pending.json, then refresh."
+msgstr ""
+
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-airoha-npu\n"

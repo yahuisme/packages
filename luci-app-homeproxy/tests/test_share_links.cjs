@@ -7,6 +7,10 @@ const hp = new Function('baseclass', 'rpc', 'form', '_', helper)(passthrough, {d
 const parse = new Function('hp', '_', src.slice(src.indexOf('function normalizeHysteriaHoppingPort'), src.indexOf('const NODE_LATENCY_ROW_STATES')) + ';return parseShareLink;')(hp, s => s);
 const features = {with_quic: true};
 String.prototype.format = function(v) { return this.replace('%s', v); };
+for (const rate of ['0', '-5', 'abc', '10.5', '2147483648', '10Mbps']) {
+ for (const [up, down] of [[rate, 20], [10, rate]])
+  assert.equal(parse(`hysteria://example.com:443?upmbps=${up}&downmbps=${down}`, features), null, rate);
+}
 for (const port of ['1', '443', '65535']) {
  const [range] = parse('hy2://secret@example.com:0?mport=' + port, features).hysteria_hopping_port;
  assert.equal(range, `${port}:${port}`);

@@ -31,6 +31,7 @@ function governorLabel(value) {
 
 function message(code) {
 	var errors = {
+		storage: _('Cannot access saved settings. Check storage space and permissions, then refresh.'),
 		invalid: _('The requested value is not supported by the kernel or is invalid.'),
 		busy: _('Another operation is in progress. Retry later.'),
 		unavailable: _('The required system interface is unavailable.'),
@@ -38,6 +39,10 @@ function message(code) {
 		rollback_failed: _('The change failed and recovery could not be verified. Check the system settings.')
 	};
 	return Object.prototype.hasOwnProperty.call(errors, code) ? errors[code] : _('The operation failed. Refresh the page and try again.');
+}
+
+function readError(result) {
+	return result && result.error === 'invalid' ? _('The saved CPU settings could not be read. Ask an administrator to check /etc/airoha-npu/pending.json, then refresh.') : message(result && result.error);
 }
 
 return view.extend({
@@ -130,7 +135,7 @@ return view.extend({
 
 		var inFlight = null, applying = null, needsRefresh = !saved || saved.result !== 'ok';
 		var footerInitiallyLocked = needsRefresh;
-		if (needsRefresh) refreshNotice(message(saved && saved.error), 'error');
+		if (needsRefresh) refreshNotice(readError(saved), 'error');
 		function currentPair(current) {
 			return current ? { governor: current.cpu_governor, freq: String(current.cpu_max_freq) } : {};
 		}
@@ -158,11 +163,14 @@ return view.extend({
 			if (!needsRefresh || !m.root || !m.root.isConnected) return Promise.resolve();
 			if (inFlight) return busyNotice();
 			applying = null;
+			var failure = message();
 			inFlight = Promise.all([getSettings(), getStatus()]).then(function(data) {
 				if (!m.root.isConnected) return;
 				var pair = currentPair(data[1]);
-				if (!data[0] || data[0].result !== 'ok' || !supported(pair))
-					throw new Error(message(data[0] && data[0].error));
+				if (!data[0] || data[0].result !== 'ok' || !supported(pair)) {
+					failure = readError(data[0]);
+					throw new Error(failure);
+				}
 				status = data[1];
 				setBaseline(data[0], pair);
 				m.readonly = !L.hasViewPermission();
@@ -181,7 +189,7 @@ return view.extend({
 				});
 			}).catch(function() {
 				lockForRefresh();
-				if (m.root.isConnected) refreshNotice(message(), 'warning');
+				if (m.root.isConnected) refreshNotice(failure, 'warning');
 			}).finally(function() { inFlight = null; });
 			return inFlight;
 		}
@@ -209,16 +217,12 @@ return view.extend({
 				failureMessage = message(code);
 				throw new Error(failureMessage);
 			}
-			function checked(result) {
-				if (!result || result.result !== 'ok') fail(result && result.error);
-				return result;
-			}
 			function checkWrite(result, isApply) {
 				// A busy Apply may mean another session replaced the verified pair.
 				if (isApply && result && result.error === 'busy') fail('busy');
 				if (result && typeof result.error === 'string' && result.error &&
 				    result.error !== 'rollback_failed' && result.result !== 'ok') needsRefresh = false;
-				return checked(result);
+				if (!result || result.result !== 'ok') fail(result && result.error);
 			}
 			var desired = { governor: getVal('governor', 'cpu'), freq: getVal('frequency', 'cpu') };
 			inFlight = Promise.resolve().then(function() {
@@ -227,13 +231,22 @@ return view.extend({
 				needsRefresh = true;
 				return saveSettings(desired.governor, desired.freq);
 			}).then(checkWrite).then(getSettings).then(function(result) {
-				checked(result);
+				if (!result || result.result !== 'ok') {
+					failureMessage = readError(result);
+					throw new Error(failureMessage);
+				}
 				if (!result.pending || result.pending.governor !== desired.governor || result.pending.freq !== desired.freq)
 					fail('unavailable');
 				needsRefresh = false;
 				if (!m.root.isConnected) return;
+				// A verified Save advances Reset, not our knowledge of live CPU state.
+				if (apply !== true) status = null;
 				setBaseline(result);
-				if (apply !== true) return;
+				if (apply !== true) {
+					return getStatus().then(function(current) {
+						if (supported(currentPair(current))) status = current;
+					}, function() {}).then(paintSettingsState);
+				}
 				if (!L.hasViewPermission()) fail('unavailable');
 				needsRefresh = true;
 				return applySettings(JSON.stringify(desired)).then(function(result) {

@@ -167,6 +167,31 @@ exit(code);'''
         self.assertEqual(repeat['after'], state['after'])
         self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in repeat['calls']))
 
+    def test_mihomo_separate_dash_preserves_selection_and_rejects_empty_items(self):
+        for indent in ('', '  '):
+            head = 'proxies:\n' + indent + '- {name: A, type: trojan, server: a.example, port: 443, password: test}\n' + indent
+            state = self.run_main({URL: head + '- {name: B, type: trojan, server: b.example, port: 443, password: test}'})
+            selected = next(n['.name'] for n in state['sections'] if n['label'] == 'B')
+            seed = state['after'].replace("option main_node 'nil'", f"option main_node '{selected}'")
+            block = '- # node B\n' + ''.join(indent + '  ' + line + '\n' for line in
+                ['name: B', 'type: trojan', 'server: b.example', 'port: 443', 'password: test'])
+            for tail in (block, '-', '- # incomplete', '-\n' + indent + '- {name: C}'):
+                with self.subTest(indent=indent, tail=tail):
+                    result = self.run_main({URL: head + tail}, seed)
+                    self.assertEqual(result['after'], seed)
+                    self.assertEqual(result['config']['main_node'], selected)
+                    self.assertEqual(result['returncode'] == 0, tail == block)
+
+    def test_invalid_hysteria_link_does_not_replace_existing_rates(self):
+        link = 'hysteria://proxy.example:443?upmbps={}&downmbps={}#A'
+        seed = self.run_main({URL: link.format(10, 20)})['after']
+        for rate in ('0', '-5', 'abc', '10.5', '2147483648', '10Mbps'):
+            for args in [(rate, '20'), ('10', rate)]:
+                with self.subTest(args=args):
+                    result = self.run_main({URL: link.format(*args)}, seed)
+                    self.assertNotEqual(result['returncode'], 0)
+                    self.assertEqual(result['after'], seed)
+
     def test_hysteria_share_link_alpn_persists_as_a_list(self):
         payloads = {URL: 'hysteria://proxy.example:443?upmbps=10&downmbps=20&alpn=h3%2Chysteria#fixture'}
         state = self.run_main(payloads)

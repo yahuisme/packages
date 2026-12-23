@@ -16,7 +16,7 @@ import { cursor } from 'uci';
 import { urldecode, urlencode } from 'luci.http';
 
 import {
-	wGET, decodeBase64Str, getTime, isEmpty, parseECHConfig, parseURL, realityFingerprint,
+	wGET, decodeBase64Str, getTime, hysteriaMbps, isEmpty, parseECHConfig, parseURL, realityFingerprint,
 	reconcileUrltestNodes, reserveUniqueLabel, synchronizeNodeLabels,
 	validation, HP_DIR, RUN_DIR
 } from 'homeproxy';
@@ -431,10 +431,9 @@ function apply_transport_opts(config, proxy) {
 
 function has_required_hysteria_bandwidth(config) {
 	if (config?.type !== 'hysteria' ||
-	    (has_value(config.hysteria_up_mbps) && has_value(config.hysteria_down_mbps)))
+	    (hysteriaMbps(config.hysteria_up_mbps) && hysteriaMbps(config.hysteria_down_mbps)))
 		return true;
-
-	log(sprintf('Skipping Hysteria node without upload/download speed: %s.',
+	log(sprintf('Skipping Hysteria node with invalid upload/download speed: %s.',
 		config.label || config.address || 'NULL'));
 	return false;
 }
@@ -1476,7 +1475,7 @@ function parse_mihomo_yaml(text) {
 	if (type(text) !== 'string' || index(text, 'proxies:') < 0)
 		return null;
 
-	let proxies = [], current = null, stack = [], proxies_indent = null, proxy_item_indent = null;
+	let proxies = [], current = null, stack = [], proxies_indent = null, proxy_item_indent = null, pending = false;
 	for (let raw in split(replace(text, /\r/g, ''), '\n')) {
 		if (!trim(raw) || match(trim(raw), /^#/)) continue;
 		let indent = length(match(raw, /^ */)[0]), line = yaml_strip_comment(trim(raw));
@@ -1484,9 +1483,17 @@ function parse_mihomo_yaml(text) {
 			if (line === 'proxies:') proxies_indent = indent;
 			continue;
 		}
-		/* YAML permits an indentless sequence, but not sibling mapping keys. */
-		if (indent < proxies_indent || (indent === proxies_indent && !match(line, /^-\s+/))) break;
-		if (match(line, /^-\s+/) && current && proxy_item_indent !== null && indent > proxy_item_indent) {
+		// A bare dash starts a mapping on the next indented line. Never
+		// treat an unfinished item as a complete (shorter) subscription.
+		if (pending) {
+			if (indent <= proxy_item_indent || match(line, /^-(\s|$)/)) return null;
+			pending = false;
+			indent = proxy_item_indent;
+			line = '- ' + line;
+		}
+		const item = match(line, /^-(\s|$)/);
+		if (indent < proxies_indent || (indent === proxies_indent && !item)) break;
+		if (item && current && proxy_item_indent !== null && indent > proxy_item_indent) {
 			while (length(stack) && indent <= stack[-1].indent) pop(stack);
 			if (!length(stack)) return null;
 			const entry = stack[-1];
@@ -1498,8 +1505,10 @@ function parse_mihomo_yaml(text) {
 			push(entry.parent[entry.key], value);
 			continue;
 		}
-		if (match(line, /^-\s+/)) {
+		if (item) {
+			if (proxy_item_indent !== null && indent !== proxy_item_indent) return null;
 			proxy_item_indent = indent;
+			if (line === '-') { pending = true; continue; }
 			let value = trim(replace(line, /^-\s+/, ''));
 			if (substr(value, 0, 1) === '{') {
 				const object = yaml_scalar(value);
@@ -1530,6 +1539,7 @@ function parse_mihomo_yaml(text) {
 			parent[key] = value;
 		}
 	}
+	if (pending) return null;
 	for (let proxy in proxies) proxy.nodetype = 'mihomo';
 	if (proxies_indent !== null && !length(proxies))
 		log('Unsupported Mihomo YAML: no supported proxy mapping was found.');

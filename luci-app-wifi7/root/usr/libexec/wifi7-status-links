@@ -1,0 +1,5 @@
+#!/bin/sh
+# Only link evidence is consumed by the MLO tab.
+[ "$#" -eq 0 ] || exit 2
+devices=$(iw dev 2>/dev/null)
+printf '@@ devices %s\n%s\n' "$?" "$devices"

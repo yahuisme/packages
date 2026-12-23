@@ -44,7 +44,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    if (spec.method === 'getCpuInfo') return capability === 'present' ? { governors: 'performance schedutil', frequencies: '1000000 800000' } : { governors: '', frequencies: '' };
    if (spec.method === 'getStatus') return capability === 'absent' ? { cpu_governor: '', cpu_max_freq: null } : { ...runtime };
    if (spec.method === 'getSettings') {
-    if (loadFailure && calls.filter(c => c[0] === 'getSettings').length === 1) return { error: 'busy' };
+    if (loadFailure && calls.filter(c => c[0] === 'getSettings').length === 1) return { error: loadFailure === true ? 'busy' : loadFailure };
     return { result: 'ok', pending: staged };
    }
    if (rejectSave) return { error: 'write_failed' };
@@ -153,6 +153,11 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    assert.ok(option.getUIElement(section), `${name} needs a real LuCI widget`);
   }
   if (readonly || loadFailure) {
+   if (typeof loadFailure === 'string') {
+    const guidance=loadFailure==='invalid'?'The saved CPU settings could not be read. Ask an administrator to check /etc/airoha-npu/pending.json, then refresh.':'Cannot access saved settings. Check storage space and permissions, then refresh.';
+    assert.equal(notices.at(-1),w._(guidance)+' '+w._('Refresh current state'));
+    if (process.env.NPU_ZH) assert.equal(w._(guidance),loadFailure==='invalid'?'无法读取暂存的 CPU 设置。请联系管理员检查 /etc/airoha-npu/pending.json 后刷新。':'无法访问已保存的设置。请检查存储空间和访问权限后刷新。');
+   }
    assert.equal(map.readonly, true, 'JSONMap must respect view read-only permission');
    for (const [name, section] of [['governor', 'cpu'], ['frequency', 'cpu']])
     assert.equal(map.lookupOption(name, section)[0].getUIElement(section).options.disabled, true);
@@ -268,6 +273,17 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    await saveClick();
    assert.equal(calls.filter(c => c[0].startsWith('set')).length, 0, 'unchanged form must not write');
    exportDOM('.noop');
+   for (const failure of [null,{transport:true},{payload:{cpu_governor:'bogus',cpu_max_freq:1}}]) {
+    runtime.cpu_governor='schedutil';
+    fault=failure && {method:'getStatus',...failure};
+    const start=calls.length;
+    await saveClick();
+    assert.deepEqual(calls.slice(start).map(c=>c[0]),['saveSettings','getSettings','getStatus']);
+    assert.equal(node.querySelector('[data-settings-state]').textContent,w._(failure?'Settings status unknown.':'Settings pending application.'));
+    assert.equal(notices.at(-1),w._('Settings saved.'));
+   }
+   runtime.cpu_governor='performance';fault=null;
+   await saveClick();assert(node.querySelector('[data-settings-state]').hidden);
    w.document.querySelectorAll('.alert-message').forEach(n => n.remove());
    for (const [name, section, value] of [['governor', 'cpu', 'schedutil'], ['frequency', 'cpu', '800000']])
     map.lookupOption(name, section)[0].getUIElement(section).setValue(value);
@@ -394,6 +410,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
  await scenario(false, false, 'getCpuInfo'); await scenario(false, false, 'getStatus');
  await scenario(false, false, 'present', { governor: 'ondemand', freq: '900000' });
  await scenario(false, false, 'present', null, true);
+ await scenario(false, 'storage'); await scenario(false, 'invalid');
  await scenario(true); await scenario(false, true); await scenario();
  console.log('PASS real LuCI form: CPU-only controls, RPC defaults, no-op/save/reset, failure and read-only');
 })().catch(e => { console.error(e); process.exitCode = 1; });

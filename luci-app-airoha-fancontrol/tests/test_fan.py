@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated BusyBox ash regression tests; read-only UCI adapter, no host sysfs/services."""
+"""Isolated BusyBox ash regression tests; private native UCI, no host sysfs/services."""
 import json
 import os
 from pathlib import Path
@@ -9,48 +9,43 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ADAPTER = '''#!/usr/bin/env python3
-import json, os, sys
-from pathlib import Path
-args=sys.argv[1:]
-while args and args[0].startswith('-'): args.pop(0)
-if len(args)!=2 or args[0] not in ('get','show'): sys.exit(1)
-with open(os.environ['UCI_LOG'],'a') as log: log.write(' '.join(args)+'\\n')
-db=json.loads(Path(os.environ['STATE']).read_text())
-if args==['show','fan.settings']:
- print('fan.settings=fancontrol')
- for k,v in db.items():
-  if k.startswith('fan.settings.'): print(k+"='"+v.replace("'", "'\\\\''")+"'")
- sys.exit(0)
-if args[1] not in db: sys.exit(1)
-print(db[args[1]])
-'''
+
+def private_script(relative, root):
+  # Keep production ucode/libuci. Only redirect the config and sysfs roots.
+  helper=Path('/usr/libexec/airoha-fan-settings.uc')
+  (root/helper.name).write_text((ROOT/'root'/helper.relative_to('/')).read_text().replace('/etc/config',str(root/'config')))
+  return (ROOT/relative).read_text().replace('/sys/',str(root)+'/sys/').replace(str(helper),str(root/helper.name))
 
 class FanTest(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
   self.d=Path(self.tmp.name); self.hw=self.d/'sys/class/hwmon/hwmon8'; self.hw.mkdir(parents=True)
-  self.state=self.d/'state.json'; self.log=self.d/'writes'; self.log.touch()
-  self.env=dict(os.environ,STATE=str(self.state),UCI_LOG=str(self.d/'uci.log'),PATH=str(self.d)+':'+os.environ['PATH'])
-  p=self.d/'uci'; p.write_text(ADAPTER); p.chmod(0o755)
-  db={}; section=''
-  for line in (ROOT/'root/etc/config/fan').read_text().splitlines():
-   a=shlex.split(line)
-   if a and a[0]=='config': section=a[2]
-   if a and a[0]=='option': db['fan.'+section+'.'+a[1]]=a[2]
-  self.state.write_text(json.dumps(db))
+  self.state=self.d/'config/fan'; self.log=self.d/'writes'; self.log.touch()
+  self.env=dict(os.environ,PATH=str(self.d)+':'+os.environ['PATH'])
+  (self.d/'config').mkdir()
+  self.state.write_bytes((ROOT/'root/etc/config/fan').read_bytes())
   for name,value in {'name':'nct7802','pwm1':'80','pwm1_enable':'2','temp1_input':'42000','fan1_input':'1500'}.items(): (self.hw/name).write_text(value+'\n')
   for i in range(1,6):
    (self.hw/f'pwm1_auto_point{i}_temp').write_text('0\n')
    if i<5: (self.hw/f'pwm1_auto_point{i}_pwm').write_text('0\n')
  def config(self, **values):
-  db=json.loads(self.state.read_text())
-  for k,v in values.items():
-   if v is None: db.pop(k,None)
-   else: db[k]=v
-  self.state.write_text(json.dumps(db))
+  sections={}
+  for line in self.state.read_text().splitlines():
+   parts=shlex.split(line)
+   if not parts: continue
+   if parts[0]=='config':
+    section=parts[2]; sections[section]=(parts[1],{})
+   elif parts[0]=='option': sections[section][1][parts[1]]=parts[2]
+  for key,value in values.items():
+   _,section,name=key.split('.')
+   sections[section][1][name]=value
+  with self.state.open('w') as out:
+   for name,(kind,options) in sections.items():
+    print('config',kind,name,file=out)
+    for key,value in options.items():
+     if value is not None: print(' option',key,shlex.quote(value),file=out)
  def script(self,relative):
-  text=(ROOT/relative).read_text().replace('/sys/',str(self.d)+'/sys/')
+  text=private_script(relative,self.d)
   text=text.replace('/etc/init.d/fan reload', 'false')
   p=self.d/Path(relative).name; p.write_text(text); return p
  def run_init(self,fail=''):
@@ -77,8 +72,8 @@ apply_settings
   self.assertEqual(json.loads(result.stdout), {'getStatus':{}})
 
  def test_factory_curves_program_hwmon(self):
-  db=json.loads(self.state.read_text())
-  self.assertEqual((db['fan.settings.mode'],db['fan.settings.curve_preset']),('auto','balanced'))
+  status=json.loads(self.rpc('getStatus').stdout)
+  self.assertEqual((status['uci_mode'],status['uci_preset']),('auto','balanced'))
   balanced=[(40,40),(50,65),(60,110),(70,175),(80,255)]
   curves={
    'quiet':[(40,30),(50,50),(60,95),(70,165),(80,255)],
@@ -105,7 +100,7 @@ apply_settings
   source=(ROOT/'root/usr/libexec/rpcd/luci.fan').read_text()
   self.assertNotIn('$(uci_value ',source,'capture UCI directly, with fallback in the parent shell')
   for output in ('', 'manual\\n', 'balanced\\n', '127\\n', 'auto', "fan.settings.mode='manual'\\nfan.settings.manual_pwm='127'\\n"):
-   (self.d/'uci').write_text('#!/bin/sh\nprintf '+shlex.quote(output)+'\nexit 1\n')
+   stub=self.d/'ucode'; stub.write_text('#!/bin/sh\nprintf '+shlex.quote(output)+'\nexit 1\n'); stub.chmod(0o755)
    data=json.loads(self.rpc('getStatus').stdout)
    self.assertEqual([data[k] for k in ('uci_mode','uci_preset','uci_manual_pwm')],['unknown','unknown',None])
 
@@ -175,13 +170,14 @@ apply_settings
   self.assertNotIn('fan_mode_desc',data)
  def test_removed_methods_cannot_modify_configuration(self):
   before=self.state.read_text()
+  stub=self.d/'ucode'; stub.write_text('#!/bin/sh\ntouch "$0.log"\nexit 1\n'); stub.chmod(0o755)
   for method in ('getCurve','getAllCurves','setMode','setManualPwm','setPreset','setCustomCurve'):
    with self.subTest(method=method):
     result=self.rpc(method, {'mode':'manual','pwm':0})
     self.assertNotEqual(result.returncode,0)
     self.assertEqual(json.loads(result.stdout),{'error':'Invalid method'})
     self.assertEqual(self.state.read_text(),before)
-    self.assertFalse((self.d/'uci.log').exists())
+    self.assertFalse((self.d/'ucode.log').exists())
 
  def test_all_invalid_config_has_no_io(self):
   self.config(**{'fan.settings.curve_preset':'custom'})

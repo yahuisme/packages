@@ -29,19 +29,14 @@ read_curve() {
         quiet)       set -- 40 30 50 50 60 95 70 165 80 255 ;;
         balanced)    set -- 40 40 50 65 60 110 70 175 80 255 ;;
         performance) set -- 35 60 45 90 55 135 65 195 75 255 ;;
-        custom)      : ;;
+        custom)      shift ;;
         *) return 1 ;;
     esac
-    [ "$preset" = custom ] || [ "$#" -eq 10 ] || return 1
+    [ "$#" -eq 10 ] || return 1
     for i in 1 2 3 4 5; do
-        if [ "$preset" = custom ]; then
-            temp=$(uci -q get "fan.custom.point${i}_temp") || return 1
-            pwm=$(uci -q get "fan.custom.point${i}_pwm") || return 1
-        else
-            temp=$1
-            pwm=$2
-            shift 2
-        fi
+        temp=$1
+        pwm=$2
+        shift 2
         valid_range "$temp" 0 100 && valid_range "$pwm" 0 255 || return 1
         [ "$temp" -gt "$previous_temp" ] && [ "$pwm" -ge "$previous_pwm" ] || return 1
         [ "$i" -lt 5 ] || [ "$pwm" -eq 255 ] || return 1
@@ -79,18 +74,20 @@ apply_curve() {
 }
 
 apply_settings() {
-    local hwmon mode preset manual_pwm selected
-    mode=$(uci -q get fan.settings.mode) || return 1
+    local hwmon snapshot mode preset manual_pwm selected
+    snapshot=$(ucode -S /usr/libexec/airoha-fan-settings.uc apply) || return 1
+    set -- $snapshot
+    [ "$#" -ge 3 ] || return 1
+    mode=$1 preset=$2 manual_pwm=$3
+    shift 3
     # LuCI saves UCI directly: validate all active settings before touching hardware.
     # Inactive fields may be absent after a LuCI dependency change.
     case "$mode" in
         manual)
-            manual_pwm=$(uci -q get fan.settings.manual_pwm) || return 1
             valid_range "$manual_pwm" 0 255 || return 1
             ;;
         auto)
-            preset=$(uci -q get fan.settings.curve_preset) || return 1
-            selected=$(read_curve "$preset") || return 1
+            selected=$(read_curve "$preset" "$@") || return 1
             ;;
         *) return 1 ;;
     esac

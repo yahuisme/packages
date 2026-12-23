@@ -740,6 +740,32 @@ exec {cp} "$@"
         self.assertIn(legacy, config.read_text())
         self.assertIs(self.call()['vlan']['configured'], True)
 
+    def test_non_filtering_ap_preserves_optional_pass(self):
+        key = 'pass-vlan-input-dev'
+        self.knob(key).unlink()
+        filtering = self.d / 'sys/class/net/br-lan/bridge/vlan_filtering'
+        filtering.write_text('invalid')
+        self.assertIsNone(self.call()['ap']['supported'], 'an optional missing knob with unknown filtering is not proof of no AP support')
+        filtering.write_text('0')
+        self.assertTrue(self.call()['ap']['supported'])
+        for value in (0, 1):
+            self.assertEqual(self.save(ap=value), {'success': True})
+            self.assertFalse(self.knob(key).exists())
+            self.assertIn('bridge-nf-pass-vlan-input-dev=1', self.conf('12-apmode-offload.conf').read_text())
+            self.assertEqual(self.call()['ap'], dict(supported=True, enabled=bool(value), configured=bool(value)))
+        self.knob(key).write_text('0\n')
+        self.assertEqual(self.save(ap=0), {'success': True})
+        self.assertEqual(self.knob(key).read_text(), '0\n', 'do not reset independent runtime drift')
+
+    def test_set_config_scans_once_per_phase(self):
+        trace = self.d / 'scans'
+        self.script('awk', '#!/bin/sh\ncase "$2" in keys=*) printf x >> "' + str(trace) + '";; esac\nexec "' + self.busybox + '" awk "$@"\n')
+        self.assertTrue(self.save(ap=1, vlan=1, pppoe=1)['success'])
+        self.assertEqual(trace.read_text(), 'x')
+        trace.write_text('')
+        self.assertTrue(self.save(ap=0, vlan=0, pppoe=0)['success'])
+        self.assertEqual(trace.read_text(), 'xx')
+
     def test_non_vlan_ap_does_not_disable_vlan(self):
         (self.d / 'sys/class/net/br-lan/bridge/vlan_filtering').write_text('0\n')
         for v in (0, 1):

@@ -114,7 +114,8 @@ class RealityRender(unittest.TestCase):
                 if protocol in ('anytls', 'vless') and tls == reality == '1':
                     continue
                 with self.subTest(protocol=protocol, tls=tls, reality=reality):
-                    run = self.render(dict(type=protocol, tls=tls, tls_reality=reality, tls_utls=''))
+                    run = self.render(dict(type=protocol, tls=tls, tls_reality=reality, tls_utls='',
+                                           hysteria_up_mbps='20', hysteria_down_mbps='30'))
                     self.assertEqual(run.returncode, 0, run.stderr)
                     outbound = json.loads(run.stdout)
                     self.assertNotIn('utls', outbound.get('tls', {}))

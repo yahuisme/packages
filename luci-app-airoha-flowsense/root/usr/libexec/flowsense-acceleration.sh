@@ -35,10 +35,9 @@ acc_config_load() {
         END { for(i=1;i<=count;i++) print k[i] "=" values[k[i]] }' "$@" 2>/dev/null
 }
 acc_config() {
-    local values entry
-    # Only getAcceleration owns a snapshot; transaction checks always read fresh.
-    values=${acc_config_snapshot:-$(acc_config_load)} || { printf null; return; }
-    for entry in $values; do
+    local entry
+    # One snapshot per getter or transaction phase, never across publication.
+    for entry in $acc_config_snapshot; do
         case "$entry" in "$1="*) printf '%s' "${entry#*=}"; return;; esac
     done
     printf null
@@ -149,7 +148,10 @@ get_acceleration() {
             filter-pppoe-tagged) pppoe=$acc_bit; pppoe_support=$support; continue;;
             filter-vlan-tagged) vlan=$acc_bit; vlan_support=$support;;
         esac
-        case "$key:$acc_filtering_snapshot" in filter-vlan-tagged:0|pass-vlan-input-dev:0) continue;; esac
+        case "$key:$acc_filtering_snapshot" in
+            filter-vlan-tagged:0|pass-vlan-input-dev:0) continue;;
+            filter-vlan-tagged:null|pass-vlan-input-dev:null) support=null;;
+        esac
         set -- "$@" "$acc_bit"
         case "$support:$ap_support" in false:*) ap_support=false;; null:true) ap_support=null;; esac
     done
@@ -178,7 +180,7 @@ acc_restart_firewall() {
     /etc/init.d/firewall restart >/dev/null 2>&1
 }
 acc_apply() {
-    local key file
+    local key file acc_config_snapshot=
     if [ "$hardware" != -1 ]; then
         acc_private set "firewall.@defaults[0].flow_offloading=$hardware" &&
         acc_private set "firewall.@defaults[0].flow_offloading_hw=$hardware" && acc_private commit firewall || return 1
@@ -201,6 +203,9 @@ acc_apply() {
     done
     if [ "$hardware" != -1 ]; then
         [ "$(acc_hw_config)" = "$hardware" ] && [ "$(acc_hardware)" = "$hardware" ] || return 1
+    fi
+    if [ -n "$attempted_keys" ]; then
+        acc_config_snapshot=$(acc_config_load) || return 1
     fi
     for key in $acc_keys; do
         [ ! -f "$tmp/want/$key" ] || { [ "$(acc_read "$key")" = "$(cat "$tmp/want/$key")" ] && [ "$(acc_config "$key")" = "$(cat "$tmp/want/$key")" ]; } || return 1
@@ -227,6 +232,7 @@ acc_rollback() {
     return "$failed"
 }
 set_acceleration() (
+    local acc_config_snapshot=
     local input names name type value hardware vlan pppoe ap filtering key file tmp oldhw configured_hw armed=0 published=0 attempted_files= attempted_keys=
     read -r input
     json_load "$input" >/dev/null 2>&1 || { acc_error invalid; exit; }
@@ -253,6 +259,9 @@ set_acceleration() (
     trap 'exit 1' HUP INT TERM
     mkdir "$tmp/old" "$tmp/new" "$tmp/want" "$tmp/config" "$tmp/override" "$tmp/delta" || { acc_error prepare; exit; }
     filtering=$(acc_vlan_filtering)
+    if [ "$vlan:$pppoe:$ap" != -1:-1:-1 ]; then
+        acc_config_snapshot=$(acc_config_load) || { acc_error read; exit; }
+    fi
     # Do not silently undo VLAN while enabling AP, or disable an unchanged AP.
     if [ "$filtering" != 0 ]; then
         [ "$filtering" = 1 ] || { acc_error read; exit; }
@@ -299,20 +308,22 @@ set_acceleration() (
             printf '%s\n' "$ap" > "$tmp/want/$key" || { acc_error prepare; exit; }
             printf 'net.bridge.bridge-nf-%s=%s\n' "$key" "$ap" >> "$tmp/new/12-apmode-offload.conf" || { acc_error prepare; exit; }
         done
-        # Preserve the independent VLAN setting; AP off does not turn VLAN off.
-        value=$(acc_config pass-vlan-input-dev)
-        [ "$ap:$filtering" != 1:1 ] || value=1
-        [ "$value" != null ] || { acc_error read; exit; }
-        printf '%s\n' "$value" > "$tmp/want/pass-vlan-input-dev" || { acc_error prepare; exit; }
-        printf 'net.bridge.bridge-nf-pass-vlan-input-dev=%s\n' "$value" >> "$tmp/new/12-apmode-offload.conf" || { acc_error prepare; exit; }
-        # Preserve any legacy VLAN assignment in place. Only an explicit VLAN
-        # change should publish a new value (in the later 14-vlan file).
+        # Without filtering, pass-vlan-input-dev is not an AP dependency.
+        if [ "$filtering" = 1 ]; then
+            value=$(acc_config pass-vlan-input-dev)
+            [ "$ap" != 1 ] || value=1
+            [ "$value" != null ] || { acc_error read; exit; }
+            printf '%s\n' "$value" > "$tmp/want/pass-vlan-input-dev" || { acc_error prepare; exit; }
+            printf 'net.bridge.bridge-nf-pass-vlan-input-dev=%s\n' "$value" >> "$tmp/new/12-apmode-offload.conf" || { acc_error prepare; exit; }
+        fi
+        # Keep independent legacy assignments in place without copying overrides.
         file=/etc/sysctl.d/12-apmode-offload.conf
         if [ -e "$file" ] || [ -L "$file" ]; then
             [ -f "$file" ] && [ ! -L "$file" ] || { acc_error prepare; exit; }
-            value=$(awk '{ line=$0; sub(/[;#].*$/, "", line); sub(/=.*/, "", line)
+            value=$(awk -v filtering="$filtering" '{ line=$0; sub(/[;#].*$/, "", line); sub(/=.*/, "", line)
                            gsub(/[ \t]/, "", line); gsub(/\//, ".", line)
-                           if (line=="net.bridge.bridge-nf-filter-vlan-tagged") print }' "$file") || { acc_error prepare; exit; }
+                           if (line=="net.bridge.bridge-nf-filter-vlan-tagged" || line=="net.bridge.bridge-nf-filter-pppoe-tagged" ||
+                               (!filtering && line=="net.bridge.bridge-nf-pass-vlan-input-dev")) print }' "$file") || { acc_error prepare; exit; }
             if [ -n "$value" ]; then
                 printf '%s\n' "$value" >> "$tmp/new/12-apmode-offload.conf" || { acc_error prepare; exit; }
             fi

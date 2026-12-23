@@ -1,4 +1,7 @@
 #
+msgid "Remove these unsupported changes from saved settings and continue? %s"
+msgstr "是否移除已保存设置中不受支持的更改并继续？%s"
+
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-airoha-flowsense\n"

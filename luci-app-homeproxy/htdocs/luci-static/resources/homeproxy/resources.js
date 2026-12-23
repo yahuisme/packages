@@ -244,7 +244,7 @@ function getResources(o, types, previous) {
 
 			return [
 				source ? E('a', { 'href': source, 'target': '_blank', 'rel': 'noreferrer noopener' }, [ resource.name ]) : resource.name,
-				E('span', { 'class': 'hp-resource-version', 'style': 'display:block;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere' }, [ dashboard && !known ? _('Status unavailable') : dashboard && !installed ? _('Not installed') : available || _('Unknown version') ]),
+				E('span', { 'class': 'hp-resource-version', 'style': 'display:block;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere' }, [ dashboard && !known ? _('Status unavailable') : known && !installed ? _('Not installed') : available || _('Unknown version') ]),
 				dashboard && !manageDashboard ? E('div', { 'class': 'hp-resource-actions' }, [
 					E('a', { href: L.url('admin/services/homeproxy/client') }, _('Dashboard')), result
 				]) : dashboard ? E('div', { 'class': 'hp-resource-actions' }, !known ? [ rulesButton(_('Retry'), 'status'), result ] : installed ? [ dashboardButton(_('Update'), 'update', result), dashboardButton(_('Remove'), 'remove', result), ...(uci.get('homeproxy', 'config', 'dashboard_enabled') === '1' ? [ openButton() ] : []), result ] : [ dashboardButton(_('Download'), 'download', result), result ]) :

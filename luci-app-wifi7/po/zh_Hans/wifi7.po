@@ -1,3 +1,9 @@
+msgid "Firmware"
+msgstr "固件"
+
+msgid "Radio hardware could not be identified. Settings are read-only. Reload the page to retry."
+msgstr "无法识别无线硬件，设置仅供查看。请重新加载页面后重试。"
+
 msgid ""
 msgstr ""
 "PO-Revision-Date: \n"

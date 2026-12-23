@@ -1,3 +1,9 @@
+msgid "Cannot access saved settings. Check storage space and permissions, then refresh."
+msgstr "无法访问已保存的设置。请检查存储空间和访问权限后刷新。"
+
+msgid "The saved CPU settings could not be read. Ask an administrator to check /etc/airoha-npu/pending.json, then refresh."
+msgstr "无法读取暂存的 CPU 设置。请联系管理员检查 /etc/airoha-npu/pending.json 后刷新。"
+
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-airoha-npu\n"

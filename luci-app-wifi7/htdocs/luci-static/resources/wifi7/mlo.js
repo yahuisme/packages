@@ -229,6 +229,7 @@ return baseclass.extend({
 			acquire: function() { if (this.pending) return false; this.pending = true; lockActions(); return true; },
 			release: function() { this.pending = false; lockActions(); }
 		};
+		if (operation.unknownHardware) map.readonly = true;
 		operation.lockMlo = lockActions;
 		// GridSection inserts a local section before the modal is even rendered.
 		// Only native modal Save/Dismiss should resolve that unfinished draft.

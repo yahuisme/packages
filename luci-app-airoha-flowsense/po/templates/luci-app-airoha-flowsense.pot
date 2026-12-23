@@ -1,4 +1,7 @@
 #
+msgid "Remove these unsupported changes from saved settings and continue? %s"
+msgstr ""
+
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-airoha-flowsense\n"

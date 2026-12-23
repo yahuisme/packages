@@ -127,6 +127,23 @@ class Fan(unittest.TestCase):
                 for action in ('tick', 'watch', 'recover'):
                     self.call(action, rc=1)
 
+    def test_auto_rechecks_stale_output(self):
+        self.kernel(1)
+        profile = self.h / 'device/cooling_profile'
+        put(profile, 0)
+        for action in ('apply', 'stop'):
+            self.call(action)  # healthy auto must not write
+            put(self.h / 'pwm1', 54)
+            self.assertTrue(self.status()['fault'])
+            os.utime(profile, (1, 1))
+            p = subprocess.run([UCODE, '-S', self.script, action], capture_output=True, timeout=5)
+            self.assertNotEqual(p.returncode, 0)  # private files cannot run the driver
+            self.assertGreater(profile.stat().st_mtime, 1)
+            self.assertEqual(profile.read_text(), '0\n')
+            self.assertTrue(self.status()['fault'])
+            self.kernel(1)
+            self.assertFalse(self.status()['fault'])
+
     def test_native_profile(self):
         profile = self.h / 'device/cooling_profile'
         put(profile, 0)
@@ -139,6 +156,8 @@ class Fan(unittest.TestCase):
             after = self.snapshot()
             self.assertEqual({k:v for k,v in after.items() if k != str(profile)},
                              {k:v for k,v in before.items() if k != str(profile)})
+        # A hot demand has the same physical output for every profile.
+        self.kernel(3)
         for mode, wanted in [('quiet', 1), ('boost', 2), ('full', 3), ('quiet', 1), ('auto', 0)]:
             self.mode(mode)
             apply('apply', wanted)

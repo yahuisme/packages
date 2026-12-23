@@ -1,4 +1,5 @@
 """Read-only summary must provide channel time without station dumps."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -31,6 +32,15 @@ fi
             self.assertEqual((root/'calls').read_text().splitlines(),
                 ['dev', 'dev wlan0 survey dump', 'dev wlan1 survey dump', 'dev wlan2 survey dump'])
             self.assertNotIn('station', result.stdout)
+            (root/'calls').unlink()
+            links = APP/'root/usr/libexec/wifi7-status-links'
+            acl = json.loads((APP/'root/usr/share/rpcd/acl.d/luci-app-wifi7.json').read_text())['luci-app-wifi7']
+            self.assertEqual(acl['read']['file']['/usr/libexec/wifi7-status-links'], ['exec'])
+            self.assertNotIn('file', acl['write'])
+            output = subprocess.check_output([str(links)], text=True,
+                env=dict(os.environ, PATH=str(root)+':/usr/bin:/bin', CALLS=str(root/'calls')))
+            self.assertEqual((root/'calls').read_text().splitlines(), ['dev'])
+            self.assertEqual(output, result.stdout.split('@@ survey')[0])
 
 if __name__ == '__main__':
     unittest.main()

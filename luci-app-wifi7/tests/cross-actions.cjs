@@ -151,6 +151,11 @@ async function until(fn){for(let i=0;i<500&&!fn();i++)await tick();assert(fn(),'
     }return post(url,req);
    };
    h.field('radio0','power').value='24';
+   if(first==='apply') {
+    h.field('radio1','channel').value='36';
+    h.db().staged.radio1.disabled='1';
+    h.state.frequencyFailure=true;
+   }
    if(first==='radio')h.save.click();
    await h.tab(2);await until(()=>h.q('[data-mlo-action="apply"]'));
    const button=k=>h.q('[data-mlo-action="'+k+'"]');
@@ -165,6 +170,12 @@ async function until(fn){for(let i=0;i<500&&!fn();i++)await tick();assert(fn(),'
    await map.children[0].handleAdd();
    await tick();assert.equal(h.calls.length,before,'forced cross-tab actions and add cannot mutate');
    release();await until(()=>!h.save.disabled);assert(!button('apply').disabled);assert(!button('reset').disabled);
+   if(first==='apply') {
+    assert.deepEqual(h.calls.slice(before).filter(c=>c.method==='freqlist').map(c=>c.params.device),['radio1']);
+    assert.equal(h.field('radio1','channel').value,'36','MLO readback retains same-country draft even if channel rediscovery fails');
+    assert.equal(h.db().committed.radio1.channel,'104','MLO Apply must not stage that draft');
+    h.state.frequencyFailure=false;
+   }
    if(first==='radio')assert.equal(h.db().committed.radio0.txpower,'24');
    else {await h.clickSave();assert.equal(h.db().committed.radio0.txpower,first==='reset'?undefined:'24','explicit reset discards radio drafts; ordinary MLO Apply preserves them');}
    console.log('PASS cross-tab '+first+' hold, forced reverse actions, add guard, release/readback/retry');

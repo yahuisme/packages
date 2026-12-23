@@ -269,7 +269,7 @@ set_monitor_locked() {
 
 boolean() { case "$1" in 1) printf true;; 0) printf false;; *) printf null;; esac; }
 case "$1:$2" in
-    list:) printf '{"getOverview":{},"getTelemetry":{},"getSettings":{},"saveSettings":{"hardware":"int","vlan":"int","pppoe":"int","ap":"int","target":"str","enabled":"int"},"applySettings":{"expected":"str"},"getAcceleration":{},"getAccelerationStatus":{},"setAcceleration":{"hardware":"int","vlan":"int","pppoe":"int","ap":"int"},"setMonitor":{"target":"str","enabled":"int"}}';;
+    list:) printf '{"getOverview":{},"getTelemetry":{},"getSettings":{},"saveSettings":{"hardware":"int","vlan":"int","pppoe":"int","ap":"int","target":"str","enabled":"int","expected":"str"},"applySettings":{"expected":"str"},"getAcceleration":{},"getAccelerationStatus":{},"setAcceleration":{"hardware":"int","vlan":"int","pppoe":"int","ap":"int"},"setMonitor":{"target":"str","enabled":"int"}}';;
     call:getSettings|call:saveSettings|call:applySettings)
         . /usr/libexec/flowsense-acceleration.sh
         . /usr/libexec/flowsense-settings.sh

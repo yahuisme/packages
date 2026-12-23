@@ -1,3 +1,9 @@
+msgid "Firmware"
+msgstr ""
+
+msgid "Radio hardware could not be identified. Settings are read-only. Reload the page to retry."
+msgstr ""
+
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-wifi7\n"

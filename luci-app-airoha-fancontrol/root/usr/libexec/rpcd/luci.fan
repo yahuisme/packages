@@ -35,36 +35,12 @@ valid_range() {
     valid_uint "$1" && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
 }
 
-# Read one section, never eval its contents. In `uci show`, each list item
-# is separately quoted. Mask escaped apostrophes before counting quotes so
-# a multi-line value cannot introduce another setting. As with $(uci get),
-# trailing newlines are harmless; any other continuation invalidates it.
 read_settings() {
-    local snapshot line plain record= quoted=0 escape="'\\''" quote="'"
-    snapshot=$(uci -q show fan.settings 2>/dev/null) || return 1
-    while IFS= read -r line; do
-        line=${line//"$escape"/_}
-        plain=${line//"$quote"/}
-        if [ "$quoted" = 0 ]; then
-            record=$line
-        elif [ "$line" = "'" ]; then
-            record="$record'"
-        elif [ -n "$line" ]; then
-            record=
-        fi
-        quoted=$(((quoted + ${#line} - ${#plain}) % 2))
-        [ "$quoted" = 0 ] || continue
-        case "$record" in
-            fan.settings.mode=\'auto\') uci_mode=auto ;;
-            fan.settings.mode=\'manual\') uci_mode=manual ;;
-            fan.settings.curve_preset=\'*\') uci_preset=${record#*\'}; uci_preset=${uci_preset%\'} ;;
-            fan.settings.manual_pwm=\'*\') uci_manual_pwm=${record#*\'}; uci_manual_pwm=${uci_manual_pwm%\'} ;;
-        esac
-    done <<EOF
+    local snapshot
+    snapshot=$(ucode -S /usr/libexec/airoha-fan-settings.uc 2>/dev/null) || return 1
+    read -r uci_mode uci_preset uci_manual_pwm <<EOF
 $snapshot
 EOF
-    case "$uci_preset" in quiet|balanced|performance|custom) ;; *) uci_preset=unknown ;; esac
-    valid_range "$uci_manual_pwm" 0 255 || uci_manual_pwm=null
 }
 
 get_status() {

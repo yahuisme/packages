@@ -58,6 +58,17 @@ function resourceTask(args, start) {
 	};
 }
 
+function dashboardInstalled(path) {
+	// Check through EOF: even a readable first block can be followed by EIO.
+	const fd = open(path, 'r');
+	if (!fd) return false;
+	let chunk, present = false;
+	while (length(chunk = fd.read(16384)))
+		present = true;
+	fd.close();
+	return present && chunk === '';
+}
+
 const RESOURCES = {
 	geoip_cn: {
 		source: 'https://cdn.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-cn.srs',
@@ -1133,14 +1144,18 @@ const methods = {
 			let resources = [];
 			for (let resource_type in keys(RESOURCES)) {
 				const resource = RESOURCES[resource_type];
-				const stored = trim(readfile(resource.version) || '');
+				const dashboard = resource_type === 'dashboard';
+				const rule = !dashboard && lstat(`${HP_DIR}/resources/${resource_type}.srs`);
+				const present = dashboard ? dashboardInstalled(`${HP_DIR}/dashboard/index.html`) :
+					(rule?.type === 'file' && rule.size > 0);
+				const stored = present ? trim(readfile(resource.version) || '') : '';
 				// Keep real UTC precision; never fabricate a time for legacy metadata.
 				const date = match(stored, /^([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8})( [0-9a-f]{40})?$/);
 				const timestamp = match(stored, /^([0-9]{14})( [0-9a-f]{40})?$/);
 				const version = timestamp ? timestamp[1] : date ? date[1] : null;
 				push(resources, {
 					type: resource_type,
-					installed: resource_type === 'dashboard' ? !!length(readfile(`${HP_DIR}/dashboard/index.html`) || '') : !!version,
+					installed: dashboard ? present : !!version,
 					version: version || null,
 					source: resource.source
 				});

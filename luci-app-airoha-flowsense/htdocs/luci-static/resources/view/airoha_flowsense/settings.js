@@ -5,7 +5,7 @@
 'require form';
 
 var getSettings = rpc.declare({ object: 'luci.airoha_flowsense', method: 'getSettings', reject: true });
-var saveSettings = rpc.declare({ object: 'luci.airoha_flowsense', method: 'saveSettings', params: ['hardware', 'vlan', 'pppoe', 'ap', 'target', 'enabled'], reject: true });
+var saveSettings = rpc.declare({ object: 'luci.airoha_flowsense', method: 'saveSettings', params: ['hardware', 'vlan', 'pppoe', 'ap', 'target', 'enabled', 'expected'], reject: true });
 var applySettings = rpc.declare({ object: 'luci.airoha_flowsense', method: 'applySettings', params: ['expected'], reject: true });
 // Acceleration RPC contract: each key is {supported, enabled, configured},
 // strictly boolean or null. enabled is runtime readback, configured is the edit
@@ -51,7 +51,7 @@ return view.extend({
 	render: function(initial) {
 		var self = this, saved = Array.isArray(initial) ? initial[0] : null;
 		var baseline = saved && saved.success === true ? saved.pending : null;
-		var hasPending = !!baseline;
+		var pendingRecord = baseline;
 		var settingsReady = !!(saved && saved.success === true), monitorState = null;
 		var initialAcceleration = Array.isArray(initial) ? initial[1] : null;
 		initial = Array.isArray(initial) ? initial[0] : initial;
@@ -91,9 +91,14 @@ return view.extend({
 		function accelerationReadable() {
 			return accelerationKeys.every(function(key) { return accelerationState[key].supported === false || editable(key); });
 		}
-		function readable(pending) {
+		function readable(pending, unsupported) {
 			return (pending.enabled === -1 || !!monitorState) &&
-				accelerationKeys.every(function(key) { return pending[key] === -1 || editable(key); });
+				accelerationKeys.every(function(key, i) {
+					if (pending[key] === -1 || editable(key)) return true;
+					if (accelerationState[key].supported !== false) return false;
+					unsupported.push(labels[i]);
+					return true;
+				});
 		}
 		function lockAcceleration() {
 			accelerationKeys.forEach(function(key) { accelerationInputs[key].disabled = accelerationSaving || !settingsReady || !L.hasViewPermission() || !editable(key); });
@@ -169,7 +174,7 @@ return view.extend({
 					if (footer && footer.classList.contains('cbi-page-actions')) footer.replaceWith(self.addFooter());
 				}
 				baseline = ready ? remaining(data[0].pending) : null;
-				hasPending = ready && !!data[0].pending;
+				pendingRecord = ready && data[0].pending;
 				paint(data[0]); paintAcceleration(data[1], false);
 				if (!ready || !monitorState || !accelerationReadable())
 					warnRead(data[0]);
@@ -178,8 +183,9 @@ return view.extend({
 		};
 		self.saveSettings = function(apply) {
 			if (!root.isConnected || !L.hasViewPermission() || settingsBusy() || !settingsReady) return Promise.resolve();
-			if (baseline && !readable(baseline)) {
-				ui.addNotification(null, E('p', {}, _('Unable to verify saved settings.')), 'error');
+			var unsupported = [];
+			if (baseline && !readable(baseline, unsupported)) {
+				ui.addNotification(null, E('p', {}, [_('Unable to verify saved settings.'), ' ', refreshAction()]), 'error');
 				return Promise.resolve();
 			}
 			if (monitorState && !validTarget(target.value)) {
@@ -205,10 +211,11 @@ return view.extend({
 			desired.target = monitorChanged ? target.value.trim() : '';
 			desired.enabled = monitorChanged ? +enabled.checked : -1;
 			// A checkpoint can still need cleanup even when remaining() hid its applied groups.
-			if (!hasPending && !monitorChanged && values.every(function(value) { return value === -1; })) {
+			if (!pendingRecord && !monitorChanged && values.every(function(value) { return value === -1; })) {
 				ui.addNotification(null, E('p', {}, _('No changes to save or apply.')), 'info');
 				return Promise.resolve();
 			}
+			if (unsupported.length && !window.confirm(_('Remove these unsupported changes from saved settings and continue? %s').format(unsupported.join(', ')))) return Promise.resolve();
 			var failureMessage = settingsError(), previousCompletion = completed;
 			function fail(message) { failureMessage = message; throw new Error(message); }
 			accelerationSaving = true; lockAcceleration();
@@ -217,10 +224,10 @@ return view.extend({
 				// A lost reply cannot tell us whether staging was replaced.
 				settingsReady = false;
 				completed = null;
-				return saveSettings.apply(null, values.concat([desired.target, desired.enabled]));
+				return saveSettings.apply(null, values.concat([desired.target, desired.enabled, pendingRecord ? JSON.stringify(pendingRecord) : undefined]));
 			}).then(function(result) {
 				if (result && result.success === false) {
-					settingsReady = true;
+					settingsReady = result.error !== 'busy' || !pendingRecord;
 					completed = previousCompletion;
 					fail(settingsError(result.error));
 				}
@@ -230,7 +237,7 @@ return view.extend({
 				if (!result || result.success !== true || !result.pending || !Object.keys(desired).every(function(key) { return result.pending[key] === desired[key]; }))
 					fail(result && result.error ? settingsError(result.error) : _('Unable to verify saved settings.'));
 				settingsReady = true;
-				baseline = result.pending; hasPending = true; monitorDirty = {}; accelerationDirty = {};
+				baseline = pendingRecord = result.pending; monitorDirty = {}; accelerationDirty = {};
 				if (!apply) { ui.addNotification(null, E('p', {}, _('Settings saved; not yet applied.')), 'info'); return; }
 				if (!root.isConnected || !L.hasViewPermission()) fail(_('Unable to save settings.'));
 				settingsReady = false;
@@ -246,7 +253,7 @@ return view.extend({
 						// Don't let another click replace a pending record we could not read.
 						settingsReady = !!(data[1] && data[1].success === true);
 						baseline = settingsReady ? remaining(data[1].pending) : null;
-						hasPending = settingsReady && !!data[1].pending;
+						pendingRecord = settingsReady && data[1].pending;
 						// Losing an unedited control also needs a read-only recovery action.
 						var previouslyEditable = accelerationKeys.filter(editable);
 						paintAcceleration(data[0], true); paint(data[1]);

@@ -219,7 +219,12 @@ return baseclass.extend({
 		this.retainUnavailableChoice(option, disabled, !!features);
 	},
 
+	validHysteriaRate(value, optional = false) {
+		return (optional && !value) || (/^[0-9]+$/.test(value) && (optional || +value > 0) && +value <= 2147483647);
+	},
+
 	buildHysteriaRates(section) {
+		const valid = this.validHysteriaRate;
 		for (const [name, title, description] of [
 			['hysteria_down_mbps', _('Max download speed'), _('Max download speed in Mbps.')],
 			['hysteria_up_mbps', _('Max upload speed'), _('Max upload speed in Mbps.')]
@@ -229,8 +234,9 @@ return baseclass.extend({
 			option.depends('type', 'hysteria');
 			option.depends('type', 'hysteria2');
 			option.validate = function(id, value) {
-				if (id && !value && this.section.formvalue(id, 'type') === 'hysteria')
-					return _('Expecting: %s').format(_('non-empty value'));
+				const optional = this.section.formvalue(id, 'type') === 'hysteria2';
+				if (!valid(value, optional))
+					return _('Expecting: %s').format(!value ? _('non-empty value') : (optional ? '0' : '1') + '–2147483647');
 				return true;
 			};
 			option.modalonly = true;

@@ -42,6 +42,7 @@ class NativeReality:
         for name, section in data.items():
             section['.name'] = name
         data['node1'].update(RETAINED, type='vless', tls='1', password='fixture',
+                             hysteria_up_mbps='20', hysteria_down_mbps='30',
                              uuid='11111111-1111-4111-8111-111111111111',
                              tls_utls='firefox', tls_self_sign='1', tls_cert_path=str(self.cert))
         data['server'] = {'.type': 'homeproxy', 'log_level': 'warn'}

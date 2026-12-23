@@ -14,7 +14,9 @@ class DashboardRPC(unittest.TestCase):
         program = '''let installed = false, calls = [];
 const HP_DIR = '/fixture', RUN_DIR = '/run';
 const RESOURCES = { dashboard: { version: '/fixture/dashboard/dashboard.ver', source: 'source' } };
-function readfile(p) { if (p == '/fixture/dashboard/index.html') return installed ? 'html' : null; if (p == '/fixture/dashboard/dashboard.ver') return '20260908094002 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; return ''; }
+function dashboardInstalled(p) { return installed && p == '/fixture/dashboard/index.html'; }
+function lstat(p) { die('unexpected rule check'); }
+function readfile(p) { if (p == '/fixture/dashboard/dashboard.ver') return '20260908094002 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; return ''; }
 function cursor() { return { load: function() {}, get: function() { return null; } }; }
 function shellQuote(s) { return s; }
 function resourceTask(args, start) { push(calls, args); return { state:'running', job:'fixture' }; }

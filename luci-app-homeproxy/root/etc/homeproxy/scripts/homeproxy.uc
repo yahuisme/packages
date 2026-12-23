@@ -352,6 +352,22 @@ export function strToInt(str) {
 	return !isEmpty(str) ? (int(str) || null) : null;
 };
 
+export function hysteriaMbps(value, optional) {
+	if (optional && (value === null || value === '')) return 0;
+	if (!(type(value) in ['string', 'int']) || !match('' + value, /^[0-9]+$/)) return null;
+	const mbps = int(value, 10);
+	return mbps >= (optional ? 0 : 1) && mbps <= 2147483647 ? mbps : null;
+};
+
+export function renderHysteriaRates(cfg, target) {
+	const optional = cfg.type === 'hysteria2';
+	for (let key in ['up_mbps', 'down_mbps']) {
+		const rate = hysteriaMbps(cfg['hysteria_' + key], optional);
+		if (rate === null) die('Invalid Hysteria bandwidth: ' + key);
+		target[key] = rate || null;
+	}
+};
+
 export function strToTime(str) {
 	return !isEmpty(str) ? (str + 's') : null;
 };
@@ -539,8 +555,7 @@ export function renderOutbound(node) {
 				outbound.hop_interval_max = strToTime(node.hysteria_hop_interval_max);
 			}
 		}
-		outbound.up_mbps = strToInt(node.hysteria_up_mbps);
-		outbound.down_mbps = strToInt(node.hysteria_down_mbps);
+		renderHysteriaRates(node, outbound);
 		outbound.network = node.hysteria_network;
 		outbound.stream_receive_window = !isEmpty(node.hysteria_stream_receive_window) ? `${node.hysteria_stream_receive_window} B` : null;
 		outbound.connection_receive_window = !isEmpty(node.hysteria_connection_receive_window) ? `${node.hysteria_connection_receive_window} B` : null;

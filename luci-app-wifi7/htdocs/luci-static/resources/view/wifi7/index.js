@@ -144,7 +144,9 @@ return view.extend({
 			var result = { radios: data[0], ath12k: ath12k, version: version.replace(/^@@ ath12k(?:\n|$)/, '') };
 			if (!ath12k && version) return result;
 			return settled(telemetry.guard(boardJSON())).then(function(board) {
-				result.ath12k ||= board.value?.model?.id === 'askey,sbe1v1k';
+				var model = board.value?.model?.id;
+				result.ath12k ||= model === 'askey,sbe1v1k';
+				result.unknown = !result.ath12k && !(typeof model === 'string' && /(?:^|,)w1700k$/i.test(model));
 				if (!result.ath12k) return result;
 				var requests = Object.create(null);
 				return Promise.all(result.radios.map(function(item) {
@@ -170,10 +172,11 @@ return view.extend({
 		var activeTab = 0, clientCache = { rows: [], empty: _('Client data unavailable') };
 		var operation = {
 			pending: false,
+			unknownHardware: data.unknown,
 			// netifd's ucode status carries mlo_bands in config, not an
 			// active MLD flag. Require actual iw links on that interface.
 			hasMloLinks: function(ifname) {
-				if (!data.ath12k) return false;
+				if (!data.ath12k) return data.unknown ? null : false;
 				var dev = linkDevices?.[ifname];
 				return dev ? Object.keys(dev.links).length > 1 : null;
 			},
@@ -186,11 +189,11 @@ return view.extend({
 			},
 			changed: function() { lockControls(); if (operation.lockMlo) operation.lockMlo(); },
 			acquire: function() {
-				if (operation.pending || !root || !root.isConnected || !L.hasViewPermission()) return false;
+				if (data.unknown || operation.pending || !root || !root.isConnected || !L.hasViewPermission()) return false;
 				operation.pending = true; operation.changed(); return true;
 			},
-			wirelessReverted: function() { return syncRadioConfiguration(); },
-			wirelessApplied: function() { return syncRadioConfiguration(true); },
+			wirelessReverted: function() { return syncRadioConfiguration('reset'); },
+			wirelessApplied: function() { return syncRadioConfiguration('mlo'); },
 			release: function() { operation.pending = false; operation.changed(); }
 		};
 		data.radios.forEach(function(item) { channelLists[item.id] = item; });
@@ -198,7 +201,8 @@ return view.extend({
 		var grid = E('div', { 'class': 'wifi7-grid' });
 		var settings = E('div', { 'class': 'cbi-section' });
 		if (data.ath12k) settings.appendChild(E('p', { 'class': 'cbi-section-descr' }, _('These radios share one wiphy. Country and TX power settings may affect all bands. The driver and regulatory limits determine actual power.')));
-		if (!L.hasViewPermission()) settings.appendChild(E('p', { 'class': 'cbi-section-descr' }, _('Read-only access: configuration is visible but cannot be changed.')));
+		if (data.unknown) settings.appendChild(E('p', { 'class': 'cbi-section-descr' }, _('Radio hardware could not be identified. Settings are read-only. Reload the page to retry.')));
+		else if (!L.hasViewPermission()) settings.appendChild(E('p', { 'class': 'cbi-section-descr' }, _('Read-only access: configuration is visible but cannot be changed.')));
 		radios.forEach(function(r) {
 			var id = r['.name'], band = r.band, prefix = 'wifi7-' + id + '-';
 			var c = cells[id] = {};
@@ -252,12 +256,12 @@ return view.extend({
 			var powerNotice = E('p', { 'class': 'cbi-section-descr', hidden: true });
 			box.appendChild(powerNotice);
 			var radar = null;
-			if (band === '5g' && !data.ath12k) {
+			if (band === '5g' && !data.ath12k && !data.unknown) {
 				radar = E('input', { type: 'checkbox', id: prefix + 'radar', name: prefix + 'radar' });
 				radar.checked = r.background_radar === '1';
 				box.appendChild(field(_('Background Radar'), radar, _('Requires driver support; channel availability checks may still be required.')));
 			}
-			var control = { original: Object.assign({}, r), id: id, enabled: enabled, channel: channel, width: width, power: power, country: country, radar: radar, powerNotice: powerNotice };
+			var control = { original: Object.assign({}, r), id: id, enabled: enabled, hasChannels: !!choices.length, channel: channel, width: width, power: power, country: country, radar: radar, powerNotice: powerNotice };
 			country.addEventListener('change', function() {
 				if (countryChanged(control)) {
 					var affected = data.ath12k ? controls : [control];
@@ -271,7 +275,7 @@ return view.extend({
 		var fw = E('span', {}, [data.version || _('Unavailable')]), dfs = E('span', {}, _('Unknown'));
 		if (data.ath12k) fw.style.whiteSpace = 'pre-line';
 		var overview = E('div', {}, [notice, grid, E('div', { 'class': 'cbi-section-node wifi7-system-info' }, [
-			E('div', { 'class': 'wifi7-info-row' }, [ E('span', { 'class': 'wifi7-info-label' }, data.ath12k ? _('ath12k Firmware') : _('MT76 Firmware')), E('span', { 'class': 'wifi7-info-value' }, fw) ]),
+			E('div', { 'class': 'wifi7-info-row' }, [ E('span', { 'class': 'wifi7-info-label' }, data.unknown ? _('Firmware') : data.ath12k ? _('ath12k Firmware') : _('MT76 Firmware')), E('span', { 'class': 'wifi7-info-value' }, fw) ]),
 			E('div', { 'class': 'wifi7-info-row' }, [ E('span', { 'class': 'wifi7-info-label' }, _('5GHz DFS Status')), E('span', { 'class': 'wifi7-info-value' }, dfs) ]) ]) ]);
 		var clients = E('div', { 'class': 'cbi-section' });
 		var mlo = E('div', { 'class': 'cbi-section', 'data-wifi7-pane': 'mlo' }, E('div', { 'class': 'cbi-section-descr' }, _('Loading MLO configuration…')));
@@ -413,14 +417,15 @@ return view.extend({
 			return uci.load('wireless').then(function() {
 				if (!root.isConnected) return;
 				if (operation.refreshMloConfiguration) operation.refreshMloConfiguration();
-				return syncRadioConfiguration();
+				return syncRadioConfiguration('radio');
 			}).then(function() {
 				if (!root.isConnected) return;
 				ui.addNotification(null, E('p', {}, _('Configuration applied. Runtime status will refresh.')), 'info');
 				return update();
 			}).then(function() { operation.refreshApplied = null; });
 		}
-		function syncRadioConfiguration(preserveDrafts) {
+		function syncRadioConfiguration(source) {
+			var preserveDrafts = source === 'mlo';
 			var fresh = uci.sections('wireless', 'wifi-device');
 			var requests = Object.create(null);
 			var sharedChange = data.ath12k && controls.some(function(c) {
@@ -441,22 +446,25 @@ return view.extend({
 				if (!preserveDrafts || c.power.value === (old.txpower || '')) c.power.value = original.txpower || '';
 				if (!preserveDrafts || c.country.value === (old.country || '')) c.country.value = original.country || '';
 				if (c.radar && (!preserveDrafts || c.radar.checked === (old.background_radar === '1'))) c.radar.checked = original.background_radar === '1';
-				if (!changedCountry) return;
+				var enabledChanged = (old.disabled === '1') !== (original.disabled === '1');
+				if (!changedCountry && (source === 'reset' || (!enabledChanged && c.hasChannels))) return;
 				var limits = channelLists[c.id]?.limits;
 				return settled(telemetry.guard(frequencies(c.id))).then(function(result) {
 					return resolveChannels(result, original, limits, requests);
 				}).then(function(result) {
 					var choices = channelChoices(result, original, limits);
+					c.hasChannels = !!choices.length;
 					var replacement = channelSelect(c.channel.id, choices, original);
 					c.channel.replaceChildren.apply(c.channel, Array.from(replacement.options));
 					text(c.channel.nextElementSibling, channelDescription(choices));
 					// A country change invalidates choices from the old regulatory list.
+					if (channelDraft && !changedCountry) return restoreSelectValue(c.channel, channelDraft);
 					c.channel.value = channelDraft && Array.from(c.channel.options).some(function(o) { return o.value === channelDraft; }) ? channelDraft : original.channel || 'auto';
 				});
 			}));
 		}
 		function lockControls() {
-			var readonly = !L.hasViewPermission();
+			var readonly = data.unknown || !L.hasViewPermission();
 			var sharedChange = data.ath12k && controls.some(countryChanged);
 			var editingLocked = operation.pending || operation.refreshApplied || operation.stagingReadbackFailed || readonly;
 			save.disabled = !!(operation.pending || operation.stagingReadbackFailed || readonly || (operation.hasUnfinishedAdd && operation.hasUnfinishedAdd()));
@@ -487,6 +495,7 @@ return view.extend({
 			if (activeTab === 1 || (!initial && !root.isConnected) || document.visibilityState === 'hidden') return Promise.resolve();
 			if (busy) return busy;
 			var includeClients = activeTab === 3, mloOnly = activeTab === 2;
+			var collector = mloOnly ? '/usr/libexec/wifi7-status-links' : includeClients ? '/usr/libexec/wifi7-status' : '/usr/libexec/wifi7-status-summary';
 			var sampled = performance.now();
 			var clientsSkipped = !includeClients, clientReadFinished = false;
 			busy = Promise.all([
@@ -504,7 +513,7 @@ return view.extend({
 						return Promise.all([settled(assoc(d)), settled(info(d))]).then(function(r) { return { name: d, stations: r[0], info: r[1] }; });
 					}));
 				})).finally(function() { clientReadFinished = true; })) : Promise.resolve({ ok: true, value: [] }),
-				mloOnly && !data.ath12k ? null : settled(telemetry.guard(probe(includeClients ? '/usr/libexec/wifi7-status' : '/usr/libexec/wifi7-status-summary', []))),
+				mloOnly && !data.ath12k ? null : settled(telemetry.guard(probe(collector, []))),
 				mloOnly ? null : Promise.all(radios.map(function(r) {
 					var id = r['.name'], cached = initial && channelLists[id]?.capabilities;
 					return cached?.ok && cached.value?.frequency && performance.now() - cached.sampled < 5000

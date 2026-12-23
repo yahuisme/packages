@@ -12,6 +12,15 @@ from client_generator_fixture import APP, SCRIPTS, ClientGenerator
 
 
 class RetainedHysteriaObfs(unittest.TestCase):
+    def test_invalid_saved_bandwidth_is_not_truncated_or_omitted(self):
+        with ClientGenerator() as f:
+            node = f.sections['node1']
+            for protocol in ('hysteria', 'hysteria2'):
+                for rate in ['10.5', '-5', 'abc', '2147483648'] + (['0', ''] if protocol == 'hysteria' else []):
+                    node.update(type=protocol, tls='1', hysteria_up_mbps=rate, hysteria_down_mbps='30')
+                    with self.subTest(protocol=protocol, rate=rate), self.assertRaisesRegex(AssertionError, 'Invalid Hysteria bandwidth'):
+                        f.generate()
+
     def test_legacy_hysteria_alpn_scalar_is_rendered_as_protocol_list(self):
         with ClientGenerator() as f:
             node = f.sections['node1']

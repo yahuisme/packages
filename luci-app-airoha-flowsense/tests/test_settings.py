@@ -894,6 +894,17 @@ else:
         pending.symlink_to(pending.parent / 'missing')
         self.assertEqual(self.call('saveSettings', payload)['error'], 'storage')
 
+    def test_save_expected_snapshot_checks_old_record(self):
+        original = dict(hardware=0, vlan=-1, pppoe=1, ap=-1, target='a.example', enabled=1)
+        cleanup = dict(original, pppoe=-1, expected=json.dumps(original))
+        replacement = dict(original, target='another.example')
+        self.assertTrue(self.call('saveSettings', replacement)['success'])
+        self.assertEqual(self.call('saveSettings', cleanup), dict(success=False, error='busy'))
+        self.assertEqual(self.call('getSettings')['pending'], replacement)
+        self.assertTrue(self.call('saveSettings', original)['success'])
+        self.assertTrue(self.call('saveSettings', cleanup)['success'])
+        self.assertEqual(self.call('getSettings')['pending'], dict(original, pppoe=-1))
+
     def test_apply_expected_snapshot_rejects_another_sessions_save(self):
         original = dict(hardware=-1, vlan=-1, pppoe=-1, ap=-1, target='a.example', enabled=0)
         replacement = dict(original, target='b.example', enabled=1)

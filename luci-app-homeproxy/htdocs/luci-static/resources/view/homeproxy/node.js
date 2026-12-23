@@ -225,7 +225,7 @@ function parseShareLink(uri, features) {
 			/* WeChat-Video / FakeTCP are unsupported by sing-box currently */
 			if (!features.with_quic || (params.get('protocol') && params.get('protocol') !== 'udp'))
 				return null;
-			if (!params.get('upmbps') || !params.get('downmbps'))
+			if (!hp.validHysteriaRate(params.get('upmbps')) || !hp.validHysteriaRate(params.get('downmbps')))
 				return null;
 
 			config = {

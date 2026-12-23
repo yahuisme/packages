@@ -21,7 +21,7 @@ class DashboardReadBoundary(unittest.TestCase):
     def execute(self, root, probe=False, fault=None, unreadable=False):
         source = RPC.read_text()
         if probe:
-            source = source.replace("!!length(readfile(`${HP_DIR}/dashboard/index.html`) || '')",
+            source = source.replace("dashboardInstalled(`${HP_DIR}/dashboard/index.html`)",
                                     "indexPresent(`${HP_DIR}/dashboard/index.html`)")
         http = root / 'http.uc'
         http.write_text('export function urldecode_params(v) { return {}; };')
@@ -37,7 +37,7 @@ class DashboardReadBoundary(unittest.TestCase):
             "function readLog() { die('Unexpected log read'); }")
         source = source.replace('open, popen, readfile,', 'open as nativeOpen, fdopen, popen, readfile as nativeReadfile,')
         wrappers = '''
-let indexBytes = 0, reads = 0, closes = 0;
+let indexBytes = 0, reads = 0, closes = 0, largest = 0;
 const indexPath = HP_DIR + '/dashboard/index.html';
 function readfile(path) {
     if (path !== indexPath) return nativeReadfile(path);
@@ -55,7 +55,7 @@ function open(path, mode) {
         fdopen(int(getenv('HP_FAULT_FD')), mode) : nativeOpen(path, mode);
     if (path !== indexPath || !fd) return fd;
     return {
-        read: function(size) { reads++; const data = fd.read(size); indexBytes += length(data || ''); return data; },
+        read: function(size) { reads++; largest = max(largest, size); const data = fd.read(size); indexBytes += length(data || ''); return data; },
         close: function() { closes++; return fd.close(); }
     };
 }
@@ -70,14 +70,14 @@ function indexPresent(path) {
     return present;
 }
 '''
-        source = source.replace('const RESOURCES = {', wrappers + '\nconst RESOURCES = {')
+        source = source.replace('function dashboardInstalled(', wrappers + '\nfunction dashboardInstalled(')
         source = source.replace("return { 'luci.homeproxy': methods };", '''
 const results = [methods.resources_get.call()];
 if (!getenv('HP_FAULT_FD')) {
     writefile(indexPath, ''); push(results, methods.resources_get.call());
     writefile(indexPath, 'nil'); push(results, methods.resources_get.call());
 }
-print(sprintf('%J', { results, indexBytes, reads, closes }));''')
+print(sprintf('%J', { results, indexBytes, reads, closes, largest }));''')
         script = root / 'rpc.uc'
         script.write_text(source)
         env = dict(os.environ)
@@ -147,6 +147,22 @@ print(sprintf('%J', { results, indexBytes, reads, closes }));''')
             index.write_bytes(b'x' * 32768 if state == 'large' else b'nil' if state == 'nil' else b'blocked' if state == 'unreadable' else b'')
         return index
 
+    def test_rule_status_requires_nonempty_rule_and_version(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.fixture(root, 'missing')
+            rules = root / 'hp/resources'
+            ip = rules / 'geoip_cn.srs'
+            for state in ('absent', 'empty', 'directory', 'regular'):
+                if state == 'empty': ip.touch()
+                if state == 'directory': ip.unlink(); ip.mkdir()
+                if state == 'regular': ip.rmdir(); ip.write_bytes(b'srs')
+                status = self.execute(root)['results'][0]['resources'][0]
+                self.assertEqual(status['installed'], state == 'regular', state)
+                self.assertEqual(status['version'], '20260908094002' if state == 'regular' else None)
+            (rules / 'geoip_cn.ver').unlink()
+            self.assertFalse(self.execute(root)['results'][0]['resources'][0]['installed'])
+
     def test_complete_rpc_regular_files_and_fresh_calls(self):
         for state in ['missing', 'empty', 'nil', 'large', 'directory', 'unreadable']:
             with self.subTest(state=state), tempfile.TemporaryDirectory(prefix='hp-index-') as d:
@@ -169,8 +185,8 @@ print(sprintf('%J', { results, indexBytes, reads, closes }));''')
                     self.assertEqual(baseline['indexBytes'], 32771)
                     self.assertEqual(candidate['indexBytes'], 2)
                     self.assertEqual(candidate['closes'], 3)
-                    if os.environ.get('HP_P2_REQUIRE_BOUNDED'):
-                        self.assertLessEqual(baseline['indexBytes'], 3, 'production still reads full dashboard index')
+                    self.assertTrue(0 < baseline['largest'] <= 16384)
+                    self.assertEqual(baseline['closes'], 3)
                 if unreadable and os.geteuid() == 0:
                     self.assertEqual(index.read_bytes(), b'blocked')
                 if unreadable:
@@ -188,8 +204,7 @@ print(sprintf('%J', { results, indexBytes, reads, closes }));''')
                     self.assertEqual(short['results'][0]['resources'][-1]['installed'], bool(payload))
                     self.assertEqual(short['closes'], 1)
                     if payload:
-                        if os.environ.get('HP_P2_REQUIRE_SHORT_EQ'):
-                            self.assertEqual(full['results'], short['results'], 'one-byte probe changes late-EIO status')
+                        self.assertEqual(full['closes'], 1)
                         self.assertNotEqual(full['results'], short['results'])
                         self.assertEqual(short['indexBytes'], 1)
 

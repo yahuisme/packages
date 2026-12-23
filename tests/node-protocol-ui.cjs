@@ -50,6 +50,8 @@ const watchdog = setTimeout(() => { console.error('FAIL protocol paths stalled')
       const rate = field(key);
       assert(rate.isActive(sid));
       assert.equal(rate.validate(sid, ''), protocol === 'hysteria' ? 'Expecting: non-empty value' : true);
+      assert.equal(rate.validate(sid, '0') === true, protocol === 'hysteria2');
+      for (const invalid of ['-1', '10.5', 'abc', '2147483648']) assert.notEqual(rate.validate(sid, invalid), true);
       assert.equal(rate.validate(sid, '20'), true);
      }
     }

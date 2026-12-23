@@ -26,6 +26,7 @@ class ServerGeneration(unittest.TestCase):
             cases += [('vmess', transport) for transport in ['grpc', 'http', 'httpupgrade', 'ws', 'quic']]
             variants = [(*case, '20', '30') for case in cases]
             variants += [('hysteria2', '', up, down) for up, down in [('', ''), ('0', ''), ('', '0'), ('0', '0')]]
+            variants += [('hysteria', '', '20', '0'), ('hysteria2', '', '20', '0.5')]
             for protocol, transport, up, down in variants:
                 with self.subTest(protocol=protocol, transport=transport, up=up, down=down):
                     server = {'.type': 'server', '.name': 'fixture', 'enabled': '1',
@@ -58,6 +59,10 @@ export function cursor() { return {
                     script = fixture.root / 'server.uc'
                     script.write_text(source)
                     result = subprocess.run(['ucode', str(script)], capture_output=True, text=True, timeout=15)
+                    if (protocol == 'hysteria' and down == '0') or down == '0.5':
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('Invalid Hysteria bandwidth', result.stderr)
+                        continue
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stderr, '')
                     target = fixture.run / 'sing-box-s.json.new'

@@ -3,11 +3,14 @@
 fs_settings_dir=/etc/flowsense
 
 settings_parse() {
-    local names name type value
     json_load "$1" >/dev/null 2>&1 || return 1
+    settings_fields
+}
+settings_fields() {
+    local names name type value
     json_get_keys names
     for name in $names; do
-        case "$name" in hardware|vlan|pppoe|ap|enabled|target|ubus_rpc_session) ;; *) return 1;; esac
+        case "$name" in hardware|vlan|pppoe|ap|enabled|target|ubus_rpc_session) ;; expected) [ "$1" = saveSettings ] || return 1;; *) return 1;; esac
     done
     for name in hardware vlan pppoe ap enabled; do
         json_get_type type "$name"; json_get_var value "$name"
@@ -78,10 +81,29 @@ settings_rpc() (
     [ ! -L "$fs_settings_dir" ] && [ ! -L "$fs_settings_dir/pending.json" ] || { settings_error storage; exit; }
     [ ! -e "$fs_settings_dir" ] || { [ -d "$fs_settings_dir" ] && [ -O "$fs_settings_dir" ]; } || { settings_error storage; exit; }
     [ ! -e "$fs_settings_dir/pending.json" ] || [ -f "$fs_settings_dir/pending.json" ] || { settings_error storage; exit; }
+    read -r input
+    json_load "$input" >/dev/null 2>&1 || { settings_error invalid; exit; }
+    json_get_type expected_type expected
+    if [ -n "$expected_type" ]; then
+        [ "$expected_type" = string ] || { settings_error invalid; exit; }
+        json_get_var expected expected
+        settings_parse "$expected" || { settings_error invalid; exit; }
+        expected_json=$(settings_json)
+        [ -f "$fs_settings_dir/pending.json" ] || { settings_error busy; exit; }
+    fi
+    # Both replacing a reviewed record and applying it require the same lock.
+    if [ "$1" = applySettings ] || [ -n "$expected_type" ]; then
+        [ -f "$fs_settings_dir/pending.json" ] || { printf '{"success":true,"acceleration":"unchanged","monitor":"unchanged"}'; exit; }
+        value=$(cat "$fs_settings_dir/pending.json") || { settings_error storage; exit; }
+        settings_parse "$value" || { settings_error invalid; exit; }
+        [ -z "$expected_type" ] || [ "$(settings_json)" = "$expected_json" ] || { settings_error busy; exit; }
+    fi
     case "$1" in
         saveSettings)
-            read -r input
-            settings_parse "$input" || { settings_error invalid; exit; }
+            if [ -n "$expected_type" ]; then
+                json_load "$input" >/dev/null 2>&1 || { settings_error invalid; exit; }
+            fi
+            settings_fields saveSettings || { settings_error invalid; exit; }
             # An empty checkpoint still matters if there's a previous record.
             if [ ! -f "$fs_settings_dir/pending.json" ] &&
                [ "$settings_hardware:$settings_vlan:$settings_pppoe:$settings_ap:$settings_enabled" = '-1:-1:-1:-1:-1' ]; then
@@ -92,22 +114,7 @@ settings_rpc() (
             fi
             printf '{"success":true}';;
         applySettings)
-            read -r input
-            json_load "$input" >/dev/null 2>&1 || { settings_error invalid; exit; }
-            json_get_type expected_type expected
-            if [ -n "$expected_type" ]; then
-                [ "$expected_type" = string ] || { settings_error invalid; exit; }
-                json_get_var expected expected
-                settings_parse "$expected" || { settings_error invalid; exit; }
-                expected_json=$(settings_json)
-                [ -f "$fs_settings_dir/pending.json" ] || { settings_error busy; exit; }
-            fi
-            [ -f "$fs_settings_dir/pending.json" ] || { printf '{"success":true,"acceleration":"unchanged","monitor":"unchanged"}'; exit; }
             chmod 700 "$fs_settings_dir" || { settings_error storage; exit; }
-            input=$(cat "$fs_settings_dir/pending.json") || { settings_error storage; exit; }
-            settings_parse "$input" || { settings_error invalid; exit; }
-            # Match the browser's verified save under this same operation lock.
-            [ -z "$expected_type" ] || [ "$(settings_json)" = "$expected_json" ] || { settings_error busy; exit; }
             if [ "$settings_hardware:$settings_vlan:$settings_pppoe:$settings_ap" != '-1:-1:-1:-1' ]; then
                 result=$(printf '{"hardware":%s,"vlan":%s,"pppoe":%s,"ap":%s}\n' "$settings_hardware" "$settings_vlan" "$settings_pppoe" "$settings_ap" | set_acceleration)
                 json_load "$result"; json_get_var value success

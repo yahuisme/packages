@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from test_fan import ROOT
+from test_fan import ROOT, private_script
 
 @unittest.skipUnless(os.environ.get('REAL_UCI'), 'set REAL_UCI to an isolated CLI binary')
 class RealTools(unittest.TestCase):
@@ -22,8 +22,10 @@ exec "$REAL_UCI" -c "$TESTDIR/config" -C "$TESTDIR/override" -t "$TESTDIR/delta"
 '''
   (self.d/'bin/uci').write_text(wrapper); (self.d/'bin/uci').chmod(0o755)
   self.env=dict(os.environ,TESTDIR=str(self.d),PATH=str(self.d/'bin')+':'+os.environ['PATH'])
-  source=(ROOT/'root/usr/libexec/rpcd/luci.fan').read_text()
-  self.rpcfile=self.d/'rpc'; self.rpcfile.write_text(source.replace('/sys/',str(self.d)+'/sys/'))
+  wrapper=self.d/'bin/ucode'
+  wrapper.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TESTDIR/queries"\nexec "'+shutil.which('ucode')+'" "$@"\n')
+  wrapper.chmod(0o755)
+  self.rpcfile=self.d/'rpc'; self.rpcfile.write_text(private_script('root/usr/libexec/rpcd/luci.fan',self.d))
  def uci(self,*args):
   return subprocess.run([str(self.d/'bin/uci'),*args],env=self.env,text=True,capture_output=True)
  def call(self,method,payload):
@@ -59,6 +61,7 @@ exec "$REAL_UCI" -c "$TESTDIR/config" -C "$TESTDIR/override" -t "$TESTDIR/delta"
    (['delete','fan.settings'],['unknown','unknown',None])]:
    with self.subTest(command=command):
     self.assertEqual(self.uci(*command).returncode,0)
+    self.assertEqual(self.uci('commit','fan').returncode,0)
     log=self.d/'queries'; log.write_text('')
     result=self.call('getStatus',{})
     self.assertEqual(result.returncode,0,result.stderr)
@@ -80,6 +83,7 @@ exec "$REAL_UCI" -c "$TESTDIR/config" -C "$TESTDIR/override" -t "$TESTDIR/delta"
   for command,expected in cases:
    with self.subTest(command=command):
     self.assertEqual(self.uci(*command).returncode,0)
+    self.assertEqual(self.uci('commit','fan').returncode,0)
     before=self.uci('export','fan').stdout
     result=self.call('getStatus',{})
     self.assertEqual(result.returncode,0,result.stderr)
@@ -87,6 +91,7 @@ exec "$REAL_UCI" -c "$TESTDIR/config" -C "$TESTDIR/override" -t "$TESTDIR/delta"
     self.assertEqual(self.uci('export','fan').stdout,before)
   for value,expected in [('0',0),('255\n',255),('255\n0',None),('08',None),('-1',None),('256',None)]:
    self.assertEqual(self.uci('set','fan.settings.manual_pwm='+value).returncode,0)
+   self.assertEqual(self.uci('commit','fan').returncode,0)
    self.assertEqual(json.loads(self.call('getStatus',{}).stdout)['uci_manual_pwm'],expected)
 
  def test_init_with_real_uci_and_real_file_writes(self):
@@ -95,7 +100,7 @@ exec "$REAL_UCI" -c "$TESTDIR/config" -C "$TESTDIR/override" -t "$TESTDIR/delta"
   for i in range(1,6):
    (hw/f'pwm1_auto_point{i}_temp').write_text('0\n')
    if i<5: (hw/f'pwm1_auto_point{i}_pwm').write_text('0\n')
-  script=self.d/'init'; script.write_text((ROOT/'root/etc/init.d/fan').read_text().replace('/sys/',str(self.d)+'/sys/'))
+  script=self.d/'init'; script.write_text(private_script('root/etc/init.d/fan',self.d))
   def run(): return subprocess.run(['busybox','ash','-c',f'. {script}; logger() {{ :; }}; apply_settings'],env=self.env,text=True,capture_output=True)
   r=run(); self.assertEqual(r.returncode,0,r.stderr)
   self.assertEqual((hw/'pwm1_enable').read_text(),'2\n')
@@ -118,9 +123,18 @@ exec "$REAL_UCI" -c "$TESTDIR/config" -C "$TESTDIR/override" -t "$TESTDIR/delta"
     self.assertEqual((self.d/'config/fan').read_bytes(),config)
     self.assertEqual(self.uci('changes','fan').stdout,'')
   before={p.name:p.read_text() for p in hw.iterdir()}
-  self.uci('set','fan.custom.point5_pwm=254'); r=run()
+  self.assertEqual(self.uci('set','fan.settings.mode=manual').returncode,0)
+  log=self.d/'queries'; log.write_text('')
+  self.assertEqual(run().returncode,0)
+  self.assertEqual({p.name:p.read_text() for p in hw.iterdir()},before)
+  self.assertEqual(len(log.read_text().splitlines()),1)
+  self.assertEqual(json.loads(self.call('getStatus',{}).stdout)['uci_mode'],'auto')
+  self.assertTrue(self.uci('changes','fan').stdout)
+  self.assertEqual(self.uci('revert','fan').returncode,0)
+  self.uci('set','fan.custom.point5_pwm=254'); self.assertEqual(self.uci('commit','fan').returncode,0); r=run()
   self.assertNotEqual(r.returncode,0); self.assertEqual({p.name:p.read_text() for p in hw.iterdir()},before)
   self.assertEqual(self.uci('set','fan.settings.mode=manual').returncode,0)
+  self.assertEqual(self.uci('commit','fan').returncode,0)
   r=run(); self.assertEqual(r.returncode,0,r.stderr)
   self.assertEqual(int((hw/'pwm1').read_text()),143)
   self.assertEqual(int((hw/'pwm1_enable').read_text()),1)

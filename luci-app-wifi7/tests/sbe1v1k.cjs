@@ -53,6 +53,35 @@ function reply(object, method, p) {
 }
 const opts = (h, id, key) => Array.from(h.field(id,key).options, o => o.value);
 (async () => {
+ const unknown = await boot({config,firmware:{code:1},reply:(o,m,p)=>m==='getBoardJSON'?[6]:reply(o,m,p)});
+ try {
+  await unknown.tab(1);
+  assert.doesNotMatch(unknown.node.textContent,/MT76|Background Radar/);
+  assert(unknown.save.disabled && unknown.field('low','country').disabled && unknown.field('mid','channel').disabled);
+  unknown.field('low','country').value='CA'; unknown.save.disabled=false; unknown.save.click();
+  await unknown.tab(2);
+  assert(unknown.q('[data-mlo-action="apply"]').disabled && unknown.q('[data-mlo-action="reset"]').disabled);
+  assert.deepEqual(unknown.writes(),[]);
+ } finally { unknown.w.close(); }
+ let ready=false;
+ const retry=await boot({config,firmware,reply:(o,m,p)=>m==='freqlist' && !ready && p.device!=='mid'
+  ? (p.device==='low'?[0,{results:[]}]:[6]) : reply(o,m,p)});
+ try {
+  await retry.tab(1);
+  assert.deepEqual(opts(retry,'high','channel'),['auto','37']);
+  const before=retry.calls.length;
+  ready=true;
+  retry.field('mid','power').value='19'; await retry.clickSave();
+  assert.deepEqual(opts(retry,'high','channel'),['auto','1','37']);
+  retry.field('high','enabled').checked=true; await retry.clickSave();
+  retry.field('mid','power').value='20'; await retry.clickSave();
+  assert.deepEqual(retry.calls.slice(before).filter(c=>c.method==='freqlist').map(c=>c.params.device),['high','low','high']);
+ } finally { retry.w.close(); }
+ const identified = await boot({firmware:{code:0},reply:(o,m)=>m==='getBoardJSON'?[0,{model:{id:'w1700k'}}]:undefined});
+ try {
+  assert.match(identified.q('.wifi7-info-label').textContent,/MT76/);
+  assert(!identified.field('radio1','radar').disabled && !identified.save.disabled);
+ } finally { identified.w.close(); }
  const w = await boot();
  try {
   assert.match(w.node.textContent,/MT76 Firmware/);
@@ -97,12 +126,12 @@ const opts = (h, id, key) => Array.from(h.field(id,key).options, o => o.value);
   assert(h.field('high','channel').disabled && h.field('mid','channel').disabled);
   await h.clickSave();
   assert.equal(h.db().committed.low.country,'CA');
-  assert.equal(h.calls.filter(c=>c.method==='freqlist').length,6,'refresh all bands on shared regulatory change');
+  assert.equal(h.calls.filter(c=>c.method==='freqlist').length,7,'refresh enabled radio then all bands on shared regulatory change');
   assert.deepEqual(opts(h,'mid','channel'),['auto','36','40']);
   await h.tab(2);
   const beforeMlo=h.calls.length; await h.poll();
   assert.deepEqual(h.calls.slice(beforeMlo).map(c=>c.params.command||c.method),
-   ['getWirelessDevices','/usr/libexec/wifi7-status-summary'],'ath12k requires real link evidence, not per-radio info');
+   ['getWirelessDevices','/usr/libexec/wifi7-status-links'],'ath12k requires real link evidence, not per-radio info');
   assert.match(h.q('.mlo-overview').textContent,/Multi/);
   assert.match(h.q('.mlo-summary').textContent,/shared/);
   raw = '@@ devices 1\n';
