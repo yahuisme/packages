@@ -164,6 +164,7 @@ class CoreUpdate(unittest.TestCase):
                     if path == 'sing-box/releases/latest':
                         return {'tag_name': 'v1.14.4', 'draft': False, 'prerelease': False}
                     if '/commits/' in path:
+                        self.assertTrue(path.endswith('?per_page=1'), path)
                         return {'sha': 'a' * 40, 'commit': {'committer': {'date': '2024-02-03T04:05:06Z'}}}
                     if '/contents/' in path:
                         return {'sha': updater.blob(data)}

@@ -139,10 +139,10 @@ try {
 
     def test_non_yaml_input_avoids_per_line_yaml_scanning(self):
         updater = (BASE / 'update_subscriptions.uc').read_text()
-        parser = updater[updater.index('function yaml_split_flow'):updater.index('function connection_key')]
+        parser = updater[updater.index('function yaml_separator'):updater.index('function connection_key')]
         parser = parser.replace('function yaml_strip_comment(text) {', 'function yaml_strip_comment(text) { scans++;')
         raw = '\n'.join(f'trojan://secret@example.com:443#Node{i}' for i in range(128))
-        yaml = 'mode: rule\r\n  proxies: # header\r\n    - name: kept\r\n'
+        yaml = '  mode: rule\r\n  proxies: # header\r\n    - name: kept\r\n'
         inputs = [raw, base64.b64encode(raw.encode()).decode(), yaml]
         source = PREAMBLE + 'let scans = 0;\n' + parser + '\nlet results = []; for (let text in ' + json.dumps(inputs) + ''') {
  scans = 0; let nodes = parse_mihomo_yaml(text); push(results, {nodes, scans});

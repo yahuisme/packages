@@ -127,7 +127,7 @@ function filter_check(name) {
 				continue;
 			}
 		}
-		if (match(name, pattern))
+		if (!ret && match(name, pattern))
 			ret = true;
 	}
 	if (filter_mode === 'whitelist')
@@ -1369,47 +1369,11 @@ function parse_uri(uri) {
 	return config;
 }
 
-function yaml_split_flow(text) {
-	let parts = [], start = 0, depth = 0, quote = null;
-	for (let i = 0; i < length(text); i++) {
-		const ch = substr(text, i, 1);
-		if (quote) {
-			if (quote === '"' && ch === '\\') i++;
-			else if (ch === quote) quote = null;
-			continue;
-		}
-		if (ch === "'" || ch === '"') quote = ch;
-		else if (ch === '{' || ch === '[') depth++;
-		else if (ch === '}' || ch === ']') depth--;
-		else if (ch === ',' && depth === 0) {
-			push(parts, trim(substr(text, start, i - start)));
-			start = i + 1;
-		}
-	}
-	push(parts, trim(substr(text, start)));
-	return parts;
-}
-
-function yaml_colon(text) {
-	let depth = 0, quote = null;
-	for (let i = 0; i < length(text); i++) {
-		const ch = substr(text, i, 1);
-		if (quote) {
-			if (quote === '"' && ch === '\\') i++;
-			else if (ch === quote) quote = null;
-			continue;
-		}
-		if (ch === "'" || ch === '"') quote = ch;
-		else if (ch === '{' || ch === '[') depth++;
-		else if (ch === '}' || ch === ']') depth--;
-		else if (ch === ':' && depth === 0) return i;
-	}
-	return -1;
-}
-
-function yaml_strip_comment(text) {
-	let quote = null;
-	for (let i = 0; i < length(text); i++) {
+// Scan only structural separators. A quote inside a plain scalar (don't)
+// is literal, while doubled single quotes escape one another in YAML.
+function yaml_separator(text, delimiter, start) {
+	let depth = 0, quote = null, at_start = true;
+	for (let i = start; i < length(text); i++) {
 		const ch = substr(text, i, 1);
 		if (quote) {
 			if (quote === '"' && ch === '\\') i++;
@@ -1417,25 +1381,44 @@ function yaml_strip_comment(text) {
 				if (quote === "'" && substr(text, i + 1, 1) === "'") i++;
 				else quote = null;
 			}
-		} else if ((ch === '"' || ch === "'") &&
-		           (i === 0 || substr(text, i - 1, 1) in [' ', '\t', ':', '[', '{', ','])) {
-			quote = ch;
-		} else if (ch === '#' && (i === 0 || match(substr(text, i - 1, 1), /\s/))) {
-			return trim(substr(text, 0, i));
+			continue;
 		}
+		if (ch === ' ' || ch === '	') continue;
+		if (ch === delimiter && (ch === '#' ? (!i || substr(text, i - 1, 1) in [' ', '	']) : !depth))
+			return i;
+		if (at_start && ch in ['"', "'"]) quote = ch;
+		else if (ch === '{' || ch === '[') depth++;
+		else if (ch === '}' || ch === ']') depth--;
+		at_start = ch === ':' || ch === '[' || ch === '{' || ch === ',' || (!i && ch === '-');
 	}
-	return trim(text);
+	return -1;
+}
+
+function yaml_split_flow(text) {
+	let parts = [], start = 0, end;
+	while ((end = yaml_separator(text, ',', start)) >= 0) {
+		push(parts, trim(substr(text, start, end - start)));
+		start = end + 1;
+	}
+	push(parts, trim(substr(text, start)));
+	return parts;
+}
+
+function yaml_strip_comment(text) {
+	if (index(text, '#') < 0) return text;
+	const end = yaml_separator(text, '#', 0);
+	return end < 0 ? text : trim(substr(text, 0, end));
 }
 
 function yaml_scalar(text) {
-	text = yaml_strip_comment(trim(text));
+	text = trim(text);
 	if (!text || match(text, /^[&*!|>]/)) return text ? null : {};
 	if (substr(text, 0, 1) === '{' && substr(text, -1) === '}') {
 		let object = {};
 		const body = trim(substr(text, 1, length(text) - 2));
 		if (!body) return object;
 		for (let pair in yaml_split_flow(body)) {
-			const colon = yaml_colon(pair);
+			const colon = yaml_separator(pair, ':', 0);
 			if (colon < 1) return null;
 			let key = yaml_scalar(substr(pair, 0, colon));
 			let value = yaml_scalar(substr(pair, colon + 1));
@@ -1475,12 +1458,22 @@ function parse_mihomo_yaml(text) {
 	if (type(text) !== 'string' || index(text, 'proxies:') < 0)
 		return null;
 
-	let proxies = [], current = null, stack = [], proxies_indent = null, proxy_item_indent = null, pending = false;
+	let proxies = [], current = null, stack = [], root_indent = null, found = false;
+	let proxy_item_indent = null, pending = false, after_scalar = false;
 	for (let raw in split(replace(text, /\r/g, ''), '\n')) {
-		if (!trim(raw) || match(trim(raw), /^#/)) continue;
-		let indent = length(match(raw, /^ */)[0]), line = yaml_strip_comment(trim(raw));
-		if (proxies_indent === null) {
-			if (line === 'proxies:') proxies_indent = indent;
+		let line = trim(raw);
+		if (!line || substr(line, 0, 1) === '#') continue;
+		let indent = length(match(raw, /^ */)[0]);
+		if (after_scalar) {
+			// A root scalar (e.g. port: 7890) cannot own indented node fields.
+			if (indent !== root_indent || match(line, /^-(\s|$)/)) return null;
+			break;
+		}
+		line = yaml_strip_comment(line);
+		if (!found) {
+			if (line === '---' || match(line, /^%YAML /)) continue;
+			if (root_indent === null) root_indent = indent;
+			found = indent === root_indent && line === 'proxies:';
 			continue;
 		}
 		// A bare dash starts a mapping on the next indented line. Never
@@ -1492,7 +1485,19 @@ function parse_mihomo_yaml(text) {
 			line = '- ' + line;
 		}
 		const item = match(line, /^-(\s|$)/);
-		if (indent < proxies_indent || (indent === proxies_indent && !item)) break;
+		if (indent === root_indent && !item) {
+			if (line === '...') break;
+			// An unmarked proxy must not truncate an indentationless list.
+			const sep = yaml_separator(line, ':', 0);
+			if (sep < 1 || !match(substr(line, sep), /^:(\s|$)/)) return null;
+			const section = yaml_scalar(substr(line, 0, sep));
+			if (type(section) !== 'string' || section in ['name', 'type', 'server', 'proxies']) return null;
+			if (sep + 1 === length(line)) break;
+			after_scalar = true;
+			continue;
+		}
+		if (indent < root_indent || (!item && (!current || indent <= proxy_item_indent)))
+			return null;
 		if (item && current && proxy_item_indent !== null && indent > proxy_item_indent) {
 			while (length(stack) && indent <= stack[-1].indent) pop(stack);
 			if (!length(stack)) return null;
@@ -1522,14 +1527,13 @@ function parse_mihomo_yaml(text) {
 			stack = [{ indent: indent, object: current }];
 			line = value;
 		}
-		if (!current) continue;
-		const colon = yaml_colon(line);
+		const colon = yaml_separator(line, ':', 0);
 		if (colon < 1) return null;
 		while (length(stack) && indent <= stack[-1].indent) pop(stack);
 		const parent = length(stack) ? stack[-1].object : current;
 		const key = yaml_scalar(substr(line, 0, colon));
 		const value_text = trim(substr(line, colon + 1));
-		if (type(key) !== 'string' || match(value_text, /^[&*!|>]/)) return null;
+		if (type(key) !== 'string' || key in parent || match(value_text, /^[&*!|>]/)) return null;
 		if (!value_text) {
 			parent[key] = {};
 			push(stack, { indent, object: parent[key], parent, key });
@@ -1541,7 +1545,7 @@ function parse_mihomo_yaml(text) {
 	}
 	if (pending) return null;
 	for (let proxy in proxies) proxy.nodetype = 'mihomo';
-	if (proxies_indent !== null && !length(proxies))
+	if (found && !length(proxies))
 		log('Unsupported Mihomo YAML: no supported proxy mapping was found.');
 	return length(proxies) ? proxies : null;
 }

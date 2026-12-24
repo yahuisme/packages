@@ -211,6 +211,21 @@ const w = j.window;
    'native Save repairs an incorrect persisted fixed endpoint');
   assert.equal(values.custom.point5_pwm,'255');
   mods.uci.set=originalSet;
+  for (const section of ['custom','settings']) {
+   const original = values[section]['.type'];
+   values[section]['.type']='legacy';
+   mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
+   const before=uciSnapshot();
+   await assert.rejects(map.save(null,true),/missing|invalid/i,section);
+   assert.equal(uciSnapshot(),before,'wrong section type must not stage edits');
+   if (section==='custom') {
+    map.lookupOption('curve_preset','settings')[0].getUIElement('settings').setValue('balanced');
+    await map.parse();
+    assert.equal(mods.uci.get('fan','settings','curve_preset'),'balanced');
+   }
+   values[section]['.type']=original;
+  }
+  mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
   mods.uci.remove('fan','settings');
   await map.reset();
   assert(!node.querySelector('[data-section-id="settings"]'));

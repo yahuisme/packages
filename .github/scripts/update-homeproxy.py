@@ -48,7 +48,7 @@ def blob(data):
 
 
 def version_metadata(repo, branch):
-    meta = api(f'{repo}/commits/{branch}')
+    meta = api(f'{repo}/commits/{branch}?per_page=1')
     sha, date = meta['sha'], meta['commit']['committer']['date']
     if not re.fullmatch('[0-9a-f]{40}', sha):
         raise ValueError('Invalid commit')

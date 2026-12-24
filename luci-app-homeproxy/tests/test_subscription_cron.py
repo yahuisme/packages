@@ -89,6 +89,28 @@ config_get() { eval "$1=\"\${SCHEDULE:-0 */6 * * *}\""; }
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.table.read_text(), OTHER + JOB)
 
+    def test_no_staging_for_absent_disabled_or_unchanged_private_table(self):
+        self.table.unlink()
+        guard = 'mktemp() { return 1; }; chmod() { return 1; }; '
+        self.assertEqual(self.run_cron(guard + "configure_subscription_cron 0 ''").returncode, 0)
+        self.assertFalse(self.table.exists())
+        self.assertFalse(self.notice.exists())
+        self.table.write_text(OTHER + JOB)
+        self.table.chmod(0o600)
+        pending = self.root / '.homeproxy-notify-pending'
+        pending.touch()
+        self.assertEqual(self.run_cron(guard + "configure_subscription_cron 1 '0 */6 * * *'").returncode, 0)
+        self.assertEqual(self.notice.read_text(), 'root\n')
+        self.assertFalse(pending.exists())
+
+    def test_duplicate_or_unterminated_job_still_gets_repaired(self):
+        for content in (JOB + OTHER + JOB, OTHER + JOB.rstrip()):
+            self.table.write_text(content)
+            self.table.chmod(0o600)
+            result = self.run_cron("configure_subscription_cron 1 '0 */6 * * *'")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.table.read_text(), OTHER + JOB)
+
     def test_unchanged_does_not_notify(self):
         self.table.write_text(OTHER + JOB)
         result = self.run_cron("configure_subscription_cron 1 '0 */6 * * *'")

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { boot } = require('./integration.cjs');
 const tick = () => new Promise(r => setTimeout(r, 10));
 async function until(f) { for (let i = 0; i < 500 && !f(); i++) await tick(); assert(f()); }
-(async () => {
+async function exercise(lostReply) {
  const h = await boot();
  try {
   const post = h.mods.request.post;
@@ -30,7 +30,10 @@ async function until(f) { for (let i = 0; i < 500 && !f(); i++) await tick(); as
   const rpc = h.mods.request.post;
   h.mods.request.post = async (url, req) => {
    const [, obj, method, params] = req.params;
-   if (obj === 'uci' && method === 'revert') reverted++;
+   if (obj === 'uci' && method === 'revert') {
+    reverted++;
+    if (lostReply) { await rpc(url, req); throw new Error('fixture lost reply'); }
+   }
    if (reverted && obj === 'uci' && method === 'get' && params.config === 'wireless') {
     failedRead++;
     throw new Error('fixture readback failure');
@@ -39,15 +42,19 @@ async function until(f) { for (let i = 0; i < 500 && !f(); i++) await tick(); as
   };
   h.field('radio0', 'power').value = '25';
   const reset = h.q('[data-mlo-action="reset"]');
-  reset.click(); await until(() => failedRead && h.notifications.at(-1).type !== 'info');
+  h.db().staged.radio0.txpower = '23';
+  reset.click(); await until(() => reverted && h.notifications.at(-1).type !== 'info');
+  assert.equal(h.db().staged.radio0.txpower, undefined);
+  assert.equal(!!failedRead, !lostReply);
   assert.equal(reverted, 1);
-  assert.equal(h.mods.uci.state.values.wireless, undefined, 'native cache was invalidated');
+  if (!lostReply) assert.equal(h.mods.uci.state.values.wireless, undefined, 'native cache was invalidated');
   assert(h.save.disabled && h.q('[data-mlo-action="apply"]').disabled && reset.disabled,
-   'a confirmed revert without a baseline must block both stale Apply and repeat Reset');
+   'an uncertain revert or missing baseline must block stale Apply and repeat Reset');
   assert.match(h.notifications.at(-1).text, /Reload this page/);
   const before = h.writes().length;
   for (const button of [h.save, reset, h.q('[data-mlo-action="apply"]')]) button.dispatchEvent(new h.w.Event('click'));
   await tick(); assert.equal(h.writes().length, before); assert.equal(reverted, 1);
-  console.log('PASS confirmed Reset with failed readback blocks stale writes');
+  console.log('PASS Reset blocks stale writes after', lostReply ? 'lost reply' : 'failed readback');
  } finally { h.w.close(); }
-})().catch(e => { console.error(e); process.exitCode = 1; });
+}
+exercise(false).then(() => exercise(true)).catch(e => { console.error(e); process.exitCode = 1; });

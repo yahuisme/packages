@@ -96,6 +96,27 @@ fs.writeFileSync(hardware,'0');await remount();
  laterProbe.value='with-pending.example';laterProbe.dispatchEvent(new w.Event('input'));
  await mods.app.handleSaveApply();assert.equal(fs.readFileSync(hardware,'utf8'),'0');
  assert.equal((await mods.app.load())[0].monitor.target,'with-pending.example');
+ // Another session publishes after this page read either null or a prior record.
+ for(const applying of [false,true]) {
+  const old=(await mods.app.load())[0].pending;
+  assert.equal(!!old,applying);
+  edit('hardware',true);
+  const other={hardware:-1,vlan:-1,pppoe:-1,ap:-1,target:applying?'second.example':'first.example',enabled:1};
+  const response=require('child_process').execFileSync(process.env.MONITOR_BUSYBOX,
+   ['ash',process.env.MONITOR_RPC,'call','saveSettings'],{input:JSON.stringify(other),env:{...process.env,PATH:process.env.MONITOR_PATH}});
+  assert(JSON.parse(response).success);
+  const start=calls.length;
+  if(applying)await mods.app.handleSaveApply();else await mods.app.handleSave();
+  assert.deepEqual(calls.slice(start),['saveSettings'],'conflicting Save must stop before readback or Apply');
+  assert(control('hardware').disabled);
+  const retry=notification.querySelector('button');assert(retry);
+  await mods.app.handleSave();await mods.app.handleSaveApply();await mods.app.handleReset();
+  assert.equal(calls.length,start+1,'no stale replay');
+  retry.click();await settle();await settle();
+  assert.deepEqual(calls.slice(start+1),['getSettings','getAcceleration']);
+  assert.equal(laterProbe.value,other.target);assert(!control('hardware').disabled);
+  assert.deepEqual({...((await mods.app.load())[0].pending)},other);
+ }
  console.log('PASS real UCI + native LuCI VLAN/AP intent, probe-only drift isolation, explicit/saved hardware, retry and readonly');w.close();
 })().catch(e=>{console.error(e);w.close();process.exitCode=1});`;
 const m=new Module(file,module);m.filename=file;m.paths=Module._nodeModulePaths(__dirname);m._compile(src,file);

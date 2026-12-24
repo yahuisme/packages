@@ -58,7 +58,7 @@ settings_result() {
 }
 settings_checkpoint_error() { success=false; storage_error=storage; settings_result; }
 settings_rpc() (
-    local input result value expected expected_json expected_type acceleration=unchanged monitor=unchanged success=true acceleration_error= monitor_error= storage_error=
+    local input result value expected expected_json= expected_type acceleration=unchanged monitor=unchanged success=true acceleration_error= monitor_error= storage_error=
     umask 077
     if [ "$1" = getSettings ]; then
         local pending=null error=
@@ -87,12 +87,17 @@ settings_rpc() (
     if [ -n "$expected_type" ]; then
         [ "$expected_type" = string ] || { settings_error invalid; exit; }
         json_get_var expected expected
-        settings_parse "$expected" || { settings_error invalid; exit; }
-        expected_json=$(settings_json)
-        [ -f "$fs_settings_dir/pending.json" ] || { settings_error busy; exit; }
+        # Save distinguishes a reviewed absence from a legacy, unconditional write.
+        if [ "$1:$expected" = saveSettings:null ]; then
+            [ ! -e "$fs_settings_dir/pending.json" ] || { settings_error busy; exit; }
+        else
+            settings_parse "$expected" || { settings_error invalid; exit; }
+            expected_json=$(settings_json) || { settings_error invalid; exit; }
+            [ -f "$fs_settings_dir/pending.json" ] || { settings_error busy; exit; }
+        fi
     fi
     # Both replacing a reviewed record and applying it require the same lock.
-    if [ "$1" = applySettings ] || [ -n "$expected_type" ]; then
+    if [ "$1" = applySettings ] || [ -n "$expected_json" ]; then
         [ -f "$fs_settings_dir/pending.json" ] || { printf '{"success":true,"acceleration":"unchanged","monitor":"unchanged"}'; exit; }
         value=$(cat "$fs_settings_dir/pending.json") || { settings_error storage; exit; }
         settings_parse "$value" || { settings_error invalid; exit; }
@@ -100,7 +105,7 @@ settings_rpc() (
     fi
     case "$1" in
         saveSettings)
-            if [ -n "$expected_type" ]; then
+            if [ -n "$expected_json" ]; then
                 json_load "$input" >/dev/null 2>&1 || { settings_error invalid; exit; }
             fi
             settings_fields saveSettings || { settings_error invalid; exit; }

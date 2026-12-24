@@ -50,6 +50,32 @@ $1
 EOF
     [ "$quoted" = 0 ]
 }
+# Read committed options only. A successful start lookup returns the validated
+# daemon target, or an empty string for explicit off (no target required).
+fs_monitor_config() (
+    local committed section options target=$fs_default_target enabled=1
+    umask 077
+    committed=$(mktemp -d /tmp/flowsense-committed.XXXXXX) || return 1
+    trap 'rm -rf "$committed"' EXIT
+    trap 'exit 1' HUP INT TERM
+    section=$(uci -c /etc/config -C "$committed" -t "$committed" -q show npu-monitor.@jitter[0]) || return 1
+    options=$(fs_uci_options "$section") || return 1
+    # Only a confirmed absent option inherits the default.
+    case " $options" in *' enabled '*)
+        enabled=$(uci -c /etc/config -C "$committed" -t "$committed" -q get npu-monitor.@jitter[0].enabled) || return 1;;
+    esac
+    case "$enabled" in 0) [ "$1" != start ] || return 0;; 1) :;; *) return 1;; esac
+    case " $options" in *' target '*)
+        target=$(uci -c /etc/config -C "$committed" -t "$committed" -q get npu-monitor.@jitter[0].target) || return 1;;
+    esac
+    fs_target "$target" || return 1
+    if [ "$1" = start ]; then
+        printf '%s' "$target"
+    else
+        [ "$enabled" = 1 ] && enabled=true || enabled=false
+        printf '{"enabled":%s,"target":"%s"}' "$enabled" "$target"
+    fi
+)
 fs_read() {
     local value
     read -r value < "$1" 2>/dev/null || { printf null; return; }

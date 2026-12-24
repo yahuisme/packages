@@ -300,6 +300,7 @@ return baseclass.extend({
 			});
 		}
 		function runAction(reset) {
+			let reverted = false;
 			lockActions();
 			if (stagingLocked() || operation.hasUnfinishedAdd() || !actionRoot.isConnected) return;
 			if (operation.refreshApplied ? reset : !window.confirm(reset
@@ -309,12 +310,10 @@ return baseclass.extend({
 			return Promise.resolve().then(function() {
 				if (operation.refreshApplied) return operation.refreshApplied();
 				if (reset) return revertWireless('wireless').then(function() {
-					// After revert, stale controls must not write against an unloaded map.
-					return reloadConfiguration(operation.wirelessReverted).then(function() {
-						ui.addNotification(null, E('p', {}, _('Wireless changes reset; radio drafts were discarded.')), 'info');
-					}, function(error) {
-						stagingNeedsReview(null, _('Failed to update configuration: %s').format(telemetry.errorText(error)) + ' ' + _('Reload this page and review pending changes before applying.'));
-					});
+					reverted = true;
+					return reloadConfiguration(operation.wirelessReverted);
+				}).then(function() {
+					ui.addNotification(null, E('p', {}, _('Wireless changes reset; radio drafts were discarded.')), 'info');
 				});
 				return map.save().then(function() { return uci.apply(); }).then(function() {
 					operation.refreshApplied = function() {
@@ -326,7 +325,10 @@ return baseclass.extend({
 					return operation.refreshApplied();
 				});
 			}).catch(function(error) {
-				if (operation.refreshApplied)
+				// Only a definite rejection permits retry. A lost reply may hide a completed revert.
+				if (reset && (reverted || ![1, 2, 3, 4, 6, 8].includes(telemetry.ubusCode(error))))
+					stagingNeedsReview(null, _('Failed to update configuration: %s').format(telemetry.errorText(error)) + ' ' + _('Reload this page and review pending changes before applying.'));
+				else if (operation.refreshApplied)
 					ui.addNotification(null, E('p', {}, [_('Configuration applied, but runtime status refresh failed. %s').format(telemetry.errorText(error))]), 'warning');
 				else
 					ui.addNotification(null, E('p', {}, [ (reset ? _('Failed to update configuration: %s') : _('Failed to apply configuration: %s')).format(telemetry.errorText(error)) ]), 'error');

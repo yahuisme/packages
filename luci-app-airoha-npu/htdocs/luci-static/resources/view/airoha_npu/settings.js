@@ -7,7 +7,7 @@
 var getStatus = rpc.declare({ object: 'luci.airoha_npu', method: 'getStatus', expect: { '': {} }, reject: true });
 var getCpuInfo = rpc.declare({ object: 'luci.airoha_npu', method: 'getCpuInfo', expect: { '': {} }, reject: true });
 var getSettings = rpc.declare({ object: 'luci.airoha_npu', method: 'getSettings', expect: { '': {} }, reject: true });
-var saveSettings = rpc.declare({ object: 'luci.airoha_npu', method: 'saveSettings', params: ['governor', 'freq'], expect: { '': {} }, reject: true });
+var saveSettings = rpc.declare({ object: 'luci.airoha_npu', method: 'saveSettings', params: ['governor', 'freq', 'expected'], expect: { '': {} }, reject: true });
 var applySettings = rpc.declare({ object: 'luci.airoha_npu', method: 'applySettings', params: ['expected'], expect: { '': {} }, reject: true });
 
 var settingsCSS = '\
@@ -217,9 +217,9 @@ return view.extend({
 				failureMessage = message(code);
 				throw new Error(failureMessage);
 			}
-			function checkWrite(result, isApply) {
-				// A busy Apply may mean another session replaced the verified pair.
-				if (isApply && result && result.error === 'busy') fail('busy');
+			function checkWrite(result) {
+				// Either write can conflict with a newer pending pair. Refresh before retry.
+				if (result && result.error === 'busy') fail('busy');
 				if (result && typeof result.error === 'string' && result.error &&
 				    result.error !== 'rollback_failed' && result.result !== 'ok') needsRefresh = false;
 				if (!result || result.result !== 'ok') fail(result && result.error);
@@ -229,7 +229,7 @@ return view.extend({
 				if (!supported(desired))
 					fail('invalid');
 				needsRefresh = true;
-				return saveSettings(desired.governor, desired.freq);
+				return saveSettings(desired.governor, desired.freq, JSON.stringify(saved.pending ?? null));
 			}).then(checkWrite).then(getSettings).then(function(result) {
 				if (!result || result.result !== 'ok') {
 					failureMessage = readError(result);
@@ -250,7 +250,7 @@ return view.extend({
 				if (!L.hasViewPermission()) fail('unavailable');
 				needsRefresh = true;
 				return applySettings(JSON.stringify(desired)).then(function(result) {
-					checkWrite(result, true);
+					checkWrite(result);
 					if (!m.root.isConnected) return;
 					// The backend already verified both writes. A later status read
 					// cannot turn that confirmed Apply into a failed transaction.

@@ -81,8 +81,8 @@ acc_hardware() {
                     text=$(nft list flowtable "$family" "$table" "$name" 2>/dev/null) || { printf null; return; }
                     value=$(printf '%s\n' "$text" | awk '
                         /^[ \t]*flags[ \t]+/ { gsub(/[,;]/," "); for(i=2;i<=NF;i++) if($i=="offload") found=1 }
-                        END { print found ? 1 : 0 }')
-                    [ "$value" != 1 ] || result=1
+                        END { print found ? 1 : 0 }') || { printf null; return; }
+                    case "$value" in 1) result=1;; 0) :;; *) printf null; return;; esac
                 fi
             fi
             json_select ..
@@ -130,6 +130,12 @@ acc_ap() {
         *) printf null;;
     esac
 }
+# Emit each runtime boolean inline, without a capturing shell per feature.
+acc_feature() {
+    printf '"%s":{"supported":%s,"enabled":' "$1" "$2"
+    boolean "$3"
+    printf '%s}' "$4"
+}
 get_acceleration() {
     local hw=null acc_config_snapshot acc_filtering_snapshot key path acc_bit support
     local hardware_config= vlan_config= pppoe_config= ap_config=
@@ -165,10 +171,11 @@ get_acceleration() {
         pppoe_config=',"configured":'$(boolean "$(acc_config filter-pppoe-tagged)")
         ap_config=',"configured":'$(boolean "$(acc_ap acc_config)")
     fi
-    printf '{"hardware":{"supported":%s,"enabled":%s%s},' "$hw" "$(boolean "$(acc_hardware)")" "$hardware_config"
-    printf '"vlan":{"supported":%s,"enabled":%s%s},' "$vlan_support" "$(boolean "$vlan")" "$vlan_config"
-    printf '"pppoe":{"supported":%s,"enabled":%s%s},' "$pppoe_support" "$(boolean "$pppoe")" "$pppoe_config"
-    printf '"ap":{"supported":%s,"enabled":%s%s}}' "$ap_support" "$(boolean "$ap")" "$ap_config"
+    printf '{'; acc_feature hardware "$hw" "$(acc_hardware)" "$hardware_config"
+    printf ','; acc_feature vlan "$vlan_support" "$vlan" "$vlan_config"
+    printf ','; acc_feature pppoe "$pppoe_support" "$pppoe" "$pppoe_config"
+    printf ','; acc_feature ap "$ap_support" "$ap" "$ap_config"
+    printf '}'
 }
 acc_error() { printf '{"success":false,"error":"%s"}' "$1"; }
 acc_put() { printf '%s\n' "$2" > "/proc/sys/net/bridge/bridge-nf-$1" && [ "$(acc_read "$1")" = "$2" ]; }

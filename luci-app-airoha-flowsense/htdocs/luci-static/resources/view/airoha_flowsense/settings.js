@@ -224,10 +224,10 @@ return view.extend({
 				// A lost reply cannot tell us whether staging was replaced.
 				settingsReady = false;
 				completed = null;
-				return saveSettings.apply(null, values.concat([desired.target, desired.enabled, pendingRecord ? JSON.stringify(pendingRecord) : undefined]));
+				return saveSettings.apply(null, values.concat([desired.target, desired.enabled, JSON.stringify(pendingRecord ?? null)]));
 			}).then(function(result) {
 				if (result && result.success === false) {
-					settingsReady = result.error !== 'busy' || !pendingRecord;
+					settingsReady = result.error !== 'busy';
 					completed = previousCompletion;
 					fail(settingsError(result.error));
 				}

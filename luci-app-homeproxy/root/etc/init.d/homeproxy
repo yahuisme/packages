@@ -667,24 +667,33 @@ filter_subscription_cron() {
 }
 
 update_subscription_crontab() {
-	local enabled="$1" schedule="$2" pending="$3" tmp listing
+	local enabled="$1" schedule="$2" pending="$3" tmp listing unchanged=0
 
 	if [ "$enabled" -eq 1 ] && ! validate_cron "$schedule"; then
 		log "Error: invalid client subscription update schedule."
 		enabled=0
 	fi
-	# In the common disabled case, inspect the existing table under lock
-	# without allocating a flash staging file. Only 1 means no match.
-	if [ "$enabled" -eq 0 ] && [ -f "$CRON_FILE" ]; then
-		grep -q "[[:space:]]${CRON_TAG}[[:space:]]*$" "$CRON_FILE" || {
-			[ "$?" -eq 1 ] || return 1
-			# Stock OpenWrt lacks stat. Only skip chmod on an exact 0600
-			# regular-file prefix; unknown formats still get corrected.
-			listing="$(LC_ALL=C ls -ld "$CRON_FILE")" || return 1
-			case "$listing" in '-rw------- '*) return 0 ;; esac
-			chmod 600 "$CRON_FILE"
-			return $?
-		}
+	# Only an absent disabled table or a canonical job may skip flash staging.
+	if [ -f "$CRON_FILE" ]; then
+		local count line
+		count=$(grep -c "[[:space:]]${CRON_TAG}[[:space:]]*$" "$CRON_FILE") || [ "$?" -eq 1 ] || return 1
+		case "$enabled:$count" in
+			0:0) unchanged=1 ;;
+			1:1)
+				# read also requires a newline; repair an unterminated last job.
+				tail -n 1 "$CRON_FILE" | {
+					IFS= read -r line && [ "$line" = "$schedule $HP_DIR/scripts/update_crond.sh $CRON_TAG" ]
+				} && unchanged=1 ;;
+		esac
+	elif [ "$enabled" -eq 0 ] && [ ! -e "$CRON_FILE" ] && [ ! -L "$CRON_FILE" ]; then
+		return 0
+	fi
+	if [ "$unchanged" -eq 1 ]; then
+		# Stock OpenWrt lacks stat. Repair all but an exact 0600 prefix.
+		listing="$(LC_ALL=C ls -ld "$CRON_FILE")" || return 1
+		case "$listing" in '-rw------- '*) return 0 ;; esac
+		chmod 600 "$CRON_FILE"
+		return $?
 	fi
 
 	# BusyBox crond skips dot-named files when scanning the crontab directory.

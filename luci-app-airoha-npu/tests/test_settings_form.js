@@ -49,7 +49,15 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    }
    if (rejectSave) return { error: 'write_failed' };
    if (spec.method === 'saveSettings' && holdSave) await holdSave;
-   if (spec.method === 'saveSettings') staged = { governor: args[0], freq: args[1] };
+   if (spec.method === 'saveSettings') {
+    if (spec.params.includes('expected')) {
+     assert.deepEqual([...spec.params], ['governor', 'freq', 'expected']);
+     const reviewed = JSON.parse(args[2]);
+     if (reviewed !== null ? reviewed.governor !== staged?.governor || reviewed.freq !== staged?.freq : staged !== null)
+      return {error:'busy'};
+    }
+    staged = { governor: args[0], freq: args[1] };
+   }
    if (spec.method === 'applySettings') { assert.deepEqual([...spec.params],['expected']); assert.deepEqual(JSON.parse(args[0]),staged,'native Apply transports its verified pair'); runtime.cpu_governor = staged.governor; runtime.cpu_max_freq = Number(staged.freq); }
    if (fault && fault.afterWrite && fault.method === spec.method) throw Error('response lost after write');
    assert(!spec.method.includes('Flow'), 'CPU settings must never query or manage flow offloading');
@@ -183,6 +191,23 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    const frequency = map.lookupOption('frequency', 'cpu')[0];
    const writes = () => calls.filter(c => /^(save|apply)/.test(c[0])).length;
    const turn = () => new Promise(resolve => setImmediate(resolve));
+   // Interleave another session before this stale page's first write.
+   for (const apply of [false, true]) {
+    const reviewed = staged;
+    governor.getUIElement('cpu').setValue('schedutil');
+    frequency.getUIElement('cpu').setValue('800000');
+    staged = { governor: apply ? 'performance' : 'schedutil', freq: apply ? '800000' : '1000000' };
+    const start = calls.length;
+    await assert.rejects(apply ? app.handleSaveApply() : map.save(), { message: w._('Another operation is in progress. Retry later.') });
+    assert.deepEqual(calls.slice(start), [['saveSettings','schedutil','800000',JSON.stringify(reviewed)]]);
+    assert(governor.getUIElement('cpu').node.querySelector('select').disabled);
+    await map.save(); await app.handleSaveApply(); await map.reset();
+    assert.equal(calls.length,start+1,'no stale replay after a conflicting Save');
+    [...w.document.querySelectorAll('.alert-message .cbi-button-neutral')].at(-1).click(); await turn();
+    assert.deepEqual(calls.slice(start+1).map(c => c[0]), ['getSettings','getStatus']);
+    assert.equal(governor.formvalue('cpu'), staged.governor);
+    assert.equal(frequency.formvalue('cpu'), staged.freq);
+   }
    for (const event of ['saveSettings', 'getSettings', 'applySettings', 'getStatus', 'conflict']) {
     governor.getUIElement('cpu').setValue('schedutil');
     frequency.getUIElement('cpu').setValue('800000');

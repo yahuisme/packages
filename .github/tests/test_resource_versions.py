@@ -18,6 +18,16 @@ import zipfile
 APP = Path(__file__).resolve().parents[2] / "luci-app-homeproxy"
 
 class Versions(unittest.TestCase):
+    def test_default_metadata_requests_limit_changed_files(self):
+        script = (APP / 'root/etc/homeproxy/scripts/update_resources.sh').read_text()
+        defaults = script[:script.index('set_result()')]
+        values = subprocess.check_output(['busybox', 'ash', '-c', defaults +
+            'printf "%s\\n" "$GEOIP_VERSION_URL" "$GEOSITE_VERSION_URL" "$DASHBOARD_VERSION_URL"'],
+            env={'PATH': os.environ['PATH']}, text=True).splitlines()
+        self.assertEqual(values, ['https://api.github.com/repos/SagerNet/' + repo + '/commits/' + branch + '?per_page=1'
+                                  for repo, branch in [('sing-geoip', 'rule-set'), ('sing-geosite', 'rule-set-unstable'),
+                                                       ('sing-box-dashboard', 'gh-pages')]])
+
     def test_update_migration_digest_failure_and_rollback(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

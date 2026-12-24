@@ -86,13 +86,32 @@ settings_match() {
 		current=$(cat "$file") && [ "$current" = "$desired" ]
 }
 settings_rpc() (
-	local gov freq value tmp oldgov oldfreq expected= expected_json= ok=1
+	local gov freq value tmp oldgov oldfreq request=$input expected_pair= ok=1
 	local gov_attempted=0 freq_attempted=0
 	umask 077
 	lock || { error busy; exit; }
 	[ ! -L "$SETTINGS" ] && [ ! -L "$SETTINGS/pending.json" ] || { error storage; exit; }
 	[ ! -e "$SETTINGS" ] || { [ -d "$SETTINGS" ] && [ -O "$SETTINGS" ]; } || { error storage; exit; }
 	[ ! -e "$SETTINGS/pending.json" ] || [ -f "$SETTINGS/pending.json" ] || { error storage; exit; }
+	# Save and Apply compare the reviewed record under the publication lock.
+	# Only Save can expect absence; omitted expected preserves legacy callers.
+	# Only the root type alone proves omission; empty output is a failed read.
+	if [ "$1" != getSettings ] && [ "$("$JSONFILTER" -s "$input" -t '@' -t '@.expected' 2>/dev/null)" != object ]; then
+		argument expected || { error invalid; exit; }
+		if [ "$1:$value" = saveSettings:null ]; then
+			[ ! -e "$SETTINGS/pending.json" ] || { error busy; exit; }
+		else
+			input=$value
+			settings_parse || { error invalid; exit; }
+			expected_pair=$gov:$freq
+			[ -f "$SETTINGS/pending.json" ] || { error busy; exit; }
+		fi
+	fi
+	if [ "$1" = applySettings ] || [ -n "$expected_pair" ]; then
+		[ -f "$SETTINGS/pending.json" ] || { error unavailable; exit; }
+		input=$(cat "$SETTINGS/pending.json") && settings_parse || { error invalid; exit; }
+		[ -z "$expected_pair" ] || [ "$gov:$freq" = "$expected_pair" ] || { error busy; exit; }
+	fi
 	case "$1" in
 		getSettings)
 			if [ ! -e "$SETTINGS/pending.json" ]; then printf '{"result":"ok","pending":null}\n'; exit; fi
@@ -100,6 +119,7 @@ settings_rpc() (
 			input=$(cat "$SETTINGS/pending.json") && settings_parse || { error invalid; exit; }
 			printf '{"result":"ok","pending":'; settings_json; printf '}\n';;
 		saveSettings)
+			input=$request
 			settings_parse && settings_supported || { error invalid; exit; }
 			if settings_match "$SETTINGS"; then printf '{"result":"ok"}\n'; exit; fi
 			mkdir -p "$SETTINGS" && chmod 700 "$SETTINGS" || { error storage; exit; }
@@ -109,16 +129,6 @@ settings_rpc() (
 			fi
 			printf '{"result":"ok"}\n';;
 		applySettings)
-			if [ -n "$("$JSONFILTER" -s "$input" -t '@.expected' 2>/dev/null)" ]; then
-				argument expected || { error invalid; exit; }
-				expected=$value; input=$expected
-				settings_parse || { error invalid; exit; }
-				expected_json=$(settings_json)
-			fi
-			[ -f "$SETTINGS/pending.json" ] || { error unavailable; exit; }
-			input=$(cat "$SETTINGS/pending.json") && settings_parse || { error invalid; exit; }
-			# Reject a newer session's saved pair before touching either CPU field.
-			[ -z "$expected_json" ] || [ "$(settings_json)" = "$expected_json" ] || { error busy; exit; }
 			settings_supported || { error invalid; exit; }
 			oldgov=$(read_value "$POLICY/scaling_governor")
 			oldfreq=$(read_value "$POLICY/scaling_max_freq")
@@ -301,7 +311,7 @@ get_ppe() {
 }
 case "$1" in
 	list)
-		printf '%s\n' '{"getSettings":{},"saveSettings":{"governor":"str","freq":"str"},"applySettings":{"expected":"str"},"getStatus":{},"getInfo":{},"getCpuInfo":{},"getFlowOffload":{},"getPpeStatus":{}}';;
+		printf '%s\n' '{"getSettings":{},"saveSettings":{"governor":"str","freq":"str","expected":"str"},"applySettings":{"expected":"str"},"getStatus":{},"getInfo":{},"getCpuInfo":{},"getFlowOffload":{},"getPpeStatus":{}}';;
 	call)
 		case "$2" in
 			getSettings) settings_rpc "$2";;

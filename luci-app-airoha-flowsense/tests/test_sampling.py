@@ -20,8 +20,8 @@ class SamplingTest(unittest.TestCase):
  *) printf 'unsafe temporary path: %s\\n' "$2" >&2; return 1;; esac
 }
 '''
-            script = script.replace('/tmp/flowsense-committed', td + '/flowsense-committed')
             common = (ROOT / 'root/usr/libexec/flowsense-common.sh').read_text()
+            common = common.replace('/tmp/flowsense-committed', td + '/flowsense-committed')
             result = subprocess.run(['busybox', 'ash', '-c', guard + common + '\n' + script, 'test', *args],
                                     text=True, capture_output=True, env=env, check=True)
             self.assertEqual(result.stderr, '')

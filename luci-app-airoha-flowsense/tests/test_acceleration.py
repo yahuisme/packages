@@ -220,7 +220,9 @@ else:
             self.assertEqual(json.loads(result.stdout), self.call('getAccelerationStatus'))
             children = re.findall(r'\b(?:clone3?|v?fork)\(.*(?:= [1-9]\d*|<unfinished \.\.\.>)', trace.read_text())
             self.assertGreater(len(children), 0)
-            self.assertLessEqual(len(children), 16, 'bridge checks must not spawn shells per knob')
+            print(f'getAccelerationStatus filtering={filtering}: {len(children)} children')
+            with self.subTest(filtering=filtering):
+                self.assertLessEqual(len(children), 5, 'no shells per knob or per output boolean')
 
     def test_runtime_snapshot_reads_each_file_once_without_cat(self):
         log = self.d / 'runtime-reads'
@@ -368,6 +370,14 @@ else:
             self.assertEqual(self.save(hardware=value), {'success': True})
             self.assertIs(self.call()['hardware']['enabled'], bool(value))
         self.assertIsNone(self.call(TEXT_FAIL='1')['hardware']['enabled'])
+
+        # A failed parser may emit a plausible bit before exiting nonzero.
+        for output, code in (('0', 1), ('1', 1), ('', 0), ('bad', 0)):
+            with self.subTest(output=output, code=code):
+                self.script('awk', f'#!/bin/sh\ncat >/dev/null\nprintf "{output}"\nexit {code}\n')
+                self.assertIsNone(self.call('getAccelerationStatus')['hardware']['enabled'])
+        self.script('awk', f'#!/bin/sh\nexec "{self.busybox}" awk "$@"\n')
+        self.assertIs(self.call('getAccelerationStatus')['hardware']['enabled'], True)
 
     def test_hardware_ruleset_scope(self):
         for entries, expected in [([], False),

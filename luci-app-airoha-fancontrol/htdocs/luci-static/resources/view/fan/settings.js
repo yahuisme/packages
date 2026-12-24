@@ -160,7 +160,7 @@ return view.extend({
 		map.parse = function() {
 			// Native parse stages each option separately. Validate the active form
 			// first so a rejected save cannot leave a partial UCI draft behind.
-			if (!uci.get('fan', 'settings', '.type'))
+			if (uci.get('fan', 'settings', '.type') !== 'fancontrol')
 				return Promise.reject(new TypeError(_('Fan settings are missing. Restore the fan configuration before saving.')));
 			if (field('mode', 'settings') === 'auto' && !validPreset(field('curve_preset', 'settings')))
 				return Promise.reject(new TypeError(_('The selected fan curve is missing or invalid. Choose another preset or restore the fan configuration.')));
@@ -282,7 +282,7 @@ return view.extend({
 
 		function validPreset(preset) {
 			// The service owns built-ins. Never consult preserved UCI copies.
-			if (preset === 'custom') return !!uci.get('fan', preset, '.type');
+			if (preset === 'custom') return uci.get('fan', preset, '.type') === 'curve';
 			return preset === 'quiet' || preset === 'balanced' || preset === 'performance';
 		}
 

@@ -88,26 +88,7 @@ get_jitter() {
     printf '}'
 }
 
-get_monitor() (
-    local committed section options target=$fs_default_target enabled=1
-    umask 077
-    committed=$(mktemp -d /tmp/flowsense-committed.XXXXXX) || { printf null; return; }
-    trap 'rm -rf "$committed"' EXIT
-    trap 'exit 1' HUP INT TERM
-    # Match acceleration's committed-only reads, not another session's edits.
-    section=$(uci -c /etc/config -C "$committed" -t "$committed" -q show npu-monitor.@jitter[0]) || { printf null; return; }
-    # Match npu-jitter defaults only for options confirmed absent.
-    options=$(fs_uci_options "$section") || { printf null; return; }
-    case " $options" in *' target '*)
-        target=$(uci -c /etc/config -C "$committed" -t "$committed" -q get npu-monitor.@jitter[0].target) || { printf null; return; };;
-    esac
-    case " $options" in *' enabled '*)
-        enabled=$(uci -c /etc/config -C "$committed" -t "$committed" -q get npu-monitor.@jitter[0].enabled) || { printf null; return; };;
-    esac
-    fs_target "$target" || { printf null; return; }
-    case "$enabled" in 0|1) ;; *) printf null; return;; esac
-    printf '{"enabled":%s,"target":"%s"}' "$(boolean "$enabled")" "$target"
-)
+get_monitor() { fs_monitor_config json || printf null; }
 
 get_overview() {
     local now uptime whole fraction

@@ -44,7 +44,12 @@ fi
         source = (ROOT / 'root/usr/libexec/flowsense-settings.sh').read_text().replace('/usr/share/libubox/jshn.sh', str(TOOLS / 'share/libubox/jshn.sh')).replace('/etc/flowsense', str(self.d / 'etc/flowsense'))
         (self.d / 'settings.sh').write_text(source)
         rpc = (self.d / 'rpc').read_text().replace('/usr/share/libubox/jshn.sh', str(TOOLS / 'share/libubox/jshn.sh')).replace('/usr/libexec/flowsense-settings.sh', str(self.d / 'settings.sh')).replace('/etc/init.d/npu-jitter restart', str(self.d / 'bin/monitor_restart'))
-        for prefix in ('/etc/config', '/tmp/flowsense-committed', '/var/run/flowsense-settings.flock', '/var/run/npu-jitter.json', '/sys/class/net/*', '/proc/uptime', '/proc/$pid/cmdline'):
+        common = ROOT / 'root/usr/libexec/flowsense-common.sh'
+        private = self.d / 'common.sh'
+        private.write_text(common.read_text().replace('/etc/config', str(self.d / 'etc/config'))
+                           .replace('/tmp/flowsense-committed', str(self.d / 'tmp/flowsense-committed')))
+        rpc = rpc.replace(str(common), str(private))
+        for prefix in ('/var/run/flowsense-settings.flock', '/var/run/npu-jitter.json', '/sys/class/net/*', '/proc/uptime', '/proc/$pid/cmdline'):
             rpc = rpc.replace(prefix, str(self.d) + prefix)
         self.env['MONITOR_PROC'] = str(self.d / 'proc')
         (self.d / 'proc/uptime').write_text('100.0 0\n')
@@ -480,7 +485,7 @@ ubus() { "$MONITOR_UBUS" "$@"; }
         (self.d / 'usr/share/libubox/jshn.sh').symlink_to(TOOLS / 'share/libubox/jshn.sh')
         init = self.d / 'npu-jitter'
         init.write_text((ROOT / 'root/etc/init.d/npu-jitter').read_text()
-                        .replace('/usr/libexec/flowsense-common.sh', str(ROOT / 'root/usr/libexec/flowsense-common.sh'))
+                        .replace('/usr/libexec/flowsense-common.sh', str(self.d / 'common.sh'))
                         .replace('/var/run/npu-jitter.json', str(self.d / 'var/run/npu-jitter.json')))
         return rc, init
 
@@ -512,6 +517,32 @@ case "$1:$2:$3" in call:service:set) printf '%s\n' "$4";; call:service:delete) :
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual(self.call('getTelemetry').get('probe_state'),
                                  'disabled' if not enabled else 'no_sample')
+
+    def test_init_ignores_uncommitted_monitor_overrides(self):
+        rc, init = self.monitor_init_fixture()
+        self.script('fixture_ubus', '#!/bin/sh\ncase "$3" in set) printf %s "$4";; delete) :;; *) exit 1;; esac\n')
+        config = self.d / 'etc/config/npu-monitor'
+        override = self.d / 'override/npu-monitor'
+        for action, enabled in (('start', 1), ('reload', 0)):
+            with self.subTest(action=action):
+                config.write_text(f"config jitter\n option target 'live.example'\n option enabled '{enabled}'\n")
+                override.write_text(f"config jitter\n option target 'other.example'\n option enabled '{1-enabled}'\n")
+                uci = str(self.d / 'bin/uci')
+                subprocess.run([uci, 'set', 'npu-monitor.@jitter[0].target=staged.example'], env=self.env, check=True)
+                self.assertEqual(subprocess.check_output([uci, 'get', 'npu-monitor.@jitter[0].enabled'],
+                                                         env=self.env, text=True).strip(), str(1-enabled))
+                files = (config, override, self.d / 'delta/npu-monitor')
+                before = [p.read_bytes() for p in files]
+                self.assertEqual(self.call('getSettings')['monitor'], dict(target='live.example', enabled=bool(enabled)))
+                result = subprocess.run([self.busybox, 'ash', str(rc), str(init), action], check=True,
+                                        env=dict(self.env, IPKG_INSTROOT=str(self.d), MONITOR_UBUS=str(self.d / 'bin/fixture_ubus')),
+                                        text=True, capture_output=True, timeout=10)
+                instances = json.loads(result.stdout).get('instances', {})
+                self.assertEqual([i['command'] for i in instances.values()],
+                                 [['/usr/libexec/npu-jitter-daemon', 'live.example']] if enabled else [])
+                self.assertEqual(self.call('getTelemetry')['probe_state'], 'no_sample' if enabled else 'disabled')
+                self.assertEqual([p.read_bytes() for p in files], before)
+                self.assertEqual(list((self.d / 'tmp').iterdir()), [])
 
     def test_monitor_rc_common_does_not_enable_probe_on_failed_enabled_read(self):
         rc, init = self.monitor_init_fixture()
@@ -904,6 +935,25 @@ else:
         self.assertTrue(self.call('saveSettings', original)['success'])
         self.assertTrue(self.call('saveSettings', cleanup)['success'])
         self.assertEqual(self.call('getSettings')['pending'], dict(original, pppoe=-1))
+
+    def test_save_compares_reviewed_pending_even_when_absent(self):
+        first = dict(hardware=-1, vlan=-1, pppoe=-1, ap=-1, target='first.example', enabled=0)
+        other = dict(first, target='other.example')
+        ok, busy, invalid = dict(success=True), dict(success=False, error='busy'), dict(success=False, error='invalid')
+        pending = self.d / 'etc/flowsense/pending.json'
+        self.assertEqual(self.call('saveSettings', dict(first, expected=json.dumps(other))), busy)
+        self.assertFalse(pending.exists())
+        self.assertEqual(self.call('saveSettings', dict(first, expected='null')), ok)
+        before = (pending.read_bytes(), pending.stat().st_mtime_ns)
+        for expected in ('null', json.dumps(other)):
+            self.assertEqual(self.call('saveSettings', dict(other, expected=expected)), busy)
+        for expected in (None, False, 0, [], {}, '', '{broken', '{}'):
+            self.assertEqual(self.call('saveSettings', dict(other, expected=expected)), invalid)
+        self.assertEqual((pending.read_bytes(), pending.stat().st_mtime_ns), before)
+        self.assertEqual(self.call('saveSettings', dict(other, expected=json.dumps(first))), ok)
+        self.assertEqual(self.call('getSettings')['pending'], other)
+        self.assertEqual(self.call('saveSettings', first), ok, 'legacy writer omits expected')
+        self.assertEqual(self.call('getSettings')['pending'], first)
 
     def test_apply_expected_snapshot_rejects_another_sessions_save(self):
         original = dict(hardware=-1, vlan=-1, pppoe=-1, ap=-1, target='a.example', enabled=0)

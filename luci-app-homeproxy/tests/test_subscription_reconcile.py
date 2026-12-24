@@ -218,6 +218,27 @@ function log_error(...args){warn(sprintf('%J',args)+'\\n');}
             return {'result': result, 'before': original, 'after': after, 'calls': calls,
                     'sections': sections, 'rendered': json.loads(rendered.stdout)}
 
+    def test_missing_yaml_item_marker_cannot_prune_selected_node(self):
+        original = (f"config homeproxy 'config'\n option main_node '{NODE}'\n"
+                    f"config node '{NODE}'\n option label 'keep'\n option grouphash '{GROUP}'\n"
+                    " option type 'trojan'\n option address 'proxy.example'\n option port '443'\n"
+                    " option password 'new'\n option tls '1'\n")
+        first = TCP.replace('keep', 'good').replace('proxy.example', 'good.example')
+        second = TCP.split('\n', 1)[1]
+        block = GOOD.replace('\n  ', '\n')
+        keep = block.split('- ', 1)[1].replace('good', 'keep')
+        for payload in (first + second.replace('- ', '', 1), block + keep, block + ' ' + keep):
+            with self.subTest(payload=payload):
+                failed = self.run_native(payload, original=original)
+                self.assertEqual(failed['result'].returncode, 1, failed['result'].stderr)
+                self.assertEqual(failed['after'], original)
+                self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in failed['calls']))
+                self.assertNotIn('RELOAD', failed['result'].stderr)
+        ok = self.run_native(first + second, original=original)
+        self.assertEqual(ok['result'].returncode, 0, ok['result'].stderr)
+        self.assertEqual(ok['sections']['config']['main_node'], NODE)
+        self.assertEqual({n['label'] for n in ok['sections'].values() if n['.type'] == 'node'}, {'good', 'keep'})
+
     def test_tls_socks_response_preserves_committed_nodes_and_selection(self):
         original = f"""config config 'config'
  option main_node '{NODE}'

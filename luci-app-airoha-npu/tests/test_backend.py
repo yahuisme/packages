@@ -29,7 +29,9 @@ mode = 'e'
 it = iter(sys.argv[1:])
 for arg in it:
     if arg == '-s': s = next(it)
-    elif arg == '-t': mode = 't'; target = next(it)
+    elif arg == '-t':
+        mode = 't'; target = next(it)
+        if target == '@' and isinstance(json.loads(s), dict): print('object')
     elif arg == '-e': mode = 'e'; target = next(it)
 if s is None:
     s = sys.stdin.read()
@@ -711,6 +713,36 @@ class Backend(unittest.TestCase):
         pending.unlink()
         pending.symlink_to(pending.parent / 'missing')
         self.assertEqual(self.call('saveSettings', payload)['error'], 'storage')
+
+    def test_save_compares_reviewed_pending_even_when_absent(self):
+        first = dict(governor='performance', freq='1400000')
+        other = dict(governor='powersave', freq='500000')
+        ok, busy, invalid = dict(result='ok'), dict(error='busy'), dict(error='invalid')
+        pending = self.root / 'etc/airoha-npu/pending.json'
+        self.assertEqual(self.call('saveSettings', dict(first, expected=json.dumps(other))), busy)
+        self.assertFalse(pending.exists())
+        self.assertEqual(self.call('saveSettings', dict(first, expected='null')), ok)
+        before = (pending.read_bytes(), pending.stat().st_mtime_ns)
+        for expected in ('null', json.dumps(other)):
+            self.assertEqual(self.call('saveSettings', dict(other, expected=expected)), busy)
+        for expected in (None, False, 0, [], {}, '', '{broken', '{}'):
+            self.assertEqual(self.call('saveSettings', dict(other, expected=expected)), invalid)
+        self.assertEqual((pending.read_bytes(), pending.stat().st_mtime_ns), before)
+        self.assertEqual(self.call('saveSettings', dict(other, expected=json.dumps(first))), ok)
+        self.assertEqual(self.call('getSettings')['pending'], other)
+        self.assertEqual(self.call('saveSettings', first), ok, 'legacy writer omits expected')
+        self.assertEqual(self.call('getSettings')['pending'], first)
+
+    def test_expected_read_failure_is_not_legacy_save(self):
+        first = dict(governor='performance', freq='1400000')
+        self.assertEqual(self.call('saveSettings', first), dict(result='ok'))
+        wrapped = self.root / 'failed-filter'
+        wrapped.write_text('#!/bin/sh\ncase "$*" in *"-t @.expected"*) exit 1;; esac\nexec "$REAL_JSONFILTER" "$@"\n')
+        wrapped.chmod(0o700)
+        self.env.update(REAL_JSONFILTER=self.env['NPU_JSONFILTER'], NPU_JSONFILTER=str(wrapped))
+        self.assertEqual(self.call('saveSettings', dict(governor='powersave', freq='500000', expected='null')),
+                         dict(error='invalid'))
+        self.assertEqual(self.call('getSettings')['pending'], first)
 
     def test_apply_expected_snapshot_rejects_another_sessions_save(self):
         original = dict(governor='performance', freq='1400000')

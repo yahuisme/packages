@@ -4,12 +4,17 @@
 // LuCI uci.apply() rejects numeric ubus status; rpc.js wraps ubus failures
 // in RPCError.message (including a stack), without a structured code field.
 // Never use transport text as a reason or interpret JSON-RPC/HTTP codes as ubus.
-function errorText(error) {
+function ubusCode(error) {
 	var code = typeof error === 'number' ? error : null;
 	if (error && error.name === 'RPCError' && typeof error.message === 'string') {
 		var match = error.message.match(/^RPC call to uci\/(?:apply|confirm|get|set|add|delete|order|changes|revert) failed with ubus code (\d+): [^\n]*(?:\n|$)/);
 		if (match) code = Number(match[1]);
 	}
+	return code;
+}
+
+function errorText(error) {
+	const code = ubusCode(error);
 	// Status contract: LuCI rpc.getStatusText(), ubus status 1..10.
 	switch (code) {
 	case 1: return _('Invalid command');
@@ -116,4 +121,4 @@ function parse(raw) {
 	return out;
 }
 
-return baseclass.extend({ errorText: errorText, guard: guard, parse: parse, band: band, utilization: utilization, delta: delta, dfs: dfs });
+return baseclass.extend({ ubusCode: ubusCode, errorText: errorText, guard: guard, parse: parse, band: band, utilization: utilization, delta: delta, dfs: dfs });
