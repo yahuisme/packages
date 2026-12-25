@@ -1892,13 +1892,13 @@ function main() {
 			remap(cfg['.name'], 'urltest_nodes', cfg.urltest_nodes);
 		});
 	}
-	const label_state = synchronizeNodeLabels(writer, uciconfig, (cfg) => {
-		const cached_group = cfg.grouphash ? node_cache[cfg.grouphash] : null;
-		const preserving_node = !cfg.grouphash || (cached_group &&
-			(length(cached_group) === 0 || reconcile_group[cfg.grouphash] !== true));
-		const incoming_subscription_node = cfg.grouphash && claimed[cfg['.name']];
-		return preserving_node && !incoming_subscription_node;
-	});
+	// Keep unmatched nodes on empty or incomplete responses, not removed URLs.
+	function preserveUnmatched(group) {
+		return group in node_cache && (!length(node_cache[group]) || reconcile_group[group] !== true);
+	}
+	// Only preserved nodes are relabelled, so both passes can use the original snapshot.
+	const label_state = synchronizeNodeLabels(writer, uciconfig, existing_ids, (cfg) =>
+		!cfg.grouphash || (!claimed[cfg['.name']] && preserveUnmatched(cfg.grouphash)));
 	const next_label_suffix = {};
 	for (let node in node_result) {
 		/* Display labels may be suffixed globally; identity stays group-local. */
@@ -1915,53 +1915,38 @@ function main() {
 			node.label = reserveUniqueLabel(label_state.used, node.label, node.__section_id, next_label_suffix);
 
 	let added = 0, removed = 0, updated = label_state.changed;
-	uci.foreach(uciconfig, ucinode, (cfg) => {
+	for (let id, cfg in existing_ids) {
 		/* Nodes created by the user */
 		if (!cfg.grouphash)
-			return null;
+			continue;
 
-		/* Subscription URL was removed from the configuration. */
-		if (!(cfg.grouphash in node_cache)) {
-			writer.delete(uciconfig, cfg['.name']);
+		const next = node_cache[cfg.grouphash]?.[id];
+		if (!next) {
+			if (preserveUnmatched(cfg.grouphash))
+				continue;
+			writer.delete(uciconfig, id);
 			removed++;
 
-			log(sprintf('Removing node: %s.', cfg.label || cfg['.name']));
-			return null;
-		}
-
-		/* Empty object - failed to fetch nodes */
-		const cached_group = node_cache[cfg.grouphash];
-		if (!cached_group || length(cached_group) === 0)
-			return null;
-
-		if (!cached_group[cfg['.name']]) {
-			/* Partial responses protect only nodes without a valid match. */
-			if (reconcile_group[cfg.grouphash] !== true)
-				return null;
-			writer.delete(uciconfig, cfg['.name']);
-			removed++;
-
-			log(sprintf('Removing node: %s.', cfg.label || cfg['.name']));
+			log(sprintf('Removing node: %s.', cfg.label || id));
 		} else {
-			const next = cached_group[cfg['.name']];
 			let changed = false;
 			for (let option in keys(cfg))
 				if (!match(option, /^\./) && (!(option in next) || next[option] === null)) {
-					writer.delete(uciconfig, cfg['.name'], option);
+					writer.delete(uciconfig, id, option);
 					changed = true;
 				}
 
 			for (let option in keys(next))
 				if (!match(option, /^__/) && next[option] !== null &&
 				    !values_equal(cfg[option], next[option])) {
-					writer.set(uciconfig, cfg['.name'], option, next[option]);
+					writer.set(uciconfig, id, option, next[option]);
 					changed = true;
 				}
 
 			if (changed)
 				updated++;
 		}
-	});
+	}
 
 	for (let node in node_result) {
 		if (existing_ids[node.__section_id])

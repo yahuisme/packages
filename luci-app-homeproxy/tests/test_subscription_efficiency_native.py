@@ -62,7 +62,8 @@ function invoke(op,args){
  case 'commit':if(partial_commit){native.commit(...args);return null;}return native.commit(...args);
  }
 }
-const uci={foreach:(...a)=>native.foreach(...a),get:(...a)=>invoke('get',a),
+let nodeScans=0;
+const uci={foreach:function(...a){if(a[1]==='node')nodeScans++;return native.foreach(...a);},get:(...a)=>invoke('get',a),
 get_first:(...a)=>invoke('get_first',a),set:(...a)=>invoke('set',a),
 delete:(...a)=>invoke('delete',a),changes:(...a)=>invoke('changes',a),commit:(...a)=>invoke('commit',a)};
 const node_cache={},node_result=[],reconcile_group={};
@@ -119,7 +120,7 @@ try{let result=call(main);if(result===false)code=1;else if(result in [3,4,5])cod
 let sections=[],routes={};
 native.foreach('homeproxy','node',(n)=>push(sections,n));
 native.foreach('homeproxy','domain_route',(n)=>{routes[n['.name']]=n;});
-print(sprintf('%J',{ok:code===0,calls,sections,routes,config:native.get_all('homeproxy','config'),node_result,reconcile_group}));
+print(sprintf('%J',{ok:code===0,calls,nodeScans,sections,routes,config:native.get_all('homeproxy','config'),node_result,reconcile_group}));
 exit(code);'''
             script = root / 'main.uc'
             script.write_text(source)
@@ -473,6 +474,7 @@ exit(code);'''
             self.assertEqual(repeat['after'], state['after'])
             self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in repeat['calls']))
             self.assertIn('0 added, 0 updated, 0 removed.', repeat['stderr'])
+            self.assertEqual([state['nodeScans'], repeat['nodeScans']], [1, 1])
             results.extend([state, repeat])
         evidence('native-mixed', results)
 

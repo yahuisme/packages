@@ -231,6 +231,11 @@ async function main(){if(OUT)fs.mkdirSync(OUT,{recursive:true});const results=[]
   assert.match(labels[0],/Wi-Fi 4 \/ 40 MHz/);
   assert.match(labels[1],/Legacy/);
   assert.match(labels[2],/Wi-Fi 5 \/ 80 MHz/);
+  const Set=h.w.Set;let singleSets=0;
+  h.w.Set=class extends Set {constructor(keys){super(keys);if(keys?.length===1&&keys[0]==='station')singleSets++;}};
+  await h.poll();
+  assert.equal(singleSets,0,'single-link stations do not need a link index');
+  assert.deepEqual([...h.node.querySelectorAll('.wifi7-client-summary')].map(n=>n.textContent),labels);
  });
  await test('MLO summary uses the widest measured direction and its protocol',async h=>{
   const post=h.mods.request.post;
@@ -246,6 +251,15 @@ async function main(){if(OUT)fs.mkdirSync(OUT,{recursive:true});const results=[]
   assert.deepEqual([...measured.querySelectorAll('.wifi7-link-box')].map(n=>[...n.querySelectorAll('.wifi7-value')].slice(-2).map(v=>v.textContent)),
    [['1200 Mbit/s','1200 Mbit/s'],['2400 Mbit/s','2000.5 Mbit/s']],'whole rates omit .0; fractional rates keep the existing rounding');
   assert.match(unknown.querySelector('summary').textContent,/Wi-Fi 7/);assert.doesNotMatch(unknown.querySelector('summary').textContent,/MHz/);
+  measured.open=true;
+  const retained=measured.querySelectorAll('.wifi7-link-box')[1];
+  const single=payload.replace(/ Link 7:[\s\S]*? Link 9:/,' Link 9:');
+  h.mods.request.post=async(url,req)=>req.params[3].command==='/usr/libexec/wifi7-status'
+   ? {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,{code:0,stdout:single}]}))}
+   : post(url,req);
+  await h.poll();
+  assert.equal(measured.querySelectorAll('.wifi7-link-box').length,1);
+  assert.equal(measured.querySelector('.wifi7-link-box'),retained);assert(measured.open);
  });
  await test('hidden initial render skips telemetry',async h=>{assert.equal(h.calls.filter(c=>c.object==='file'&&c.method==='exec'&&c.params.command==='/usr/libexec/wifi7-status-summary').length,0);await h.poll();assert.equal(h.calls.filter(c=>c.object==='file'&&c.method==='exec'&&c.params.command==='/usr/libexec/wifi7-status-summary').length,0);},{hidden:true});
  await test('firmware log is rendered literally',async h=>{

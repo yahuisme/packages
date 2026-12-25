@@ -139,11 +139,11 @@ acc_feature() {
 get_acceleration() {
     local hw=null acc_config_snapshot acc_filtering_snapshot key path acc_bit support
     local hardware_config= vlan_config= pppoe_config= ap_config=
-    local vlan vlan_support pppoe pppoe_support ap_support=true ap
+    local vlan vlan_support pppoe pppoe_support ap_support=true ap=1
     # One pass, no per-knob subshells. Missing overrides unreadable for support.
     acc_filtering_snapshot=$(acc_vlan_filtering)
     local mode=${1:-}
-    set --
+    case "$acc_filtering_snapshot" in 0|1) ;; *) ap=null;; esac
     for key in $acc_keys; do
         path="/proc/sys/net/bridge/bridge-nf-$key"
         acc_bit_file "$path"
@@ -158,10 +158,9 @@ get_acceleration() {
             filter-vlan-tagged:0|pass-vlan-input-dev:0) continue;;
             filter-vlan-tagged:null|pass-vlan-input-dev:null) support=null;;
         esac
-        set -- "$@" "$acc_bit"
+        case "$acc_bit:$ap" in null:*) ap=null;; 0:1) ap=0;; esac
         case "$support:$ap_support" in false:*) ap_support=false;; null:true) ap_support=null;; esac
     done
-    case "$acc_filtering_snapshot" in 0|1) ap=$(acc_and "$@");; *) ap=null;; esac
     [ ! -d /sys/kernel/debug/ppe ] || { command -v nft >/dev/null && hw=true; }
     # Only the full settings/legacy getter needs committed configuration.
     if [ "$mode" != status ]; then

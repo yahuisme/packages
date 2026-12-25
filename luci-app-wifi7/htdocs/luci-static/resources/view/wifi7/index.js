@@ -169,7 +169,7 @@ return view.extend({
 		});
 		var cells = Object.create(null), controls = [], previous = Object.create(null), lastSurvey = 0, busy = false, channelLists = Object.create(null), clientNodes = {};
 		var wirelessSnapshot, linkDevices;
-		var activeTab = 0, clientCache = { rows: [], empty: _('Client data unavailable') };
+		var activeTab = 0, pendingClients = { rows: [], empty: _('Client data unavailable') };
 		var operation = {
 			pending: false,
 			unknownHardware: data.unknown,
@@ -650,7 +650,7 @@ return view.extend({
 				text(notice, '');
 				if (!clientsSkipped) {
 					var noInterfaces = !ifaces.length && native.ok && parsed.devicesAvailable;
-					clientCache = { rows: rows, incomplete: anyFailed, empty: noInterfaces || anyKnown && !anyFailed ? _('No connected clients') : _('Client data unavailable') };
+					pendingClients = { rows: rows, incomplete: anyFailed, empty: noInterfaces || anyKnown && !anyFailed ? _('No connected clients') : _('Client data unavailable') };
 					if (activeTab === 3) renderClients();
 				}
 			}).catch(function() {
@@ -661,7 +661,7 @@ return view.extend({
 				Object.keys(cells).forEach(function(id) { paintRadio(cells[id], null); });
 				text(dfs, _('Unknown'));
 				if (!clientsSkipped) {
-					clientCache = { rows: [], empty: _('Client data unavailable') };
+					pendingClients = { rows: [], empty: _('Client data unavailable') };
 					if (activeTab === 3) renderClients();
 				}
 			}).then(function() { return mloOnly ? 2 : clientsSkipped ? 0 : 3; }).finally(function() { busy = null; });
@@ -682,22 +682,25 @@ return view.extend({
 			text(c.power, current && current.txpower != null ? current.txpower + ' dBm' : '—');
 		}
 		function renderClients() {
+			if (!pendingClients) return;
 			var groups = {};
-			clientCache.rows.forEach(function(row) { (groups[row.clientKey] || (groups[row.clientKey] = [])).push(row); });
+			pendingClients.rows.forEach(function(row) { (groups[row.clientKey] || (groups[row.clientKey] = [])).push(row); });
 			var keys = Object.keys(groups);
 			if (!clientSummary.parentNode) clients.appendChild(clientSummary);
-			text(clientSummary, keys.length ? (clientCache.incomplete ? _('%d detected (client count incomplete)').format(keys.length)
-				: keys.length === 1 ? _('1 client') : _('%d clients').format(keys.length)) : clientCache.empty);
+			text(clientSummary, keys.length ? (pendingClients.incomplete ? _('%d detected (client count incomplete)').format(keys.length)
+				: keys.length === 1 ? _('1 client') : _('%d clients').format(keys.length)) : pendingClients.empty);
 			Object.keys(clientNodes).forEach(function(key) {
 				if (!groups[key]) { clientNodes[key].detail.remove(); delete clientNodes[key]; }
 			});
 			keys.forEach(function(key) {
 				var entries = groups[key], first = entries[0], node = clientNodes[key];
 				// Fold to the widest link; the first one may be the slowest band.
-				var primary = entries.reduce(function(best, entry) {
-				var phy = entry.summary;
-				return phy.width != null && (best.width == null || phy.width > best.width) ? phy : best;
-			}, first.summary);
+				var primary = first.summary, linkKeys = entries.length > 1 ? new Set([first.linkKey]) : null;
+				for (var i = 1; i < entries.length; i++) {
+					var phy = entries[i].summary;
+					if (phy.width != null && (primary.width == null || phy.width > primary.width)) primary = phy;
+					linkKeys.add(entries[i].linkKey);
+				}
 				if (!node) {
 					var summary = E('summary', { 'class': 'wifi7-client-summary' });
 					var detail = E('details', { 'class': 'cbi-section-node wifi7-client-details', 'data-client': key }, summary);
@@ -705,9 +708,10 @@ return view.extend({
 					clients.appendChild(detail);
 				}
 				text(node.summary, first.mac + (first.ssid ? ' · ' + first.ssid : '') + ' · ' + primary.label + ' · ' + first.connected);
-				var linkKeys = new Set(entries.map(function(row) { return row.linkKey; }));
 				Object.keys(node.links).forEach(function(key) {
-					if (!linkKeys.has(key)) { node.links[key].box.remove(); delete node.links[key]; }
+					if (linkKeys ? linkKeys.has(key) : key === first.linkKey) return;
+					node.links[key].box.remove();
+					delete node.links[key];
 				});
 				entries.forEach(function(row) {
 					var link = node.links[row.linkKey];
@@ -723,6 +727,7 @@ return view.extend({
 					['label', 'standard', 'signal', 'tx', 'rx'].forEach(function(key) { text(link[key], row[key]); });
 				});
 			});
+			pendingClients = null;
 		}
 
 		var seen = false;

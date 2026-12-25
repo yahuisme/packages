@@ -269,20 +269,20 @@ export function createNodeOutboundTags(uci, config) {
 	return tags;
 };
 
-export function synchronizeNodeLabels(uci, config, include) {
+export function synchronizeNodeLabels(uci, config, nodes, include) {
 	const used = createNodeLabelRegistry(), next = {};
 	let changed = 0;
 
-	uci.foreach(config, 'node', (section) => {
-		if (type(include) === 'function' && !include(section))
-			return;
+	for (let id, section in nodes) {
+		if (!include(section))
+			continue;
 
-		const label = reserveUniqueLabel(used, section.label, section['.name'], next);
+		const label = reserveUniqueLabel(used, section.label, id, next);
 		if (section.label !== label) {
-			uci.set(config, section['.name'], 'label', label);
+			uci.set(config, id, 'label', label);
 			changed++;
 		}
-	});
+	}
 
 	return { changed, used };
 };

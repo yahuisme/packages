@@ -222,7 +222,16 @@ else:
             self.assertGreater(len(children), 0)
             print(f'getAccelerationStatus filtering={filtering}: {len(children)} children')
             with self.subTest(filtering=filtering):
-                self.assertLessEqual(len(children), 5, 'no shells per knob or per output boolean')
+                self.assertLessEqual(len(children), 4, 'aggregate bridge bits in the reader shell')
+
+    def test_ap_unknown_takes_priority_over_false(self):
+        for first, second in [('0', '?'), ('?', '0'), ('0', '1')]:
+            self.knob('call-iptables').write_text(first)
+            self.knob('call-ip6tables').write_text(second)
+            ap = self.call('getAccelerationStatus')['ap']
+            self.assertIs(ap['enabled'], False if second == '1' else None)
+        (self.d / 'sys/class/net/br-lan/bridge/vlan_filtering').write_text('?')
+        self.assertIsNone(self.call('getAccelerationStatus')['ap']['enabled'])
 
     def test_runtime_snapshot_reads_each_file_once_without_cat(self):
         log = self.d / 'runtime-reads'

@@ -45,8 +45,12 @@ const view = vm.runInContext('(function(){'+source+'})()', context);
  const temperatures=[-128,49.975,50,65,65.05,75,75.1];
  const keys=['temp_cpu','temp_board','temp_phy2','temp_phy1','wifi_24g','wifi_5g','wifi_6g'];
  const good={fan_mode:2,uci_mode:'auto',uci_preset:'quiet',fan_rpm:1500,fan_pwm:80,...Object.fromEntries(keys.map((key,i)=>[key,temperatures[i]]))};
- pending(good);
- await new Promise(resolve => setImmediate(resolve));
+ const w=document.defaultView, proto=w.Element.prototype, query=proto.querySelector, queryAll=proto.querySelectorAll;
+ let selectors=0, records=[];
+ proto.querySelector=function(...args){selectors++;return query.apply(this,args);};
+ try {pending(good);await new Promise(resolve => setImmediate(resolve));}
+ finally {proto.querySelector=query;}
+ assert.strictEqual(selectors,0,'even the first reply uses the original card references');
  assert.deepStrictEqual([...node.querySelectorAll('.fan-temp-value')].map(e=>e.textContent),
   ['-128°C','50°C','50°C','65°C','65.1°C','75°C','75.1°C']);
  const accents=[...node.querySelectorAll('.fan-temp-card')].map(e=>e.style.getPropertyValue('--fan-temp-accent'));
@@ -60,8 +64,6 @@ const view = vm.runInContext('(function(){'+source+'})()', context);
  assert(node.querySelector('#fan-summary-preset').textContent.includes('Configured Curve'));
  assert.strictEqual(node.querySelectorAll(':scope > style').length, 1);
  assert.strictEqual(document.head.querySelectorAll('style').length, 0);
- const w=document.defaultView, proto=w.Element.prototype, query=proto.querySelector, queryAll=proto.querySelectorAll;
- let selectors=0, records=[];
  const changes=new w.MutationObserver(batch=>records.push(...batch));changes.observe(node,{subtree:true,attributes:true,childList:true,characterData:true});
  async function refresh(data,failed=false) {
   changes.takeRecords();records=[];selectors=0;

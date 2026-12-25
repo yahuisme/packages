@@ -74,43 +74,33 @@ function summaryData(status) {
 	];
 }
 
-function renderSummary(status, failed) {
+function renderSummary(nodes, status, failed) {
 	return E('div', { 'class': 'fan-summary-grid' }, summaryData(status).map(function(card) {
+		var value = E('div', { 'class': 'fan-card-value' }, card.value);
+		var sub = E('div', { 'class': 'fan-card-sub' }, failed ? _('Read failed') : card.sub);
+		nodes[card.id] = { value: value, sub: sub };
 		return E('div', { 'id': card.id, 'class': 'fan-summary-card' }, [
-			E('div', { 'class': 'fan-card-title' }, card.title),
-			E('div', { 'class': 'fan-card-value' }, card.value),
-			E('div', { 'class': 'fan-card-sub' }, failed ? _('Read failed') : card.sub)
+			E('div', { 'class': 'fan-card-title' }, card.title), value, sub
 		]);
 	}));
 }
 
-function createTempGauge(label, value, id) {
-	var temp = validTemp(value) ? value : null;
-	return E('div', { 'id': id, 'class': 'fan-temp-card', 'style': '--fan-temp-accent:' + tempColor(temp) }, [
+function createTempGauge(nodes, status, field, label, id) {
+	var temp = validTemp(status[field]) ? status[field] : null;
+	var value = E('span', { 'class': 'fan-temp-value' }, tempText(temp));
+	var fill = E('div', { 'class': 'fan-temp-fill', 'style': 'width:' + tempWidth(temp) });
+	var card = E('div', { 'id': id, 'class': 'fan-temp-card', 'style': '--fan-temp-accent:' + tempColor(temp) }, [
 		E('div', { 'class': 'fan-temp-row' }, [
-			E('span', { 'class': 'fan-temp-label' }, label),
-			E('span', { 'class': 'fan-temp-value' }, tempText(temp))
+			E('span', { 'class': 'fan-temp-label' }, label), value
 		]),
-		E('div', { 'class': 'fan-temp-track' }, E('div', { 'class': 'fan-temp-fill', 'style': 'width:' + (temp == null ? 0 : Math.min(100, Math.max(3, temp))) + '%' }))
+		E('div', { 'class': 'fan-temp-track' }, fill)
 	]);
+	nodes[field] = { card: card, value: value, fill: fill };
+	return card;
 }
 
-function statusNodes(viewEl) {
-	if (viewEl._fanNodes) return viewEl._fanNodes;
-	var nodes = { summary: {}, temps: {} };
-	summaryData({}).forEach(function(card) {
-		var root = viewEl.querySelector('#' + card.id);
-		nodes.summary[card.id] = {
-			value: root.querySelector('.fan-card-value'), sub: root.querySelector('.fan-card-sub')
-		};
-	});
-	['cpu', 'board', 'phy1', 'phy2', 'wifi24g', 'wifi5g', 'wifi6g'].forEach(function(name) {
-		var card = viewEl.querySelector('#temp-' + name);
-		nodes.temps[name] = {
-			card: card, value: card.querySelector('.fan-temp-value'), fill: card.querySelector('.fan-temp-fill')
-		};
-	});
-	return viewEl._fanNodes = nodes;
+function tempWidth(temp) {
+	return (temp == null ? 0 : Math.min(100, Math.max(3, temp))) + '%';
 }
 
 function updateText(node, value) {
@@ -119,25 +109,20 @@ function updateText(node, value) {
 
 function updateTempGauge(nodes, value) {
 	var temp = validTemp(value) ? value : null;
-	var color = tempColor(temp), width = (temp == null ? 0 : Math.min(100, Math.max(3, temp))) + '%';
+	var color = tempColor(temp), width = tempWidth(temp);
 	if (nodes.card.style.getPropertyValue('--fan-temp-accent') !== color)
 		nodes.card.style.setProperty('--fan-temp-accent', color);
 	updateText(nodes.value, tempText(temp));
 	if (nodes.fill.style.width !== width) nodes.fill.style.width = width;
 }
 
-function updateView(viewEl, status, failed) {
+function updateView(nodes, status, failed) {
 	status = status || {};
-	var nodes = statusNodes(viewEl);
 	summaryData(status).forEach(function(card) {
 		updateText(nodes.summary[card.id].value, card.value);
 		updateText(nodes.summary[card.id].sub, failed ? _('Read failed') : card.sub);
 	});
-	var values = {
-		cpu: status.temp_cpu, board: status.temp_board, phy1: status.temp_phy1, phy2: status.temp_phy2,
-		wifi24g: status.wifi_24g, wifi5g: status.wifi_5g, wifi6g: status.wifi_6g
-	};
-	Object.keys(values).forEach(function(name) { updateTempGauge(nodes.temps[name], values[name]); });
+	Object.keys(nodes.temps).forEach(function(field) { updateTempGauge(nodes.temps[field], status[field]); });
 }
 
 return view.extend({
@@ -149,26 +134,27 @@ return view.extend({
 
 	render: function(data) {
 		var status = data && data.status || {};
+		var nodes = { summary: {}, temps: {} };
 		var viewEl = E('div', { 'class': 'cbi-map fan-dashboard' }, [
 			E('style', {}, statusCSS),
 			E('h2', {}, _('Airoha Fan Status')),
 			E('div', { 'class': 'cbi-map-descr' }, _('View fan speed and system temperatures.')),
-			renderSummary(status, data == null),
+			renderSummary(nodes.summary, status, data == null),
 			E('div', { 'class': 'fan-panel' }, [
 				E('h3', { 'class': 'fan-panel-title cbi-section-title' }, _('Temperatures')),
 				E('div', { 'class': 'fan-temp-grid' }, [
 					E('div', { 'class': 'fan-temp-group' }, [
 						E('div', { 'class': 'fan-group-title' }, _('System')),
-						createTempGauge(_('CPU'), status.temp_cpu, 'temp-cpu'),
-						createTempGauge(_('Board'), status.temp_board, 'temp-board'),
-						createTempGauge(_('10G WAN'), status.temp_phy2, 'temp-phy2'),
-						createTempGauge(_('10G LAN'), status.temp_phy1, 'temp-phy1')
+						createTempGauge(nodes.temps, status, 'temp_cpu', _('CPU'), 'temp-cpu'),
+						createTempGauge(nodes.temps, status, 'temp_board', _('Board'), 'temp-board'),
+						createTempGauge(nodes.temps, status, 'temp_phy2', _('10G WAN'), 'temp-phy2'),
+						createTempGauge(nodes.temps, status, 'temp_phy1', _('10G LAN'), 'temp-phy1')
 					]),
 					E('div', { 'class': 'fan-temp-group' }, [
 						E('div', { 'class': 'fan-group-title' }, _('WiFi')),
-						createTempGauge(_('2.4 GHz Radio'), status.wifi_24g, 'temp-wifi24g'),
-						createTempGauge(_('5 GHz Radio'), status.wifi_5g, 'temp-wifi5g'),
-						createTempGauge(_('6 GHz Radio'), status.wifi_6g, 'temp-wifi6g')
+						createTempGauge(nodes.temps, status, 'wifi_24g', _('2.4 GHz Radio'), 'temp-wifi24g'),
+						createTempGauge(nodes.temps, status, 'wifi_5g', _('5 GHz Radio'), 'temp-wifi5g'),
+						createTempGauge(nodes.temps, status, 'wifi_6g', _('6 GHz Radio'), 'temp-wifi6g')
 					])
 				])
 			])
@@ -187,10 +173,10 @@ return view.extend({
 			if (now - lastRequest < 5000) return;
 			lastRequest = now;
 			pending = callFanStatus().then(function(current) {
-				if (viewEl.isConnected) updateView(viewEl, current);
+				if (viewEl.isConnected) updateView(nodes, current);
 			}).catch(function() {
 				if (!viewEl.isConnected) return;
-				updateView(viewEl, {}, true);
+				updateView(nodes, {}, true);
 			}).finally(function() { pending = null; });
 			return pending;
 		};
