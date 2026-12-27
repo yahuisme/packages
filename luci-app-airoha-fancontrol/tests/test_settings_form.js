@@ -233,6 +233,26 @@ const w = j.window;
   await assert.rejects(map.save(null,true),/missing/i);
   assert.equal(uciSnapshot(),missingSettings,'missing settings must not stage an unusable configuration');
   mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
+  // An unsupported retained preset must not silently become the first option.
+  values.settings.mode='legacy';
+  mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
+  await assert.rejects(map.save(null,true),/invalid input/i);
+  assert.equal(values.settings.mode,'legacy');
+  values.settings.mode='auto';
+  values.settings.curve_preset='legacy';
+  mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
+  const legacyState=uciSnapshot();
+  await assert.rejects(map.save(null,true),/missing or invalid/i);
+  assert.equal(uciSnapshot(),legacyState);
+  assert.equal(values.settings.curve_preset,'legacy');
+  const unknownPreset=node.querySelector('[data-name="curve_preset"] select');
+  assert.equal(unknownPreset.selectedOptions[0].textContent,'Unknown');
+  assert(unknownPreset.selectedOptions[0].disabled);
+  unknownPreset.value='balanced';unknownPreset.dispatchEvent(new w.Event('change',{bubbles:true}));
+  await map.save(null,true);
+  assert.equal(values.settings.curve_preset,'balanced');
+  values.settings.curve_preset='custom';
+  mods.uci.unload('fan');await mods.uci.load('fan');await map.load();await map.reset();
   // Retained custom curves can be incomplete. Fill only missing points from the shipped defaults.
   const factory=fs.readFileSync(path.join(__dirname,'../root/etc/config/fan'),'utf8');
   const retained=values.custom;

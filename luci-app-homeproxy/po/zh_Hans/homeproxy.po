@@ -202,7 +202,7 @@ msgid "Bind interface"
 msgstr "绑定接口"
 
 msgid "Bind outbound traffic to specific interface. Leave empty to auto detect."
-msgstr "绑定出站流量至指定端口。留空自动检测。"
+msgstr "将出站流量绑定到指定网络接口。留空自动检测。"
 
 msgid "Blacklist mode"
 msgstr "黑名单模式"

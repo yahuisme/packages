@@ -21,7 +21,7 @@ w.Date.now = () => now + wallOffset;
 w.performance.now = () => now;
 w.setInterval = fn => { timers.set(++next, fn); return next; };
 w.clearInterval = id => timers.delete(id);
-let fail = false, flowFail = false, held = false, release, statusHeld = false, releaseStatus, calls = 0;
+let infoFail = false, fail = false, flowFail = false, held = false, release, statusHeld = false, releaseStatus, calls = 0;
 const methodCalls = [];
 let value = 500000, flowEnabled = true, boundEntries = 23, ppeFail = false, ppeHeld = false, releasePpe;
 const ppe = () => ({ bound_entries: boundEntries });
@@ -32,7 +32,7 @@ mods.request.post = async (url, req, options) => {
  if (method === 'getStatus') { assert.equal(options.nobatch, true, 'CPU request bypasses unrelated RPC batches'); if (statusHeld) await new Promise(r => { releaseStatus = r; }); }
  if (held && method === 'getFlowOffload') await new Promise(r => { release = r; });
  if (ppeHeld && method === 'getPpeStatus') await new Promise(r => { releasePpe = r; });
- const failure = (method === 'getStatus' && fail) || (method === 'getFlowOffload' && flowFail) || (method === 'getPpeStatus' && ppeFail);
+ const failure = (method === 'getInfo' && infoFail) || (method === 'getStatus' && fail) || (method === 'getFlowOffload' && flowFail) || (method === 'getPpeStatus' && ppeFail);
  const payload = method === 'getStatus' ? status() : method === 'getInfo' ? { soc_compat: 'airoha,test', firmware_file_version: 'v1.2', firmware_file: 'npu.bin' } : method === 'getPpeStatus' ? ppe() : { enabled: flowEnabled };
  return { ok: true, status: 200, json: () => w.JSON.parse(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: failure ? [4] : [0, payload] })) };
 };
@@ -309,6 +309,21 @@ async function tick(ms = 3000) {
   const retry = methodCalls.length;
   slow.replaceWith(app.render(partial)); await flush();
   assert.deepEqual(methodCalls.slice(retry).map(c => c.method).sort(), ['getFlowOffload', 'getPpeStatus']);
+  // A transient info RPC failure must not leave static details unknown forever.
+  infoFail = true;
+  const unavailable = await app.load();
+  const recovered = app.render(unavailable);
+  w.document.getElementById('view').replaceChildren(recovered); await flush();
+  assert.equal(recovered.querySelector('#npu-soc').textContent, w._('Unknown'));
+  const infoReads = () => methodCalls.filter(c => c.method === 'getInfo').length;
+  const failedReads = infoReads();
+  infoFail = false;
+  await tick(6000);
+  assert.equal(recovered.querySelector('#npu-soc').textContent, 'airoha,test');
+  assert.equal(recovered.querySelector('#npu-version').textContent, 'v1.2');
+  assert.equal(recovered.querySelector('#npu-firmware').textContent, 'npu.bin');
+  await tick(6000);
+  assert.equal(infoReads(), failedReads + 1, 'successful static metadata must not be polled');
   app.cleanup();
   const abandoned = app.render(partial);
   const host = w.document.getElementById('view');

@@ -5,6 +5,27 @@ src+=`(async()=>{await settle();await settle();const root=w.document.querySelect
 const noStatus=(node=root)=>assert.equal(node.querySelector('[data-settings-state]'),null,'no persistent saved-status paragraph');
 noStatus();
 const target=root.querySelector('[data-name="target"] input[type="text"]');
+// A failed recovery read must not erase an unrelated edit or stage anything.
+accelerationError=true;await mods.app.refreshSettings();
+target.value='draft.example';target.dispatchEvent(new w.Event('input'));
+const beforeRetry=calls.length;
+accelerationError=false;injected={method:'getSettings',transport:true};await mods.app.refreshSettings();
+assert(target.disabled);assert.equal(target.value,'');
+injected=null;await mods.app.refreshSettings();
+assert(!target.disabled);assert.equal(target.value,'draft.example','retry must preserve the unsaved probe target');
+assert.deepEqual(calls.slice(beforeRetry),['getSettings','getAcceleration','getSettings','getAcceleration']);
+await mods.app.handleReset();assert.equal(target.value,sample.monitor.target);
+const flag=root.querySelector('[data-name="hardware"] input[type="checkbox"]');
+const probe=root.querySelector('[data-name="enabled"] input[type="checkbox"]');
+flag.checked=true;flag.dispatchEvent(new w.Event('change'));
+probe.checked=false;probe.dispatchEvent(new w.Event('change'));
+accelerationError=overviewError=true;await mods.app.refreshSettings();
+assert(flag.disabled && flag.indeterminate && probe.disabled && probe.indeterminate);
+const noWrite=calls.length;await mods.app.handleSaveApply();assert.equal(calls.length,noWrite);
+accelerationError=overviewError=false;await mods.app.refreshSettings();
+assert(!flag.disabled && flag.checked && !flag.indeterminate);
+assert(!probe.disabled && !probe.checked && !probe.indeterminate);
+await mods.app.handleReset();assert(!flag.checked && probe.checked);
 assert.equal(target.maxLength,253);target.value='saved.example';target.dispatchEvent(new w.Event('input'));
 await mods.app.handleSave();noStatus();assert.equal(staged.target,'saved.example');assert.equal(notification.textContent,w._('Settings saved; not yet applied.'));
 failure='monitor';await mods.app.handleSaveApply();noStatus();assert(staged);assert.equal(staged.enabled,1);assert.equal(staged.hardware,-1);assert(notification.textContent.includes(w._('Not verified; check current settings.')));

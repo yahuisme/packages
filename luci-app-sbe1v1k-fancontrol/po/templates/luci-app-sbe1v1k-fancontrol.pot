@@ -22,6 +22,9 @@ msgstr ""
 msgid "Check the fan"
 msgstr ""
 
+msgid "Chip thermal zone"
+msgstr ""
+
 msgid "Committed mode"
 msgstr ""
 
@@ -58,6 +61,9 @@ msgstr ""
 msgid "No override requested"
 msgstr ""
 
+msgid "PWM fan"
+msgstr ""
+
 msgid "PWM output"
 msgstr ""
 
@@ -76,7 +82,7 @@ msgstr ""
 msgid "Mode support unknown. Retrying…"
 msgstr ""
 
-msgid "System automatic follows the kernel. Quiet lowers the second PWM step from 72 to 54, enhanced sets a minimum of 128, and full speed uses 255. High-temperature protection stays active."
+msgid "Quiet lowers only the second PWM step to 54. Enhanced: minimum 128. Full speed: 255. All modes retain overheat protection."
 msgstr ""
 
 msgid "Mode not confirmed"

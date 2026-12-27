@@ -29,6 +29,9 @@ const app = path.resolve(__dirname, '../luci-app-homeproxy');
    assert.equal(h.w._(message), translated, 'native LMO/gettext: ' + message);
   for (const message of ['Generation failed.', 'Unable to start the generator.', 'Incomplete generator output.'])
    assert.notEqual(h.w._(message), message, 'new diagnostics have native Chinese lookup');
+  const bindHelp = h.w._('Bind outbound traffic to specific interface. Leave empty to auto detect.');
+  assert.match(bindHelp, /接口/);
+  assert.doesNotMatch(bindHelp, /端口/);
   const menu = JSON.parse(fs.readFileSync(path.join(app, 'root/usr/share/luci/menu.d/luci-app-homeproxy.json'), 'utf8'));
   for (const entry of Object.values(menu)) if (entry.title) assert(messages[entry.title], 'menu title has Chinese translation: ' + entry.title);
   console.log('PASS native po2lmo + LuCI gettext for ' + Object.keys(messages).length + ' complete HomeProxy messages, new generator diagnostics and menu titles');

@@ -449,8 +449,8 @@ export function renderV2RayTransport(node, server_mode) {
 			host: node.http_host,
 			path: node.http_path,
 			method: node.http_method,
-			idle_timeout: strToTime(node.http_idle_timeout),
-			ping_timeout: server_mode ? null : strToTime(node.http_ping_timeout)
+			idle_timeout: node.tls === '1' ? strToTime(node.http_idle_timeout) : null,
+			ping_timeout: !server_mode && node.tls === '1' ? strToTime(node.http_ping_timeout) : null
 		};
 	case 'httpupgrade':
 		return {

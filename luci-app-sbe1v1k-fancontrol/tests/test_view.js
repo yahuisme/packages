@@ -97,7 +97,11 @@ async function exercise(writable, available, offline = false) {
 		}
 		assert.equal(select().disabled, !writable);
 		assert.deepEqual(choices(), available ? all : ['auto']);
-		assert.match(view.textContent,available ? /静音.*54.*增强.*128/ : /仅支持系统自动/);
+		const hints = Array.from(view.querySelectorAll('.sbe-fan > div > span:last-child'), e => e.textContent);
+		assert.deepEqual(hints.slice(0, 2), ['芯片温区', 'PWM 风扇']);
+		const help = () => view.querySelector('.cbi-value-description').textContent;
+		const profiles = '静音仅将第二档 PWM 降至 54，增强最低 128，全速 255。均保留高温保护。';
+		assert.equal(help(), available ? profiles : '缺少配套驱动，仅支持系统自动。');
 		assert.equal(view.querySelector('h2').textContent, 'SBE1V1K 风扇控制');
 		frame(); await new Promise(setImmediate); assert.equal(reads,1,'reuse a fresh status across the synchronous first poll');
 		const values = () => Array.from(view.querySelectorAll('strong'), e => e.textContent);
@@ -108,7 +112,7 @@ async function exercise(writable, available, offline = false) {
 			reply = {...initial,profile_supported:true}; await tick();
 			assert.equal(select().disabled,!writable);
 			assert.deepEqual(choices(),all); assert.equal(select().value,'boost');
-			assert.match(view.textContent,/系统自动.*静音.*54.*增强.*128.*高温保护/);
+			assert.equal(help(), profiles);
 			assert.doesNotMatch(view.textContent,/仅支持系统自动/);
 			await app.handleSave(); assert.equal(staged,'boost'); assert.deepEqual(writes,[]);
 		}
@@ -118,7 +122,7 @@ async function exercise(writable, available, offline = false) {
 			reply = capability === undefined ? null : {...initial,profile_supported:capability};
 			await tick(); assert.equal(select().value,'full');
 			assert.equal(select().disabled, capability == null);
-			if (capability == null) assert.doesNotMatch(view.textContent,/仅支持系统自动/);
+			if (capability == null) assert.equal(help(), '模式检测失败，正在重试…');
 			if (capability !== true) { await app.handleSave(); assert.deepEqual(writes,[]); }
 		}
 		await app.handleSave(); assert.deepEqual(writes,[{mode:'full'}]);

@@ -447,7 +447,7 @@ return view.extend({
 				if (!preserveDrafts || c.country.value === (old.country || '')) c.country.value = original.country || '';
 				if (c.radar && (!preserveDrafts || c.radar.checked === (old.background_radar === '1'))) c.radar.checked = original.background_radar === '1';
 				var enabledChanged = (old.disabled === '1') !== (original.disabled === '1');
-				if (!changedCountry && (source === 'reset' || (!enabledChanged && c.hasChannels))) return;
+				if (!changedCountry && !enabledChanged && (source === 'reset' || c.hasChannels)) return;
 				var limits = channelLists[c.id]?.limits;
 				return settled(telemetry.guard(frequencies(c.id))).then(function(result) {
 					return resolveChannels(result, original, limits, requests);

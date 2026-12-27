@@ -57,7 +57,7 @@ return view.extend({
 		initial = Array.isArray(initial) ? initial[0] : initial;
 		var root, target, enabled, accelerationInputs = {}, accelerationState = initialAcceleration || {};
 		var accelerationDescriptions = {};
-		var accelerationSaving = false, monitorDirty = {}, accelerationDirty = {}, completed = null;
+		var accelerationSaving = false, monitorDraft = {}, accelerationDraft = {}, completed = null;
 		function remaining(pending) {
 			if (!pending || !completed) return pending;
 			pending = Object.assign({}, pending);
@@ -121,7 +121,10 @@ return view.extend({
 				else if (accelerationDescriptions[key]) {
 					accelerationDescriptions[key].remove(); delete accelerationDescriptions[key];
 				}
-				if (reset || !accelerationDirty[key] || !canEdit) { input.checked = !!(canEdit && (baseline && baseline[key] !== -1 ? baseline[key] === 1 : state.configured)); input.indeterminate = !canEdit; accelerationDirty[key] = false; }
+				if (reset || state.supported === false) delete accelerationDraft[key];
+				var configured = baseline && baseline[key] !== -1 ? baseline[key] === 1 : state.configured;
+				input.checked = !!(canEdit && (accelerationDraft[key] ?? configured));
+				input.indeterminate = !canEdit;
 			});
 		}
 		function settingsBusy() {
@@ -131,18 +134,16 @@ return view.extend({
 		}
 		self.resetSettings = function() {
 			if (!root.isConnected || !L.hasViewPermission() || settingsBusy() || !settingsReady) return;
-			monitorDirty = {}; accelerationDirty = {};
+			monitorDraft = {}; accelerationDraft = {};
 			paintAcceleration(accelerationState, true);
 			paintMonitor();
 			lockAcceleration();
 		};
 		function paintMonitor() {
-			if (!monitorDirty.target)
-				target.value = monitorState ? baseline && baseline.enabled !== -1 ? baseline.target : monitorState.target : '';
-			if (!monitorDirty.enabled) {
-				enabled.checked = !!(monitorState && (baseline && baseline.enabled !== -1 ? baseline.enabled === 1 : monitorState.enabled));
-				enabled.indeterminate = !monitorState;
-			}
+			var saved = baseline && baseline.enabled !== -1 ? baseline : monitorState;
+			target.value = monitorState ? monitorDraft.target ?? saved.target : '';
+			enabled.checked = !!(monitorState && (monitorDraft.enabled ?? !!saved.enabled));
+			enabled.indeterminate = !monitorState;
 		}
 		function refreshAction() {
 			return E('button', { 'class': 'cbi-button cbi-button-neutral', 'type': 'button', 'click': function() { return self.refreshSettings(); } }, _('Refresh current state'));
@@ -162,9 +163,7 @@ return view.extend({
 			return self.load().then(function(data) {
 				if (!root.isConnected) return;
 				var ready = !!(data[0] && data[0].success === true);
-				// A partial read can be retried while the other group is editable.
-				// Preserve its drafts, but not after an unverified Save/Apply.
-				if (!settingsReady || !ready) { monitorDirty = {}; accelerationDirty = {}; }
+				// Keep edits across read-only retries, even if a different source fails.
 				settingsReady = ready;
 				// Native addFooter snapshots Map.readonly, including a failed initial read.
 				var readonly = !ready || !L.hasViewPermission();
@@ -184,7 +183,9 @@ return view.extend({
 		self.saveSettings = function(apply) {
 			if (!root.isConnected || !L.hasViewPermission() || settingsBusy() || !settingsReady) return Promise.resolve();
 			var unsupported = [];
-			if (baseline && !readable(baseline, unsupported)) {
+			var missingDraft = (!monitorState && Object.keys(monitorDraft).length) ||
+				Object.keys(accelerationDraft).some(function(key) { return !editable(key); });
+			if (missingDraft || baseline && !readable(baseline, unsupported)) {
 				ui.addNotification(null, E('p', {}, [_('Unable to verify saved settings.'), ' ', refreshAction()]), 'error');
 				return Promise.resolve();
 			}
@@ -195,7 +196,7 @@ return view.extend({
 			var values = accelerationKeys.map(function(key) {
 				var state = accelerationState[key], checked = accelerationInputs[key].checked;
 				return editable(key) && (baseline && baseline[key] !== -1 || checked !== state.configured ||
-					accelerationDirty[key] && checked !== state.enabled) ? +checked : -1;
+					key in accelerationDraft && checked !== state.enabled) ? +checked : -1;
 			});
 			// AP's effective state includes VLAN on filtering bridges. Carry both
 			// visible choices when either changes, including an unchanged AP-off.
@@ -207,7 +208,7 @@ return view.extend({
 			accelerationKeys.forEach(function(key, i) { desired[key] = values[i]; });
 			// Explicitly re-enabling an already configured probe can recover a stopped service.
 			var monitorChanged = monitorState && (baseline && baseline.enabled !== -1 || target.value.trim() !== monitorState.target ||
-				enabled.checked !== monitorState.enabled || enabled.checked && monitorDirty.enabled);
+				enabled.checked !== monitorState.enabled || enabled.checked && monitorDraft.enabled);
 			desired.target = monitorChanged ? target.value.trim() : '';
 			desired.enabled = monitorChanged ? +enabled.checked : -1;
 			// A checkpoint can still need cleanup even when remaining() hid its applied groups.
@@ -237,7 +238,7 @@ return view.extend({
 				if (!result || result.success !== true || !result.pending || !Object.keys(desired).every(function(key) { return result.pending[key] === desired[key]; }))
 					fail(result && result.error ? settingsError(result.error) : _('Unable to verify saved settings.'));
 				settingsReady = true;
-				baseline = pendingRecord = result.pending; monitorDirty = {}; accelerationDirty = {};
+				baseline = pendingRecord = result.pending; monitorDraft = {}; accelerationDraft = {};
 				if (!apply) { ui.addNotification(null, E('p', {}, _('Settings saved; not yet applied.')), 'info'); return; }
 				if (!root.isConnected || !L.hasViewPermission()) fail(_('Unable to save settings.'));
 				settingsReady = false;
@@ -284,23 +285,24 @@ return view.extend({
 					});
 				});
 			}).catch(function() {
+				// After an uncertain write, use only the next verified staging snapshot.
+				if (!settingsReady) { monitorDraft = {}; accelerationDraft = {}; }
 				if (root.isConnected) ui.addNotification(null, E('p', {}, [failureMessage, !settingsReady ? ' ' : '', !settingsReady ? refreshAction() : '']), 'error');
 			}).finally(function() { accelerationSaving = false; if (root.isConnected) lockAcceleration(); });
 		};
 		function paint(data) {
 			monitorState = data && data.monitor && validTarget(data.monitor.target) && typeof data.monitor.enabled === 'boolean' ? data.monitor : null;
-			if (!monitorState) monitorDirty = {};
 			paintMonitor();
 		}
 		return m.render().then(function(node) {
 			root = node; root.classList.add('flowsense-settings');
 			root.prepend(E('style', {}, '.flowsense-settings{container-type:inline-size}.flowsense-settings [data-name="target"] input{max-width:100%;box-sizing:border-box}@container(max-width:600px){.flowsense-settings .cbi-value:not(.hidden){display:flex;flex-direction:column;align-items:stretch;gap:8px}.flowsense-settings .cbi-value > .cbi-value-title{float:none;width:auto;flex:none;text-align:start;padding:0}.flowsense-settings .cbi-value-field{width:100%;min-width:0;margin:0;padding:0}}'));
-			accelerationKeys.forEach(function(key) { accelerationInputs[key] = root.querySelector('[data-name="' + key + '"] input[type="checkbox"]'); accelerationInputs[key].addEventListener('change', function() { accelerationDirty[key] = true; }); });
+			accelerationKeys.forEach(function(key) { accelerationInputs[key] = root.querySelector('[data-name="' + key + '"] input[type="checkbox"]'); accelerationInputs[key].addEventListener('change', function() { accelerationDraft[key] = this.checked; }); });
 			target = root.querySelector('[data-name="target"] input[type="text"]');
 			target.maxLength = 253;
 			enabled = root.querySelector('[data-name="enabled"] input[type="checkbox"]');
-			target.addEventListener('input', function() { monitorDirty.target = true; });
-			enabled.addEventListener('change', function() { monitorDirty.enabled = true; });
+			target.addEventListener('input', function() { monitorDraft.target = this.value; });
+			enabled.addEventListener('change', function() { monitorDraft.enabled = this.checked; });
 			paint(initial); paintAcceleration(initialAcceleration, true); lockAcceleration();
 			if (!settingsReady || !monitorState || !accelerationReadable()) warnRead(saved);
 			return root;

@@ -55,7 +55,7 @@ function radioLabel(radio, grouped) {
 	if (radio.band)
 		label.push(radio.band);
 	if (radio.channel)
-		label.push(_('channel %s').format(radio.channel));
+		label.push(_('channel %s').format(radio.channel === 'auto' ? _('Auto') : radio.channel));
 	if (radio.disabled == '1')
 		label.push(_('Disabled'));
 
@@ -511,10 +511,18 @@ return baseclass.extend({
 				widget.addChoices(radioOption.keylist, radioOption.transformChoices());
 				widget.setValue(selected);
 			}
-			if (actionRoot) for (let node of actionRoot.querySelectorAll('[data-mlo-overview-section]')) {
+			// A radio Apply rereads wireless without redrawing the native Map.
+			if (!updateEditor || !actionRoot) return;
+			let status = actionRoot.querySelector('[data-mlo-summary-status]');
+			if (status) summary(runtime, radios, status);
+			for (let node of actionRoot.querySelectorAll('[data-mlo-overview-section]')) {
+				let id = node.getAttribute('data-mlo-overview-section');
+				let primary = node.querySelector('.mlo-overview-primary');
+				let ssid = uci.get('wireless', id, 'ssid') || _('Unnamed network');
+				if (primary && primary.textContent !== ssid) primary.textContent = ssid;
 				let label = node.querySelector('.mlo-overview-radios');
 				if (label) {
-					let next = overviewRadios(node.getAttribute('data-mlo-overview-section'), radiosByName);
+					let next = overviewRadios(id, radiosByName);
 					label.replaceWith(next);
 				}
 			}

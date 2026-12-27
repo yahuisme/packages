@@ -39,13 +39,13 @@ function dashboard(initial, sampled, configure) {
 		const pwm = Number.isInteger(s.pwm) && s.pwm >= 0 && s.pwm <= 255 ? s.pwm : null;
 		const rpm = Number.isInteger(s.rpm) && s.rpm >= 0 && s.rpm <= 1350000 ? s.rpm : null;
 		const mode = Object.hasOwn(modes, s.mode) ? modes[s.mode] : null;
-		set(0, t == null ? '—' : degrees.format(t) + '°C', 'top-glue-thermal');
+		set(0, t == null ? '—' : degrees.format(t) + '°C', _('Chip thermal zone'));
 		const nextColor = color(t);
 		if (nextColor !== lastColor) {
 			cards[0].children[1].style.color = nextColor;
 			lastColor = nextColor;
 		}
-		set(1, rpm == null ? '—' : rpm + ' RPM', rpm === 0 ? _('Check the fan') : 'pwm-fan');
+		set(1, rpm == null ? '—' : rpm + ' RPM', rpm === 0 ? _('Check the fan') : _('PWM fan'));
 		set(2, pwm == null ? '—' : pwm + ' / 255', pwm == null ? '—' : Math.round(pwm * 100 / 255) + '%');
 		let hint = !mode ? _('Read failed') : typeof s.profile_supported !== 'boolean' ? _('Mode not confirmed') :
 			s.profile_supported === false && s.mode !== 'auto' ? _('Requires native kernel support') :
@@ -135,7 +135,7 @@ return view.extend({
 			if (next === available) return;
 			available = next;
 			mode.description = available == null ? _('Mode support unknown. Retrying…') : available ?
-				_('System automatic follows the kernel. Quiet lowers the second PWM step from 72 to 54, enhanced sets a minimum of 128, and full speed uses 255. High-temperature protection stays active.') :
+				_('Quiet lowers only the second PWM step to 54. Enhanced: minimum 128. Full speed: 255. All modes retain overheat protection.') :
 				_('Only system automatic is available without the matching kernel driver.');
 			if (map.root) syncMode();
 		}

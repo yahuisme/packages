@@ -162,7 +162,10 @@ return view.extend({
 			// first so a rejected save cannot leave a partial UCI draft behind.
 			if (uci.get('fan', 'settings', '.type') !== 'fancontrol')
 				return Promise.reject(new TypeError(_('Fan settings are missing. Restore the fan configuration before saving.')));
-			if (field('mode', 'settings') === 'auto' && !validPreset(field('curve_preset', 'settings')))
+			var mode = field('mode', 'settings');
+			if (mode !== 'auto' && mode !== 'manual')
+				return Promise.reject(new TypeError(_('Option "%s" contains an invalid input value.').format(_('Mode'))));
+			if (mode === 'auto' && !validPreset(field('curve_preset', 'settings')))
 				return Promise.reject(new TypeError(_('The selected fan curve is missing or invalid. Choose another preset or restore the fan configuration.')));
 			for (var section of [settings, curve]) {
 				for (var sid of section.cfgsections()) {
@@ -240,7 +243,21 @@ return view.extend({
 		var settings = map.section(form.NamedSection, 'settings', 'fancontrol', _('Control Mode'));
 		settings.anonymous = true;
 
+		// Native selects fall back to the first item for an unrecognised saved value.
+		function preserveUnknown(option) {
+			var renderWidget = option.renderWidget;
+			option.renderWidget = function(sid, index, value) {
+				var node = renderWidget.apply(this, arguments);
+				var select = node.querySelector('select');
+				if (value != null && !Array.from(select.options).some(o => o.value === value)) {
+					select.appendChild(E('option', { value: '', disabled: true }, [ _('Unknown') ]));
+					select.value = '';
+				}
+				return node;
+			};
+		}
 		var option = settings.option(form.ListValue, 'mode', _('Mode'));
+		preserveUnknown(option);
 		option.value('auto', _('Automatic (Follow Curve)'));
 		option.value('manual', _('Manual (Fixed Speed)'));
 		option.default = 'auto';
@@ -259,6 +276,7 @@ return view.extend({
 		option.rmempty = false;
 
 		option = settings.option(form.ListValue, 'curve_preset', _('Fan Curve Preset'));
+		preserveUnknown(option);
 		option.value('quiet', _('Quiet - Low noise priority'));
 		option.value('balanced', _('Balanced - Balanced cooling'));
 		option.value('performance', _('Performance - Maximum cooling'));

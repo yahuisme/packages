@@ -27,6 +27,7 @@ class ServerGeneration(unittest.TestCase):
             variants = [(*case, '20', '30') for case in cases]
             variants += [('hysteria2', '', up, down) for up, down in [('', ''), ('0', ''), ('', '0'), ('0', '0')]]
             variants += [('hysteria', '', '20', '0'), ('hysteria2', '', '20', '0.5')]
+            variants.append(('vless', 'http', '20', '30'))
             for protocol, transport, up, down in variants:
                 with self.subTest(protocol=protocol, transport=transport, up=up, down=down):
                     server = {'.type': 'server', '.name': 'fixture', 'enabled': '1',
@@ -40,6 +41,9 @@ class ServerGeneration(unittest.TestCase):
                               'tls_cert_path': str(cert), 'tls_key_path': str(key),
                               'transport': transport, 'grpc_servicename': 'fixture',
                               'http_path': '/fixture', 'ws_path': '/fixture'}
+                    if transport in ('http', 'grpc'):
+                        server.update(http_idle_timeout='45', http_ping_timeout='7',
+                                      tls='0' if protocol == 'vless' else '1')
                     if up:
                         server['hysteria_up_mbps'] = up
                     if down:
@@ -81,6 +85,11 @@ export function cursor() { return {
                         self.assertNotIn('masquerade', inbound)
                     if transport:
                         self.assertEqual(inbound['transport']['type'], transport)
+                    if transport in ('http', 'grpc'):
+                        self.assertEqual(inbound['transport'].get('idle_timeout'),
+                                         '45s' if server['tls'] == '1' or transport == 'grpc' else None)
+                        self.assertEqual(inbound['transport'].get('ping_timeout'),
+                                         '7s' if transport == 'grpc' else None)
                     if os.environ.get('SING_BOX_CHECK'):
                         subprocess.run([os.environ['SING_BOX_CHECK'], 'check', '-c', str(target)],
                                        capture_output=True, text=True, check=True, timeout=15)

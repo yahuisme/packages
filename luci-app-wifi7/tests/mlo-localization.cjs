@@ -59,18 +59,23 @@ const source=fs.readFileSync(path.join(app,'htdocs/luci-static/resources/wifi7/m
    if(previousWifiLmo===undefined)delete process.env.WIFI7_LMO;
    else process.env.WIFI7_LMO=previousWifiLmo;
   }
-  let x=await boot();
+  let x=await boot({radios:{
+   radio0:{'.name':'radio0','.type':'wifi-device',band:'5g',channel:'36'},
+   radio1:{'.name':'radio1','.type':'wifi-device',band:'6g',channel:'auto'}
+  }});
   try {
    for(const [key,value]of Object.entries(catalog))assert.equal(x.w._(key),value,'native translation lookup: '+key);
    assert(x.node.textContent.includes('配置 MLO 接口不代表接口已运行。活跃 MLD 表示接口正在运行，客户端的实际链路请查看“已连接客户端”。'));
    assert(x.node.textContent.includes('添加 MLO'));
    assert(x.node.textContent.includes('信道 36'));
+   assert.match(x.node.querySelector('.mlo-overview-radios').textContent,/信道 自动/);
    await x.map.children[0].renderMoreOptionsModal('test');
    const modal=x.w.document.querySelector('.modal .cbi-map');assert(modal);
    for(const text of ['常规','安全','高级','射频设备','关联网络','加密','密码短语','802.11w 管理帧保护','启用 WDS / 四地址模式','低 ACK 时断开关联'])assert(modal.textContent.includes(text),'missing modal Chinese: '+text);
    for(const match of source.matchAll(/_\('([^']+)'\)/g)){
     const key=match[1];if(catalog[key]!==key)assert(!modal.textContent.includes(key),'English leaked: '+key);
    }
+   assert.match(modal.textContent,/信道 自动/);
    const m=x.mods.dom.findClassInstance(modal);
    assert.equal(m.lookupOption('device','test')[0].validate('test',['radio0']),'MLO 至少需要两个射频设备');
    console.log('PASS native cbi.js lookup for '+Object.keys(catalog).length+' catalog entries; Chinese real MLO table, editor and validation');

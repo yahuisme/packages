@@ -93,6 +93,10 @@ async function preservation() {
   n.set('main_node','urltest');n.set('dashboard_enabled','1');n.set('enabled','1','tailscale');n.set('routing_mode','bypass_mainland_china');n.set('ipv6_support','1');
   for(const [key,value]of Object.entries({main_urltest_interval:'137',dashboard_port:'9195'}))assert.equal(n.option(key).formvalue('config'),value,'reloaded hidden '+key);
   n.set('routing_port','70000');await assert.rejects(h.map.save(null,true),/invalid/i,'native save rejects invalid port');
+  for(const duplicate of ['80,80','80,080','1000-2000,01000-02000']) {
+   n.set('routing_port',duplicate);
+   await assert.rejects(h.map.save(null,true),/invalid/i,'native save rejects duplicate '+duplicate);
+  }
   n.set('routing_port','53,80,443,1000-2000');n.set('tcpip_stack','system');n.set('dns_server','https://dns.google/dns-query');
   await h.map.save(null,true);
   assert.equal(persisted.config.routing_port,'53,80,443,1000-2000');assert.equal(persisted.config.tcpip_stack,'system');

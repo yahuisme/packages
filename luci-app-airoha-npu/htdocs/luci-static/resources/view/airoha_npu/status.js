@@ -51,7 +51,7 @@ return view.extend({
 
 	render: function(data) {
 		var self = this;
-		var info = data[0] || {};
+		var info = data[0], infoPending = false, lastInfoRequest = performance.now();
 		var status = data[1] || {};
 		var flow = data[2] || {};
 		self.cleanup();
@@ -245,7 +245,7 @@ return view.extend({
 				E('div', { 'class': 'npu-detail-grid' }, [
 					E('div', { 'class': 'npu-detail-group' }, [
 						E('div', { 'class': 'npu-detail-group-title' }, _('SoC & CPU Architecture')),
-						detailRow(_('SoC Compatible'), 'soc', info.soc_compat),
+						detailRow(_('SoC Compatible'), 'soc', info?.soc_compat),
 						detailRow(_('Online CPUs'), 'online'),
 						detailRow(_('Current Frequency'), 'current'),
 						detailRow(_('Frequency Limit'), 'maximum'),
@@ -255,8 +255,8 @@ return view.extend({
 						E('div', { 'class': 'npu-detail-group-title' }, _('NPU & Acceleration Engine')),
 						detailRow(_('Driver Binding'), 'driver'),
 						detailRow(_('Clock Rate'), 'clock'),
-						detailRow(_('Firmware Version'), 'version', info.firmware_file_version),
-						detailRow(_('Firmware File'), 'firmware', info.firmware_file),
+						detailRow(_('Firmware Version'), 'version', info?.firmware_file_version),
+						detailRow(_('Firmware File'), 'firmware', info?.firmware_file),
 						detailRow(_('Firewall Offload Setting'), 'offload')
 					])
 				])
@@ -276,6 +276,17 @@ return view.extend({
 			var now = performance.now();
 			// Do not give LuCI poll any of these promises: it would block this
 			// whole callback until settlement. Each source owns its single flight.
+			// Retry a failed static read independently, then stop once it succeeds.
+			if (!info && !infoPending && now - lastInfoRequest >= 6000) {
+				lastInfoRequest = now; infoPending = true;
+				getInfo().then(function(result) {
+					if (!ownsPage() || !result) return;
+					info = result;
+					setText(details.soc, text(info.soc_compat));
+					setText(details.firmware, text(info.firmware_file));
+					setText(details.version, text(info.firmware_file_version));
+				}, function() {}).finally(function() { infoPending = false; });
+			}
 			if (!flowPending && now - lastFlowRequest >= 6000) {
 				lastFlowRequest = now; flowPending = true;
 				getFlow().catch(function() { return null; }).then(function(f) {

@@ -481,14 +481,14 @@ return view.extend({
 		o.value('common', _('Common ports only (bypass P2P traffic)'));
 		o.validate = function(section_id, value) {
 			if (section_id && value && value !== 'common') {
-
-				let ports = [];
-				for (let i of value.split(',')) {
-					if (!stubValidator.apply('port', i) && !stubValidator.apply('portrange', i))
+				const ports = new Set();
+				for (const item of value.split(',')) {
+					if (!stubValidator.apply('portrange', item))
 						return _('Expecting: %s').format(_('valid port value'));
-					if (ports.includes(i))
-						return _('Port %s already exists!').format(i);
-					ports = ports.concat(i);
+					const key = item.split('-').map(Number).join('-');
+					if (ports.has(key))
+						return _('Port %s already exists!').format(item);
+					ports.add(key);
 				}
 			}
 

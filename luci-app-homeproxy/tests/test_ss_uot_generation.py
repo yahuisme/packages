@@ -43,6 +43,21 @@ class ShadowsocksUotGeneration(unittest.TestCase):
                         self.assertEqual(out.get('hop_interval'), '45s' if ports else None)
                         self.assertEqual(out.get('hop_interval_max'), '60s' if ports else None)
 
+    def test_http_timeouts_follow_tls_in_client_and_probe(self):
+        from test_mihomo_bandwidth import latency_config
+        with ClientGenerator() as fixture:
+            node = fixture.sections['node1']
+            node.update(type='trojan', password='fixture', http_idle_timeout='45', http_ping_timeout='7')
+            for transport, tls in [('http', '1'), ('http', '0'), ('grpc', '0')]:
+                node.update(transport=transport, tls=tls)
+                for source, cfg in [('client', fixture.generate()), ('probe', latency_config(fixture, [node]))]:
+                    with self.subTest(source=source, transport=transport, tls=tls):
+                        out = next(o for o in cfg['outbounds'] if o['type'] == 'trojan')
+                        expected = {'type': transport}
+                        if tls == '1' or transport == 'grpc':
+                            expected.update(idle_timeout='45s', ping_timeout='7s')
+                        self.assertEqual(out['transport'], expected)
+
     def test_multiplex_suppresses_stale_uot(self):
         with ClientGenerator() as fixture:
             fixture.sections['node1'].update({
