@@ -12,7 +12,7 @@
 | `luci-app-sbe1v1k-fancontrol` | `20261229-r1` | SBE1V1K 风扇控制与温度监测 |
 | `luci-app-wifi7` | `20261229-r2` | WiFi 7 射频、MLO 与客户端管理 |
 | `luci-app-homeproxy` | `20261229-r1` | 基于 sing-box 的代理管理 |
-| `sing-box-tiny` | `1.14.11-r1` | 跟随 SagerNet 官方稳定版 |
+| `sing-box-tiny` | `1.14.12-r1` | 跟随 SagerNet 官方稳定版 |
 
 ## 兼容性
 
