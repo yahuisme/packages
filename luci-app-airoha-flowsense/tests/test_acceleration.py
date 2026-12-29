@@ -139,6 +139,9 @@ if a == ['-j', 'list', 'flowtables']:
     print(json.dumps({'nftables': entries}))
 else:
     assert a == ['list', 'flowtable', 'inet', 'fw4', 'ft']
+    if 'TEXT_REPLY' in os.environ:
+        print(os.environ['TEXT_REPLY'])
+        exit(0)
     if os.getenv('TEXT_FAIL'): exit(1)
     print('table inet fw4 {\\n flowtable ft {\\n  flags offload;\\n }\\n}')
 '''.replace('HARDWARE', repr(str(self.hw))))
@@ -387,6 +390,21 @@ else:
                 self.assertIsNone(self.call('getAccelerationStatus')['hardware']['enabled'])
         self.script('awk', f'#!/bin/sh\nexec "{self.busybox}" awk "$@"\n')
         self.assertIs(self.call('getAccelerationStatus')['hardware']['enabled'], True)
+
+    def test_incomplete_flowtable_readback_is_not_off(self):
+        self.official_inet()
+        self.assertTrue(self.call('getAccelerationStatus')['hardware']['enabled'])
+        before = self.snapshot()
+        for reply in ('', 'table inet fw4 {\n flowtable ft {\n  flags offload;',
+                      'table inet fw4 {\n flowtable other {\n }\n}'):
+            with self.subTest(reply=reply):
+                self.assertIsNone(self.call('getAccelerationStatus', TEXT_REPLY=reply)['hardware']['enabled'])
+                self.assertIsNone(self.call(TEXT_REPLY=reply)['hardware']['enabled'])
+                payload = dict(hardware=0, vlan=-1, pppoe=-1, ap=-1)
+                self.assertEqual(self.call('setAcceleration', payload, TEXT_REPLY=reply),
+                                 {'success': False, 'error': 'read'})
+                self.assertEqual(self.snapshot(), before)
+                self.assertFalse((self.d / 'restarts').exists())
 
     def test_hardware_ruleset_scope(self):
         for entries, expected in [([], False),
@@ -697,6 +715,18 @@ exec "{original}" "$@"
                     self.assertFalse((self.d / 'restarts').exists())
                     self.assertFalse((self.d / 'live-mutation').exists(), 'incomplete preparation must never enter acc_apply')
                     self.assertEqual(list((self.d / 'tmp').iterdir()), [])
+
+    def test_dangling_sysctl_link_rejected_before_publication(self):
+        path = self.conf('15-pppoe-offload.conf')
+        path.unlink()
+        target = self.d / 'missing'
+        path.symlink_to(target)
+        before = self.snapshot()
+        self.assertEqual(self.save(hardware=0, pppoe=0), {'success': False, 'error': 'prepare'})
+        self.assertFalse(target.exists())
+        self.assertTrue(path.is_symlink())
+        self.assertFalse((self.d / 'restarts').exists())
+        self.assertEqual(self.snapshot(), before)
 
     def test_persistence_write_failure(self):
         before = self.snapshot()

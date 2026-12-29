@@ -12,7 +12,7 @@ const source = read(`${root}/htdocs/luci-static/resources/view/sbe1v1kfan.js`);
 const menu = JSON.parse(read(`${root}/root/usr/share/luci/menu.d/${name}.json`))['admin/status/sbe1v1kfan'];
 const acl = JSON.parse(read(`${root}/root/usr/share/rpcd/acl.d/${name}.json`))[name];
 assert.deepEqual(acl.write, { uci: ['sbe1v1kfan'] });
-assert.deepEqual(acl.read.ubus, { 'luci.sbe1v1kfan': ['status'] });
+assert.deepEqual(acl.read.ubus, { 'luci.sbe1v1kfan': ['status'], luci: ['getTempInfo'] });
 assert.equal(menu.action.path, 'sbe1v1kfan');
 assert.deepEqual(menu.depends.acl, [name]);
 
@@ -56,7 +56,8 @@ async function exercise(writable, available, offline = false) {
 		m.view = m.view.extend({__init__(){}});
 		m.fs = {};
 		m.request.get = async url => ({ok:true,url,text:()=>url.endsWith('/view/sbe1v1kfan.js') ? source : read(base + url.slice(10))});
-		let reply = {mode:'auto', supported:true, profile_supported:available, pwm:36, temp:44250, rpm:1230};
+		let reply = {mode:'auto', supported:true, profile_supported:available, state:0, pwm:36, temp:44250, rpm:1230};
+		let temps = {cpu:50000, wan:65001, wifi:76000}, tempReads = 0;
 		let frame, tick, reads = 0, removed = 0, applies = 0, fail = false;
 		// Committed state and staged selection are independent.
 		let staged = 'boost';
@@ -66,6 +67,11 @@ async function exercise(writable, available, offline = false) {
 		m.poll.remove = fn => { assert.equal(fn,tick); removed++; };
 		m.rpc = {declare: spec => async (config, section, opts) => {
 			if (spec.object === 'session') return writable;
+			if (spec.object === 'luci') {
+				assert.equal(spec.method, 'getTempInfo'); tempReads++;
+				if (!temps) throw Error('unavailable');
+				return temps;
+			}
 			if (spec.object === 'luci.sbe1v1kfan') {
 				assert.equal(spec.method, 'status'); reads++;
 				if (!reply) throw Error('offline');
@@ -91,21 +97,29 @@ async function exercise(writable, available, offline = false) {
 		if (offline) {
 			assert(select().disabled, 'an RPC outage must not offer an implicit switch to auto');
 			reply = initial; frame(); await new Promise(setImmediate);
-			assert.equal(reads,2); assert(!select().disabled); assert.equal(select().value,'boost');
+			assert.equal(tempReads,1); assert.equal(reads,2); assert(!select().disabled); assert.equal(select().value,'boost');
 			assert.equal(select().options.length,4);
 			return;
 		}
 		assert.equal(select().disabled, !writable);
 		assert.deepEqual(choices(), available ? all : ['auto']);
+		const meters = Array.from(view.querySelectorAll('.sbe-temps > div'));
+		const readings = () => meters.map(m => m.querySelector('b').textContent);
+		const fills = () => meters.map(m => m.querySelector('i').style.width);
+		assert.deepEqual(meters.map(m => m.firstChild.textContent), ['CPU','SoC','10G WAN','WiFi']);
+		assert.deepEqual(readings(), ['50°C','44.3°C','65°C','76°C']);
+		assert.deepEqual(fills(), ['50%','44.25%','65.001%','76%']);
+		assert.deepEqual(meters.map(m => m.style.getPropertyValue('--heat').split(',')[0]),
+			['#eab308','var(--success','#f97316','var(--danger']);
 		const hints = Array.from(view.querySelectorAll('.sbe-fan > div > span:last-child'), e => e.textContent);
-		assert.deepEqual(hints.slice(0, 2), ['芯片温区', 'PWM 风扇']);
+		assert.deepEqual(hints.slice(0, 2), ['内核请求', 'PWM 风扇']);
 		const help = () => view.querySelector('.cbi-value-description').textContent;
 		const profiles = '静音仅将第二档 PWM 降至 54，增强最低 128，全速 255。均保留高温保护。';
 		assert.equal(help(), available ? profiles : '缺少配套驱动，仅支持系统自动。');
 		assert.equal(view.querySelector('h2').textContent, 'SBE1V1K 风扇控制');
-		frame(); await new Promise(setImmediate); assert.equal(reads,1,'reuse a fresh status across the synchronous first poll');
+		frame(); await new Promise(setImmediate); assert.equal(tempReads,1); assert.equal(reads,1,'reuse a fresh status across the synchronous first poll');
 		const values = () => Array.from(view.querySelectorAll('strong'), e => e.textContent);
-		assert.deepEqual(values(), ['44.3°C','1230 RPM','36 / 255','系统自动']);
+		assert.deepEqual(values(), ['0 / 3','1230 RPM','36 / 255','系统自动']);
 		if (!available) {
 			m.ui.changes.apply = () => applies++;
 			await app.handleSaveApply(null,'0'); assert.equal(applies,0);
@@ -113,6 +127,7 @@ async function exercise(writable, available, offline = false) {
 			assert.equal(select().disabled,!writable);
 			assert.deepEqual(choices(),all); assert.equal(select().value,'boost');
 			assert.equal(help(), profiles);
+			assert(!select().classList.contains('cbi-input-invalid'), 'recovered staged mode must be valid');
 			assert.doesNotMatch(view.textContent,/仅支持系统自动/);
 			await app.handleSave(); assert.equal(staged,'boost'); assert.deepEqual(writes,[]);
 		}
@@ -163,6 +178,16 @@ async function exercise(writable, available, offline = false) {
 			reply = {...reply, pending:true}; await tick();
 			assert.match(view.textContent,/模式未确认生效/);
 			const map = m.dom.findClassInstance(view.querySelector('.cbi-map'));
+			// An obsolete mode must not silently become the first native option.
+			staged = 'obsolete'; await app.handleReset();
+			assert.equal(select().value, '');
+			assert.equal(select().selectedOptions[0].textContent, '模式无效');
+			assert.deepEqual(choices(), all);
+			const count = writes.length;
+			await app.handleSaveApply(null, '0');
+			assert.equal(applies, 0); assert.equal(writes.length, count);
+			assert.equal(staged, 'obsolete');
+			select().value = 'boost'; await app.handleSave(); assert.equal(staged, 'boost');
 			select().value = 'full'; fail = true;
 			await assert.rejects(map.save(null,true),/set failed/);
 			fail = false; select().value = 'boost'; await app.handleSave();
@@ -183,21 +208,33 @@ async function exercise(writable, available, offline = false) {
 		assert.equal(values()[3], available ? '静音' : '增强');
 		m.ui.changes.apply = () => applies++;
 		await app.handleSaveApply(null, '0'); assert.equal(staged,'auto'); assert.equal(applies,1);
-		reply = {mode:'auto', supported:true, temp:65001, rpm:0, pwm:128, fault:true}; await tick();
-		assert.deepEqual(values(), ['65°C','0 RPM','128 / 255','系统自动']);
+		reply = {mode:'auto', supported:true, temp:65001, state:3, rpm:0, pwm:128, fault:true}; await tick();
+		assert.deepEqual(values(), ['3 / 3','0 RPM','128 / 255','系统自动']);
 		assert.match(view.textContent,/请检查风扇/);
 		assert.match(view.textContent,/请检查散热状态/);
-		assert.equal(view.querySelector('strong').style.color, 'rgb(249, 115, 22)');
+		assert.equal(readings()[1], '65°C');
+		assert.equal(meters[1].style.getPropertyValue('--heat'), '#f97316');
+		temps = {cpu:65000,wan:75000,wifi:0}; await tick();
+		assert.deepEqual(readings(), ['65°C','65°C','75°C','0°C']);
+		assert.deepEqual(meters.map(m => m.style.getPropertyValue('--heat').split(',')[0]),
+			['#eab308','#f97316','#f97316','var(--success']);
 		let changes = 0;
 		const observer = new w.MutationObserver(records => { changes += records.length; });
-		observer.observe(view.querySelector('.sbe-fan'), { attributes:true, childList:true, subtree:true });
+		observer.observe(view, { attributes:true, childList:true, subtree:true });
 		await tick(); assert.equal(changes + observer.takeRecords().length, 0, 'unchanged readings must not rewrite styles');
 		observer.disconnect();
 		reply = null; await tick(); assert.deepEqual(values(), ['—','—','—','—']);
-		assert.equal(view.querySelector('strong').style.color, '');
-		reply = {temp:0, rpm:false, pwm:'', mode:'invalid'}; await tick(); assert.deepEqual(values(), ['0°C','—','—','—']);
+		assert.deepEqual(readings(), ['65°C','—','75°C','0°C']);
+		assert.equal(meters[1].style.getPropertyValue('--heat'), '');
+		temps = null;
+		reply = {temp:0, state:false, rpm:false, pwm:'', mode:'invalid'}; await tick(); assert.deepEqual(values(), ['—','—','—','—']);
+		assert.deepEqual(readings(), ['—','0°C','—','—']);
+		assert.deepEqual(fills(), ['0%','3%','0%','0%']);
+		temps = {cpu:false, wan:150001, wifi:'45000'};
 		reply = initial; await tick();
-		Object.defineProperty(doc, 'hidden', {value:true}); const before = reads; await tick(); assert.equal(reads,before);
+		assert.deepEqual(readings(), ['—','44.3°C','—','—']);
+		Object.defineProperty(doc, 'hidden', {value:true}); const before = [reads, tempReads];
+		await tick(); assert.deepEqual([reads, tempReads], before);
 		const saving = app.handleSaveApply(null, '0');
 		view.remove(); await saving;
 		assert.equal(applies,1,'leaving while Save is pending must not apply all staged changes');

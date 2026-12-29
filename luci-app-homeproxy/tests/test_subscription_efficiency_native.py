@@ -31,7 +31,7 @@ def section_id(url, label):
 class NativeSubscriptionEfficiency(unittest.TestCase):
     def run_main(self, payloads, original=EMPTY, *, fault=(), reload_ok=True,
                  native_settings=False, fs_fault='', partial_commit=False, concurrent=False, reload_status=None,
-                 updater_source=None, native_service=False, service_state=12):
+                 updater_source=None, native_service=False, service_state=12, features=None):
         helper = (BASE / 'homeproxy.uc').read_text()
         updater = updater_source if updater_source is not None else (BASE / 'update_subscriptions.uc').read_text()
         with tempfile.TemporaryDirectory(prefix='native-sub-work-') as directory:
@@ -78,6 +78,8 @@ function log_error(...a){warn('ERROR '+sprintf('%J',a)+'\\n');}
                 source += "const user_agent='fixture',allow_insecure='0',packet_encoding='xudp',filter_mode='disabled',filter_keywords=[];\n"
             source += helper[helper.index('export function isEmpty'):helper.index('export function strToBool')].replace('export function', 'function')
             source += parser_fixture.PREAMBLE[parser_fixture.PREAMBLE.index('function validation'):].replace('function log(...args) {}', "function log(...args){warn(join(' ',args)+'\\n');}")
+            if features is not None:
+                source += 'for (let tag, enabled in ' + json.dumps(features) + ') sing_features[tag] = enabled;\n'
             status = int(not reload_ok) if reload_status is None else reload_status
             if native_service:
                 from test_reload import PROCD, RC, fn
@@ -317,6 +319,40 @@ exit(code);'''
                     self.assertEqual(state['returncode'], 1, state['stderr'])
                     self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in state['calls']))
                     self.assertNotIn('RELOAD\n', state['stderr'])
+
+    def test_wireguard_refresh_requires_tiny_support_and_complete_endpoint(self):
+        selected = section_id(URL, 'shared')
+        original = EMPTY.replace("'nil'", f"'{selected}'") + f" list main_urltest_nodes '{selected}'\n"
+        seed = self.run_main({URL: json.dumps([NODE])}, original)
+        self.assertEqual(seed['returncode'], 0, seed['stderr'])
+        wg = {'type': 'wireguard', 'name': 'shared', 'server': 'proxy.example', 'port': 51820,
+              'ip': '192.0.2.2', 'ipv6': '2001:db8::2/128',
+              'private-key': base64.b64encode(b'a' * 32).decode(),
+              'public-key': base64.b64encode(b'b' * 32).decode()}
+        both = dict(with_wireguard=True, with_gvisor=True)
+
+        def refresh(features, entry, before=seed['after']):
+            return self.run_main({URL: 'proxies:\n- ' + json.dumps(entry)}, before, features=features)
+
+        for features, changes in [(dict(with_gvisor=True), {}), (dict(with_wireguard=True), {}),
+                                  (both, {'private-key': None}), (both, {'public-key': None}),
+                                  (both, {'public-key': 'broken'}), (both, {'ip': None, 'ipv6': None}),
+                                  (both, {'ip': '192.0.2.2/33'}), (both, {'ipv6': '192.0.2.2'})]:
+            with self.subTest(features=features, changes=changes):
+                entry = {k: v for k, v in {**wg, **changes}.items() if v is not None}
+                state = refresh(features, entry)
+                self.assertEqual(state['returncode'], 1, state['stderr'])
+                self.assertEqual(state['after'], seed['after'])
+                self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in state['calls']))
+                self.assertNotIn('RELOAD\n', state['stderr'])
+        state = refresh(both, wg)
+        self.assertEqual(state['returncode'], 0, state['stderr'])
+        self.assertEqual(state['config']['main_node'], selected)
+        self.assertEqual(state['sections'][0]['type'], 'wireguard')
+        self.assertEqual(state['sections'][0]['wireguard_local_address'], ['192.0.2.2/32', '2001:db8::2/128'])
+        repeat = refresh(both, wg, state['after'])
+        self.assertEqual(repeat['returncode'], 0, repeat['stderr'])
+        self.assertFalse(any(c[0] in ('set', 'delete', 'commit') for c in repeat['calls']))
 
     def test_incomplete_shadowsocks_cannot_erase_existing_credentials(self):
         seed = self.run_main({URL: json.dumps([NODE])})

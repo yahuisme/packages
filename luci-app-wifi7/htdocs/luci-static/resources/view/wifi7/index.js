@@ -646,7 +646,12 @@ return view.extend({
 						var key = r + '/' + iface + ':' + s.frequency;
 						// A new or reset BSS has no delta; keep this tick's valid reading.
 						var utilization = telemetry.delta(s, previous[key]);
-						if (utilization != null) stats[r].util = utilization;
+						if (utilization != null) {
+							// Another interface or iwinfo may establish the current frequency later.
+							var radioStats = stats[r];
+							(radioStats.surveyUtil ||= Object.create(null))[s.frequency] = utilization;
+							if (!radioStats.current) radioStats.util = utilization;
+						}
 						nextPrevious[key] = s;
 					});
 					if (clientsSkipped) return;
@@ -701,7 +706,7 @@ return view.extend({
 					var r = radioFor(h.socket, h.freq), u = telemetry.utilization(h.chan_util_avg);
 					if (!r) return;
 					var s = stats[r];
-					if (u != null) s.util = u;
+					if (u != null && (!s.current || Number(h.freq) === s.current.frequency)) s.hostapdUtil = u;
 					if (h.state !== 'ENABLED' || Number(h.freq) !== s.current?.frequency || s.count === null) return;
 					var count = associations(h, s.seen ||= Object.create(null));
 					s.count = count == null ? null : (s.count || 0) + count;
@@ -748,7 +753,9 @@ return view.extend({
 			var cls = 'wifi7-status-badge' + (up === true ? ' wifi7-badge-up' : up === false ? ' wifi7-badge-disabled' : '');
 			if (c.state.className !== cls) c.state.className = cls;
 			var current = stats && stats.current;
-			text(c.util, !stats || stats.util == null ? '—' : stats.util + '%');
+			// Without a known channel, retain the survey-only fallback.
+			var util = stats?.hostapdUtil ?? (current ? stats.surveyUtil?.[current.frequency] : stats?.util);
+			text(c.util, util == null ? '—' : util + '%');
 			text(c.channel, current && current.channel ? current.channel + ' / ' + (current.width || '—') : '—');
 			text(c.power, current && current.txpower != null ? current.txpower + ' dBm' : '—');
 			var freq = up !== false && current?.frequency;

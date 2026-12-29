@@ -9,6 +9,71 @@ function response(h,req,value) {
  return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,value]}))};
 }
 (async()=>{
+ const delayed=await pageBoot('client',{}, {resources:[{type:'dashboard',installed:false}]});
+ try {
+  const dashboard=()=>delayed.root().querySelector('[data-name="_dashboard_resources"]');
+  let resume,installed=false,writes=0;
+  const render=delayed.map.renderChildren;
+  delayed.map.renderChildren=async function(...args) {
+   const nodes=await render.apply(this,args);
+   await new Promise(resolve=>resume=resolve);
+   return nodes;
+  };
+  const post=delayed.mods.request.post;
+  delayed.mods.request.post=async(url,req)=>{
+   if(req.params[2]==='dashboard_manage') { writes++;installed=true;return response(delayed,req,{status:0}); }
+   if(req.params[2]==='resources_get')return response(delayed,req,{resources:[{type:'dashboard',installed}]});
+   return post(url,req);
+  };
+  const reset=delayed.map.reset();await until(()=>resume,'reset built a detached resource widget');
+  dashboard().querySelector('button').click();await until(()=>/Remove/.test(dashboard().textContent),'live refresh');
+  resume();await reset;await tick();
+  await until(()=>/Remove/.test(dashboard().textContent),'late mount must not revert installed dashboard to Download');
+  assert.equal(writes,1);
+  console.log('PASS resource revision rechecked on late mount, no second mutation');
+ } finally {delayed.w.close();}
+ const service=await pageBoot('client');
+ try {
+  let reply;
+  service.setHandler((obj,method)=>{
+   if(obj==='service')return reply;
+   if(method==='current_node_get')return {mode:'urltest',selected:true,active:{label:'last selection'}};
+  });
+  const instance=running=>({homeproxy:{instances:{'sing-box-c':{running}}}});
+  const check=async(value,expected)=>{
+   reply=value;await Promise.all(service.polls().map(p=>p()));
+   const status=service.root().querySelector('#service_status');
+   assert.equal(status.querySelector('strong').textContent,expected,JSON.stringify(value));
+   if(expected!=='Status unavailable')assert.equal(status.textContent.includes('last selection'),expected==='RUNNING');
+  };
+  await check(instance(true),'RUNNING');
+  for(const value of [instance(false),{}, {homeproxy:{}},{homeproxy:{instances:{}}}])await check(value,'NOT RUNNING');
+  for(const value of [instance(null),instance('false'),{homeproxy:null},{homeproxy:{instances:[]}}])await check(value,'Status unavailable');
+  await check(instance(true),'RUNNING');
+  console.log('PASS client status: stopped suppresses stale URLTest; malformed flags stay unknown; recovery');
+ } finally {service.w.close();}
+ const saved=await pageBoot('client',{}, {values:{config:{dashboard_enabled:'0',dashboard_port:'9095',ipv6_support:'1'}}});
+ try {
+  const option=name=>saved.map.lookupOption(name,'config')[0];
+  const set=(name,value)=>{
+   option(name).getUIElement('config').setValue(value);
+   option(name).triggerValidation('config');saved.map.checkDepends();
+  };
+  for(const field of ['routing_port','dashboard_port']) {
+   set('dashboard_enabled','1');set('ipv6_support','0');set(field,'70000');
+   await assert.rejects(saved.map.save(null,true),/invalid/i);
+   assert(!saved.calls.some(c=>c.obj==='uci'&&['set','delete'].includes(c.method)));
+   await saved.map.reset();await tick();
+   for(const [name,value] of [['dashboard_enabled','0'],['ipv6_support','1']]) {
+    assert.equal(saved.mods.uci.get('homeproxy','config',name),value,field+' rejection leaked '+name);
+    assert.equal(option(name).formvalue('config'),value);
+   }
+  }
+  set('routing_mode','global');set('dashboard_enabled','1');set('dashboard_port','9195');
+  await saved.map.save(null,true);
+  assert(saved.calls.some(c=>c.obj==='uci'&&c.method==='set'&&c.p.section==='config'&&c.p.values.dashboard_port==='9195'));
+  console.log('PASS invalid routing/dashboard ports: no sibling edits in UCI, Reset or RPC; corrected save writes');
+ } finally {saved.w.close();}
  const h=await pageBoot('client');
  try {
   const dashboard=()=>h.root().querySelector('[data-name="_dashboard_resources"]');

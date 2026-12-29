@@ -154,8 +154,18 @@ function injectCSS(root) {
 return view.extend({
 	load: function() { return uci.load('fan'); },
 
+	async handleSaveApply(ev, mode) {
+		const map = this.map;
+		const active = () => this.map === map && map.root.isConnected && !map.readonly && L.hasViewPermission();
+		if (!active()) return;
+		await map.save();
+		// A late Save may finish after navigation. Do not apply another page's changes.
+		if (active()) ui.changes.apply(mode == '0');
+	},
+
 	render: function() {
 		var map = new form.Map('fan', _('Airoha Fan Settings'), _('Configure fan control mode and speed curves.'));
+		this.map = map;
 		var parse = map.parse;
 		map.parse = function() {
 			// Native parse stages each option separately. Validate the active form

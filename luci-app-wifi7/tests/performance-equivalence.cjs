@@ -40,6 +40,8 @@ function baselineSources(root) {
    // refreshed with the driver options. The old option-building cost stays.
    let text = source.toString();
    for (const [before, after] of [
+    // The DFS sample (5260 MHz) is not utilization for the active 5180 MHz link.
+    ['if (r && u != null) stats[r].util = u;', 'if (r && u != null && (!stats[r].current || stats[r].current.frequency === +h.freq)) stats[r].util = u;'],
     // The fixture reports two iw links but no sensor, BSS count, country or noise.
     // Extend the old renderer independently, retaining its original work and all snapshots.
     ["['util', _('Channel Utilization')]]", "['util', _('Channel Utilization')], ['frequency', _('Operating frequency')], ['noise', _('Noise floor')], ['count', _('Reported associations')], ['region', _('Driver country code')]]"],

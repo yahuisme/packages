@@ -22,7 +22,10 @@ msgstr ""
 msgid "Check the fan"
 msgstr ""
 
-msgid "Chip thermal zone"
+msgid "Kernel request"
+msgstr ""
+
+msgid "Cooling level"
 msgstr ""
 
 msgid "Committed mode"
@@ -73,7 +76,7 @@ msgstr ""
 msgid "SBE1V1K Fan Control"
 msgstr ""
 
-msgid "SoC temperature"
+msgid "Temperatures"
 msgstr ""
 
 msgid "System automatic"

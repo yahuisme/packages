@@ -346,7 +346,7 @@ return view.extend({
 					    current = res[1],
 					    current_label = null;
 
-					if (current?.mode === 'urltest') {
+					if (isRunning !== false && current?.mode === 'urltest') {
 						let active = current.active || {};
 						let nodeName = current.error === 'clash_api_unavailable' ? _('Status unavailable') :
 							current.error === 'missing_current_proxy' ? _('Waiting for node selection') :
@@ -456,12 +456,12 @@ return view.extend({
 		o.retain = true;
 		o.validate = validateDnsServer;
 
-		// Reject before LuCI stages sibling fields (notably the IPv6 switch).
-		const parseMap = m.parse;
+		// Reject before LuCI stages sibling fields (notably IPv6 and Dashboard).
+		const parseMap = m.parse, settings = s;
 		m.parse = function() {
-			for (const name of ['dns_server', 'china_dns_server']) {
-				const field = this.lookupOption(name, 'config')?.[0];
-				if (field?.isActive('config') && !field.isValid('config'))
+			for (const field of settings.children) {
+				if ((field.tab === 'routing' || field.tab === 'dashboard') &&
+				    field.isActive('config') && !field.isValid('config'))
 					return field.parse('config');
 			}
 			return parseMap.call(this);

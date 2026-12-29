@@ -79,9 +79,15 @@ acc_hardware() {
                     # the exact discovered table, not table existence or PPE load.
                     [ -n "$name" ] || { printf null; return; }
                     text=$(nft list flowtable "$family" "$table" "$name" 2>/dev/null) || { printf null; return; }
-                    value=$(printf '%s\n' "$text" | awk '
-                        /^[ \t]*flags[ \t]+/ { gsub(/[,;]/," "); for(i=2;i<=NF;i++) if($i=="offload") found=1 }
-                        END { print found ? 1 : 0 }') || { printf null; return; }
+                    # An empty or truncated reply is not a table without offload.
+                    value=$(printf '%s\n' "$text" | awk -v family="$family" -v name="$name" '
+                        !NF { next }
+                        stage==0 && $1=="table" && $2==family && $3=="fw4" && $4=="{" { stage=1; next }
+                        stage==1 && $1=="flowtable" && $2==name && $3=="{" { stage=2; next }
+                        (stage==2 || stage==3) && $1=="}" { stage++; next }
+                        stage!=2 { exit 1 }
+                        $1=="flags" { gsub(/[,;]/," "); for(i=2;i<=NF;i++) if($i=="offload") found=1 }
+                        END { if(stage!=4) exit 1; print found ? 1 : 0 }') || { printf null; return; }
                     case "$value" in 1) result=1;; 0) :;; *) printf null; return;; esac
                 fi
             fi
@@ -337,7 +343,8 @@ set_acceleration() (
     fi
     for file in $acc_files; do
         [ -f "$tmp/new/$file" ] || continue
-        [ ! -e "/etc/sysctl.d/$file" ] || { [ -f "/etc/sysctl.d/$file" ] && [ ! -L "/etc/sysctl.d/$file" ] && cp -p "/etc/sysctl.d/$file" "$tmp/old/$file"; } || { acc_error prepare; exit; }
+        [ ! -L "/etc/sysctl.d/$file" ] || { acc_error prepare; exit; }
+        [ ! -e "/etc/sysctl.d/$file" ] || { [ -f "/etc/sysctl.d/$file" ] && cp -p "/etc/sysctl.d/$file" "$tmp/old/$file"; } || { acc_error prepare; exit; }
     done
     for key in $acc_keys; do
         [ -f "$tmp/want/$key" ] || continue

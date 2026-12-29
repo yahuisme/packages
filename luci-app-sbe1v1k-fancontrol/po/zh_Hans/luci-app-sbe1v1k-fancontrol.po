@@ -22,9 +22,6 @@ msgstr "请检查散热状态"
 msgid "Check the fan"
 msgstr "请检查风扇"
 
-msgid "Chip thermal zone"
-msgstr "芯片温区"
-
 msgid "Committed mode"
 msgstr "已提交模式"
 
@@ -73,8 +70,14 @@ msgstr "读取失败"
 msgid "SBE1V1K Fan Control"
 msgstr "SBE1V1K 风扇控制"
 
-msgid "SoC temperature"
-msgstr "SoC 温度"
+msgid "Cooling level"
+msgstr "温控档位"
+
+msgid "Kernel request"
+msgstr "内核请求"
+
+msgid "Temperatures"
+msgstr "温度"
 
 msgid "System automatic"
 msgstr "系统自动"

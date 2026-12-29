@@ -7,6 +7,29 @@ async function until(test, message) {
  for (let i = 0; i < 200 && !test(); i++) await tick();
  assert(test(), message);
 }
+async function delayedMount() {
+ let now = 0, generation = 0;
+ const h = await boot({setup(w) { w.performance.now = () => now; }, reply(o, m) {
+  if (m === 'getWirelessDevices') return [0,{radio1:{up:true,interfaces:[{section:'mlo0',ifname:'ap-mld-' + ++generation,mld:true}]}}];
+ }});
+ try {
+  const render = h.mods.form.Map.prototype.render;
+  let release;
+  h.mods.form.Map.prototype.render = function(...args) {
+   return render.apply(this, args).then(node => new Promise(resolve => { release = () => resolve(node); }));
+  };
+  await h.tab(2);
+  await until(() => release, 'first runtime loaded, native render held');
+  const before = generation;
+  now += 5000;
+  release();
+  await until(() => h.q('.mlo-map'), 'MLO mounted');
+  await tick();
+  assert.equal(generation, before + 1, 'expired first paint needs one fresh runtime read without waiting for Poll');
+  assert(h.q('.mlo-summary').textContent.includes('ap-mld-' + generation));
+  h.node.remove(); await tick(); assert.equal(h.polls.size, 0);
+ } finally { h.w.close(); }
+}
 async function test(kind) {
  const h = await boot();
  try {
@@ -66,4 +89,5 @@ async function test(kind) {
 }
 (async () => {
  for (const kind of ['rpc', 'render']) await test(kind);
+ await delayedMount();
 })().catch(error => { console.error(error); process.exitCode = 1; });

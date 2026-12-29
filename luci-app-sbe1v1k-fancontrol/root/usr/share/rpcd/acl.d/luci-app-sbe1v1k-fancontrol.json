@@ -2,7 +2,7 @@
 	"luci-app-sbe1v1k-fancontrol": {
 		"description": "Grant access to SBE1V1K fan control",
 		"read": {
-			"ubus": { "luci.sbe1v1kfan": [ "status" ] },
+			"ubus": { "luci.sbe1v1kfan": [ "status" ], "luci": [ "getTempInfo" ] },
 			"uci": [ "sbe1v1kfan" ]
 		},
 		"write": { "uci": [ "sbe1v1kfan" ] }

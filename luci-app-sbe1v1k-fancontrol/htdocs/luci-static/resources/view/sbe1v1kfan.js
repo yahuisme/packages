@@ -8,6 +8,7 @@
 
 const config = 'sbe1v1kfan';
 const status = rpc.declare({ object: 'luci.sbe1v1kfan', method: 'status', reject: true });
+const temperatures = rpc.declare({ object: 'luci', method: 'getTempInfo', reject: true });
 const degrees = new Intl.NumberFormat('en', { maximumFractionDigits: 1, useGrouping: false });
 const modes = { auto: _('System automatic'), quiet: _('Quiet'), boost: _('Enhanced'), full: _('Full speed') };
 
@@ -19,32 +20,54 @@ function color(t) {
 	return 'var(--danger,var(--error-color-high,#b91c1c))';
 }
 
-function dashboard(initial, sampled, configure) {
-	const cards = [_('SoC temperature'), _('Fan speed'), _('PWM output'), _('Committed mode')].map(title =>
+// The firmware overview exposes CPU, WAN and WiFi separately from the fan.
+function sample(request, previous) {
+	if (previous && performance.now() - previous.time < 5000) return previous;
+	return request().then(data => ({ data, time: performance.now() }), () => null);
+}
+
+function dashboard(fan, sensors, configure) {
+	const cards = [_('Cooling level'), _('Fan speed'), _('PWM output'), _('Committed mode')].map(title =>
 		E('div', {}, [ E('span', {}, title), E('strong'), E('span') ]));
 	const box = E('div', { 'class': 'sbe-fan' }, cards);
+	const meters = ['CPU', 'SoC', '10G WAN', 'WiFi'].map(label =>
+		E('div', {}, [ E('span', {}, label), E('b'), E('div', { 'aria-hidden': 'true' }, [ E('i') ]) ]));
+	const panel = E('div', { 'class': 'cbi-section' }, [
+		E('h3', { 'class': 'cbi-section-title' }, _('Temperatures')),
+		E('div', { 'class': 'sbe-temps' }, meters)
+	]);
 	const style = E('style', {}, `
-		.sbe-fan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:8px;margin-bottom:16px}
+		.sbe-fan:not(.hidden){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:16px}
 		.sbe-fan>div{min-width:0;min-height:96px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;gap:4px;padding:8px 16px;overflow-wrap:anywhere;border:1px solid var(--cbi-border-color,var(--hairline,#ddd));border-radius:6px;background:var(--cbi-section-bg,transparent)}
 		.sbe-fan strong{font-size:1.125em;font-variant-numeric:tabular-nums}
-		.sbe-fan span{color:var(--cbi-muted-color,var(--text-muted,#666))}`);
+		.sbe-fan span{color:var(--cbi-muted-color,var(--text-muted,#666))}
+		.sbe-temps:not(.hidden){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px}
+		.sbe-temps>div{display:grid;grid-template-columns:1fr auto;gap:8px;padding:8px 0}
+		.sbe-temps b{color:var(--heat,inherit);font-weight:inherit;font-variant-numeric:tabular-nums}
+		.sbe-temps>div>div{grid-column:1/-1;height:6px;border-radius:3px;overflow:hidden;background:var(--cbi-input-bg,var(--surface-sunken,#eee))}
+		.sbe-temps i{display:block;height:100%;border-radius:inherit;background:var(--heat);transition:width .3s,background .3s}
+		.sbe-dashboard{container-type:inline-size}
+		@container (min-width:664px){.sbe-fan:not(.hidden){grid-template-columns:repeat(4,minmax(0,1fr))}}
+		@container (max-width:520px){.sbe-temps:not(.hidden){grid-template-columns:1fr}.sbe-fan>div{padding:8px}}`);
 	function set(i, value, sub) {
 		const [, main, hint] = cards[i].children;
 		if (main.textContent !== value) main.textContent = value;
 		if (hint.textContent !== sub) hint.textContent = sub;
 	}
-	let lastColor;
-	function draw(s) {
-		const t = Number.isInteger(s.temp) && s.temp >= -40000 && s.temp <= 150000 ? s.temp / 1000 : null;
+	function draw(s, temps) {
+		[temps.cpu, s.temp, temps.wan, temps.wifi].forEach((raw, i) => {
+			const meter = meters[i], value = meter.children[1], fill = meter.lastChild.firstChild;
+			const t = Number.isInteger(raw) && raw >= -40000 && raw <= 150000 ? raw / 1000 : null;
+			const text = t == null ? '—' : degrees.format(t) + '°C';
+			const heat = color(t), width = (t == null ? 0 : Math.min(100, Math.max(3, t))) + '%';
+			if (value.textContent !== text) value.textContent = text;
+			if (meter.style.getPropertyValue('--heat') !== heat) meter.style.setProperty('--heat', heat);
+			if (fill.style.width !== width) fill.style.width = width;
+		});
 		const pwm = Number.isInteger(s.pwm) && s.pwm >= 0 && s.pwm <= 255 ? s.pwm : null;
 		const rpm = Number.isInteger(s.rpm) && s.rpm >= 0 && s.rpm <= 1350000 ? s.rpm : null;
 		const mode = Object.hasOwn(modes, s.mode) ? modes[s.mode] : null;
-		set(0, t == null ? '—' : degrees.format(t) + '°C', _('Chip thermal zone'));
-		const nextColor = color(t);
-		if (nextColor !== lastColor) {
-			cards[0].children[1].style.color = nextColor;
-			lastColor = nextColor;
-		}
+		set(0, Number.isInteger(s.state) && s.state >= 0 && s.state <= 3 ? s.state + ' / 3' : '—', _('Kernel request'));
 		set(1, rpm == null ? '—' : rpm + ' RPM', rpm === 0 ? _('Check the fan') : _('PWM fan'));
 		set(2, pwm == null ? '—' : pwm + ' / 255', pwm == null ? '—' : Math.round(pwm * 100 / 255) + '%');
 		let hint = !mode ? _('Read failed') : typeof s.profile_supported !== 'boolean' ? _('Mode not confirmed') :
@@ -57,31 +80,33 @@ function dashboard(initial, sampled, configure) {
 	let busy = false, mounting = true;
 	async function update() {
 		if (!box.isConnected) return poll.remove(update);
-		if (busy || document.hidden || (mounting && typeof initial?.profile_supported === 'boolean' && performance.now() - sampled < 5000)) return;
+		if (busy || document.hidden) return;
+		const nextFan = sample(status, mounting && typeof fan?.data?.profile_supported === 'boolean' && fan);
+		const nextTemps = sample(temperatures, mounting && sensors);
+		if (nextFan === fan && nextTemps === sensors) return;
 		busy = true;
 		try {
-			const reply = await status().catch(() => null);
+			const [reply, readings] = await Promise.all([nextFan, nextTemps]);
 			if (!box.isConnected) return;
-			draw(reply || {});
-			configure(reply);
+			draw(reply?.data || {}, readings?.data || {});
+			configure(reply?.data);
 		} finally {
 			busy = false;
 		}
 	}
-	draw(initial || {});
+	draw(fan?.data || {}, sensors?.data || {});
 	requestAnimationFrame(() => {
 		if (!box.isConnected) return;
 		update();
 		poll.add(update, 5);
 		mounting = false;
 	});
-	return [style, box];
+	return [style, E('div', { 'class': 'sbe-dashboard' }, [box, panel])];
 }
 
 return view.extend({
-	async load() {
-		const initial = await status().catch(() => null);
-		return { initial, sampled: performance.now() };
+	load() {
+		return Promise.all([sample(status), sample(temperatures)]);
 	},
 	// Native footer buttons disable only themselves. Never apply a skipped Save.
 	async action(kind, checked) {
@@ -107,16 +132,28 @@ return view.extend({
 	handleSave() { return this.action('save'); },
 	handleSaveApply(ev, mode) { return this.action('apply', mode == '0'); },
 	handleReset() { return this.action('reset'); },
-	render({ initial, sampled }) {
+	render([fan, sensors]) {
 		const map = new form.Map(config);
 		this.map = map;
 		const section = map.section(form.NamedSection, 'settings', 'fan', _('Fan settings'));
 		const mode = section.option(form.ListValue, 'mode', _('Control mode'));
 		mode.rmempty = false;
 		for (const key in modes) mode.value(key, modes[key]);
+		// Native selects otherwise default an unknown saved mode to auto.
+		const renderWidget = mode.renderWidget;
+		mode.renderWidget = function(sid, index, value) {
+			const node = renderWidget.apply(this, arguments);
+			if (typeof value !== 'string' || !Object.hasOwn(modes, value)) {
+				const select = node.querySelector('select');
+				select.appendChild(E('option', { value: '', disabled: true }, [ _('Invalid mode') ]));
+				select.value = '';
+			}
+			return node;
+		};
 		let available;
 		mode.validate = (sid, value) => (Object.hasOwn(modes, value) && (available || value === 'auto')) || _('Invalid mode');
 		map.modeError = () => available == null ? _('Read failed') :
+			!mode.formvalue('settings') ? _('Invalid mode') :
 			!available && mode.formvalue('settings') !== 'auto' && _('Requires native kernel support');
 		// Preserve the native selection and any unsaved draft. Only Save/Reset
 		// may replace the form controls; polling just updates their availability.
@@ -125,7 +162,7 @@ return view.extend({
 			if (!select) return;
 			select.disabled = available == null || map.readonly || !L.hasViewPermission();
 			for (const option of select.options) {
-				option.disabled = !available && option.value !== 'auto';
+				option.disabled = !option.value || (!available && option.value !== 'auto');
 				option.hidden = option.disabled && !option.selected;
 			}
 			map.root.querySelector('.cbi-value-description').textContent = mode.description;
@@ -137,9 +174,12 @@ return view.extend({
 			mode.description = available == null ? _('Mode support unknown. Retrying…') : available ?
 				_('Quiet lowers only the second PWM step to 54. Enhanced: minimum 128. Full speed: 255. All modes retain overheat protection.') :
 				_('Only system automatic is available without the matching kernel driver.');
-			if (map.root) syncMode();
+			if (map.root) {
+				syncMode();
+				mode.triggerValidation('settings');
+			}
 		}
-		configure(initial);
+		configure(fan?.data);
 		map.renderContents = async function() {
 			const node = await form.Map.prototype.renderContents.call(this);
 			syncMode();
@@ -165,7 +205,7 @@ return view.extend({
 			reload = false;
 		};
 		return map.render().then(node => E('div', {}, [
-			E('h2', {}, _('SBE1V1K Fan Control')), ...dashboard(initial, sampled, configure), node
+			E('h2', {}, _('SBE1V1K Fan Control')), ...dashboard(fan, sensors, configure), node
 		]));
 	}
 });

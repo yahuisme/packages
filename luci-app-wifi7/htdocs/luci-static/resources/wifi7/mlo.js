@@ -203,7 +203,10 @@ return baseclass.extend({
 			uci.unload('network');
 			throw error;
 		});
-		return Promise.all([ uci.load('wireless'), network, fetchRuntime(operation) ]);
+		return Promise.all([ uci.load('wireless'), network, fetchRuntime(operation).then(runtime => {
+			runtime.sampled = performance.now();
+			return runtime;
+		}) ]);
 	},
 
 	pause: function() {
@@ -620,7 +623,8 @@ return baseclass.extend({
 				}
 				seen = true;
 				// Reuse a successful first paint, not a failed read or a tab reentry.
-				if ((initial === true && !runtime.unknown) || !mloActive || document.visibilityState === 'hidden')
+				if (!mloActive || document.visibilityState === 'hidden' ||
+					(initial === true && !runtime.unknown && performance.now() - runtime.sampled < 5000))
 					return Promise.resolve();
 				if (inflight)
 					return inflight;

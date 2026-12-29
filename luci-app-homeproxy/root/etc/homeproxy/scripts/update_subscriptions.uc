@@ -879,17 +879,33 @@ function parse_mihomo_proxy(proxy) {
 		};
 		break;
 	case 'wireguard': {
-		let wg_addresses = [];
-		if (has_value(proxy.ip))
-			push(wg_addresses, to_string(proxy.ip));
-		if (has_value(proxy.ipv6))
-			push(wg_addresses, to_string(proxy.ipv6));
+		// renderEndpoint uses the userspace stack, just like the node editor.
+		if (!sing_features.with_wireguard || !sing_features.with_gvisor) {
+			log('Skipping WireGuard node without sing-box WireGuard and gVisor support.');
+			return null;
+		}
+		for (let key in [proxy['private-key'], proxy['public-key']])
+			if (type(key) !== 'string' || !match(key, /^[A-Za-z0-9+\/]{43}=$/))
+				return null;
+
+		// Mihomo also accepts bare local IPs; sing-box expects prefixes.
+		const wg_addresses = [];
+		for (let field in ['ip', 'ipv6']) {
+			const value = proxy[field];
+			if (!has_value(value)) continue;
+			const bits = field === 'ip' ? 32 : 128;
+			const parts = type(value) === 'string' && match(value, /^([^\/]+)(\/([0-9]{1,3}))?$/);
+			if (!parts || length(iptoarr(parts[1])) * 8 !== bits || (parts[2] && int(parts[3], 10) > bits))
+				return null;
+			push(wg_addresses, parts[2] ? value : `${value}/${bits}`);
+		}
+		if (!length(wg_addresses)) return null;
 		config = {
 			label: proxy.name,
 			type: 'wireguard',
 			address: proxy.server,
 			port: to_string(proxy.port),
-			wireguard_local_address: length(wg_addresses) ? wg_addresses : null,
+			wireguard_local_address: wg_addresses,
 			wireguard_private_key: proxy['private-key'],
 			wireguard_peer_public_key: proxy['public-key'],
 			wireguard_pre_shared_key: proxy['pre-shared-key'],

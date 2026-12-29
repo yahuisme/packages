@@ -13,8 +13,12 @@ Interface ap-mld
 @@ survey ap-mld 0
  frequency: 5180 MHz [in use]
  noise: -94 dBm
+ channel active time: 100 ms
+ channel busy time: 10 ms
  frequency: 5200 MHz [in use]
  noise: -71 dBm
+ channel active time: 100 ms
+ channel busy time: 25 ms
 @@ hostapd ap-mld_link7 0
 state=ENABLED
 freq=5180
@@ -43,6 +47,14 @@ num_sta[0]=0
   if(!ath)assert.equal(info()[0],`WM, DSP ${fw}\nWA Firmware Version: v2`);
   assert.deepEqual(info().slice(2),[ath?'Qualcomm QCN9274 × 3':'MediaTek MT7996',ath?'50.2 °C':'45 °C','5 GHz + 6 GHz']);
   assert.deepEqual(values().slice(3),['5180 MHz','-94 dBm','2','US']);
+  raw=raw.replaceAll('time: 100 ms','time: 200 ms').replace('time: 10 ms','time: 30 ms').replace('time: 25 ms','time: 100 ms');
+  await h.poll();
+  const survey=values()[2];
+  raw+='@@ hostapd other 0\nstate=ENABLED\nfreq=5200\nchan_util_avg=255\nbss[0]=other\nnum_sta[0]=5\n';
+  await h.poll();
+  assert.deepEqual([survey,values()[2],values()[5]],['20%','—','2'],'only current-channel survey and hostapd readings belong on this card');
+  raw=raw.replace('freq=5200','freq=5180').replace('chan_util_avg=255','chan_util_avg=0').replace('num_sta[0]=5','num_sta[0]=0');
+  await h.poll();assert.equal(values()[2],'0%');
   raw=raw.replace('noise: -94','noise: 0').replace('num_sta[0]=2','num_sta[0]=0').replace('@@ temperature mt76 45000','@@ temperature mt76 0');
   await h.poll();assert.deepEqual(values().slice(3),['5180 MHz','-89 dBm','0','US']);
   if(!ath)assert.equal(info()[3],'0 °C');

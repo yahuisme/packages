@@ -506,6 +506,31 @@ class Backend(unittest.TestCase):
         bind.unlink(); bind.mkdir()
         self.assertIsNone(self.call('getPpeStatus')['bound_entries'])
 
+    def test_apply_capability_snapshot(self):
+        desired = dict(governor='performance', freq='1400000')
+        self.assertEqual(self.call('saveSettings', desired), dict(result='ok'))
+        rpc = self.root / 'trace-reads'
+        rpc.write_text(BACKEND.read_text().replace('read_value() {', '''read_value() {
+    echo "${1##*/}" >> "$ROOT/reads"
+    if [ "${1##*/}" = "$FAIL_READ" ]; then cat "$1"; return 1; fi
+'''))
+        trace = self.root / 'reads'
+        before = {p.name: p.stat().st_mtime_ns for p in self.policy.iterdir()}
+        for fail in ('scaling_available_governors', 'scaling_available_frequencies',
+                     'scaling_governor', 'scaling_max_freq', ''):
+            trace.write_text('')
+            result = json.loads(subprocess.check_output(
+                ['busybox', 'ash', str(rpc), 'call', 'applySettings'], input=b'{}', timeout=5,
+                env=dict(self.env, FAIL_READ=fail)))
+            if fail:
+                self.assertIn(fail, trace.read_text().splitlines())
+                self.assertEqual(result, dict(error='invalid' if 'available' in fail else 'unavailable'))
+                self.assertEqual(before, {p.name: p.stat().st_mtime_ns for p in self.policy.iterdir()})
+            else:
+                self.assertEqual(result, dict(result='ok'))
+                self.assertCountEqual([name for name in trace.read_text().splitlines() if 'available' in name],
+                                      ['scaling_available_governors', 'scaling_available_frequencies'])
+
     def test_cpu_validation(self):
         payload = {'governor': 'performance', 'freq': '1400000'}
         before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.policy.iterdir()}
@@ -743,6 +768,15 @@ class Backend(unittest.TestCase):
         self.assertEqual(self.call('saveSettings', dict(governor='powersave', freq='500000', expected='null')),
                          dict(error='invalid'))
         self.assertEqual(self.call('getSettings')['pending'], first)
+
+    def test_failed_filter_output_is_not_a_valid_setting(self):
+        wrapped = self.root / 'partial-filter'
+        wrapped.write_text('#!/bin/sh\n"$REAL_JSONFILTER" "$@" || exit 1\ncase "$*" in *"-e @.freq"*) exit 1;; esac\n')
+        wrapped.chmod(0o700)
+        self.env.update(REAL_JSONFILTER=self.env['NPU_JSONFILTER'], NPU_JSONFILTER=str(wrapped))
+        self.assertEqual(self.call('saveSettings', dict(governor='performance', freq='1400000')),
+                         dict(error='invalid'))
+        self.assertIsNone(self.call('getSettings')['pending'])
 
     def test_apply_expected_snapshot_rejects_another_sessions_save(self):
         original = dict(governor='performance', freq='1400000')

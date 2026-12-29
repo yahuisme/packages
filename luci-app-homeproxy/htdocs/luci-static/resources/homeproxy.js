@@ -380,7 +380,16 @@ return baseclass.extend({
 		return callServiceList('homeproxy').then((res) => {
 			if (!res || typeof res !== 'object' || Array.isArray(res))
 				throw new Error('Invalid service status response');
-			return res.homeproxy?.instances?.[instance]?.running === true;
+			if (!Object.keys(res).length) return false;
+			const service = res.homeproxy;
+			if (!service || typeof service !== 'object' || Array.isArray(service)) return null;
+			// procd omits instances for an empty service definition.
+			if (!Object.hasOwn(service, 'instances')) return false;
+			const instances = service.instances;
+			if (!instances || typeof instances !== 'object' || Array.isArray(instances)) return null;
+			if (!Object.hasOwn(instances, instance)) return false;
+			const running = instances[instance]?.running;
+			return typeof running === 'boolean' ? running : null;
 		});
 	},
 

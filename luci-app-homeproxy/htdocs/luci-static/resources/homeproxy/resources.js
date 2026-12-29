@@ -88,7 +88,7 @@ function getResources(o, types, previous) {
 	const resourceResults = {};
 	let root;
 	const sync = () => buttons.forEach((b) => {
-		b.disabled = state.busy || (o.map.readonly && b.dataset.readOnly !== 'true');
+		b.disabled = revision !== state.revision || state.busy || (o.map.readonly && b.dataset.readOnly !== 'true');
 	});
 	const refresh = () => root.isConnected && getResources(o, types, root);
 	const setResourceResult = (type, text, status) => {
@@ -268,6 +268,8 @@ function getResources(o, types, previous) {
 			Object.entries(state.results).forEach(([type, result]) => paintResult(type, result.text, result.status));
 			sync();
 			state.wake?.();
+			// Other Map children may have delayed attachment past a completed update.
+			if (revision !== state.revision) refresh();
 		}, () => { state.views.delete(view); state.wake?.(); });
 		if (previous) previous.replaceWith(root);
 		return root;
