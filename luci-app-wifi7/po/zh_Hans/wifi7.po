@@ -202,6 +202,27 @@ msgstr "MLO 接口"
 msgid "MLO requires at least two radio devices"
 msgstr "MLO 至少需要两个射频设备"
 
+msgid "Operating frequency"
+msgstr "工作频率"
+
+msgid "Noise floor"
+msgstr "信道噪声"
+
+msgid "Reported associations"
+msgstr "已上报关联数"
+
+msgid "Driver country code"
+msgstr "驱动国家码"
+
+msgid "Wireless chipset"
+msgstr "无线芯片"
+
+msgid "Highest radio temperature"
+msgstr "无线芯片最高温度"
+
+msgid "Observed MLO bands"
+msgstr "MLO 实测频段组合"
+
 msgid "ath12k Firmware"
 msgstr "ath12k 驱动固件"
 

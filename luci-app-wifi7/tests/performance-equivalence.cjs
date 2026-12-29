@@ -17,6 +17,11 @@ function baselineSources(root) {
    let text = source.toString();
    for (const [before, after] of [
     ['Configure Wi-Fi 7 Multi-Link Operation interfaces.', 'Configured MLO interfaces may be inactive. Active MLD shows running interfaces. See Connected Clients for actual client links.'],
+    // Direct device-list changes also refresh the summary, not just the rows.
+    ['if (actionRoot) for (let node of actionRoot.querySelectorAll',
+     `let status = updateEditor && actionRoot?.querySelector('[data-mlo-summary-status]');
+      if (status) summary(runtime, radios, status);
+      if (actionRoot) for (let node of actionRoot.querySelectorAll`],
     ['resume: function()', 'resume: function(initial)'],
     ['mloRefresh ? mloRefresh()', 'mloRefresh ? mloRefresh(initial)'],
     ['refresh = function()', 'refresh = function(initial)'],
@@ -35,6 +40,21 @@ function baselineSources(root) {
    // refreshed with the driver options. The old option-building cost stays.
    let text = source.toString();
    for (const [before, after] of [
+    // The fixture reports two iw links but no sensor, BSS count, country or noise.
+    // Extend the old renderer independently, retaining its original work and all snapshots.
+    ["['util', _('Channel Utilization')]]", "['util', _('Channel Utilization')], ['frequency', _('Operating frequency')], ['noise', _('Noise floor')], ['count', _('Reported associations')], ['region', _('Driver country code')]]"],
+    ['var overview = E(', `var bands = E('span', {}, '—');
+        function row(label, value) {
+            return E('div', { 'class':'wifi7-info-row' }, [ E('span', { 'class':'wifi7-info-label' }, label), E('span', { 'class':'wifi7-info-value' }, value) ]);
+        }
+        var overview = E(`],
+    ["'wifi7-info-value' }, dfs) ]) ]) ]);", ` 'wifi7-info-value' }, dfs) ]),
+        row('Wireless chipset', 'MediaTek MT7996'), row('Highest radio temperature', E('span', {}, '—')), row('Observed MLO bands', bands) ]) ]);`],
+    ['text(c.power,', `text(c.frequency, !isDis && s.current?.frequency ? s.current.frequency + ' MHz' : '—');
+        text(c.power,`],
+    ['var state = telemetry.dfs(', `var links = parsed.devices['ap-mld']?.links;
+        text(bands, links?.[7]?.frequency === 5180 && links?.[9]?.frequency === 6135 ? '5 GHz + 6 GHz' : '—');
+        var state = telemetry.dfs(`],
     // These fixtures always return fresh, successful radio information.
     // Replay first-paint reuse, preserving every subsequent poll and its order.
     // The MT76 MLO fixture needs only netifd. Let the child own that sample;

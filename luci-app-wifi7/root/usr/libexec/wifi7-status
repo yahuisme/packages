@@ -36,4 +36,17 @@ for socket in /var/run/hostapd/*; do
     case "$iface" in global|''|*[!a-zA-Z0-9_.:-]*) continue;; esac
     probe hostapd "$iface" hostapd_cli -p /var/run/hostapd -i "$iface" status
 done
+# Only the two supported radio drivers. Never infer a band from hwmon order.
+for sensor in /sys/class/hwmon/hwmon*; do
+    [ -r "$sensor/name" ] && read -r name < "$sensor/name" || continue
+    case "$name" in
+        ath12k_hwmon) driver=ath12k ;;
+        mt7996_phy[0-9]*[._][0-2]) driver=mt76 ;;
+        *) continue ;;
+    esac
+    [ -r "$sensor/temp1_input" ] && read -r raw < "$sensor/temp1_input" || continue
+    case "${raw#-}" in ''|*[!0-9]*|???????*) continue ;; esac
+    [ "$raw" -ge -40000 ] && [ "$raw" -le 150000 ] || continue
+    printf '@@ temperature %s %s\n' "$driver" "$raw"
+done
 exit 0

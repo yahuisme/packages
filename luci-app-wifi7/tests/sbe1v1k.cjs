@@ -88,6 +88,21 @@ const opts = (h, id, key) => Array.from(h.field(id,key).options, o => o.value);
   assert(w.field('radio1','radar'));
   assert(!w.calls.some(c=>c.method==='getBoardJSON'));
  } finally { w.w.close(); }
+ const a = 'fw_version 0x160484db fw_build_timestamp 2025-12-09 19:48 fw_build_id build-A';
+ const b = a.replace('build-A','build-B');
+ const c = a.replace('19:48','19:49');
+ const ids = ['0002:01:00.0','0003:01:00.0','0001:01:00.0'];
+ for (const [versions,expected] of [
+  [[a,a,a],`${ids.join(', ')}: ${a}`],
+  [[a,b,a],`${ids[0]}, ${ids[2]}: ${a}\n${ids[1]}: ${b}`],
+  [[a,b,c],`${ids[0]}: ${a}\n${ids[1]}: ${b}\n${ids[2]}: ${c}`]
+ ]) {
+  const stdout = '@@ ath12k\n' + versions.map((v,i)=>`${ids[i]}: ${v}\n`).join('');
+  const page = await boot({config,firmware:{code:0,stdout},reply});
+  try {
+   assert.equal(page.q('.wifi7-info-value').textContent,expected);
+  } finally { page.w.close(); }
+ }
  const h = await boot({config,firmware,reply});
  try {
   await h.poll();
@@ -102,15 +117,15 @@ const opts = (h, id, key) => Array.from(h.field(id,key).options, o => o.value);
   assert.deepEqual(opts(h,'low','width'),['HT20','HE40','EHT20']);
   const values = () => Array.from(h.node.querySelectorAll('.wifi7-card'), card =>
    Array.from(card.querySelectorAll('.wifi7-value'), node => node.textContent));
-  assert.deepEqual(values(),[['—','—','—'],['1 / —','0 dBm','—'],['36 / 160 MHz','21.5 dBm','0%']]);
+  assert.deepEqual(values(),[['—','—','—','—','—','—','—'],['1 / —','0 dBm','—','2412 MHz','—','—','—'],['36 / 160 MHz','21.5 dBm','0%','5180 MHz','—','—','—']]);
   // A second BSS on the same channel can supply only a partial iwinfo snapshot.
   runtime.mid.interfaces.push({section:'other',ifname:'ap5',iwinfo:{frequency:5180,channel:36,txpower:21}});
   await h.poll();
-  assert.deepEqual(values()[2],['36 / 160 MHz','21.5 dBm','0%'],'do not replace iw link data with iwinfo');
+  assert.deepEqual(values()[2],['36 / 160 MHz','21.5 dBm','0%','5180 MHz','—','—','—'],'do not replace iw link data with iwinfo');
   runtime.mid.interfaces.pop();
   raw = '@@ devices 1\n';
   await h.poll();
-  assert.deepEqual(values()[2],['36 / 40 MHz','26 dBm','—']);
+  assert.deepEqual(values()[2],['36 / 40 MHz','26 dBm','—','5180 MHz','—','—','—']);
   raw = snapshot;
   await h.tab(1);
   h.field('mid','channel').value='40'; h.field('low','power').value='0';

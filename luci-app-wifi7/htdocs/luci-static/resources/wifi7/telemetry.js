@@ -57,7 +57,7 @@ function utilization(value) {
 }
 
 function delta(current, previous) {
-	if (!previous || !current || current.busy == null || previous.busy == null) return null;
+	if (!previous || !current || current.active == null || previous.active == null || current.busy == null || previous.busy == null) return null;
 	var active = current.active - previous.active, busy = current.busy - previous.busy;
 	return active > 0 && busy >= 0 && busy <= active ? Math.round(100 * busy / active) : null;
 }
@@ -70,14 +70,22 @@ function dfs(states) {
 }
 
 function parse(raw) {
-	var out = { devicesAvailable: false, devices: Object.create(null), stations: Object.create(null), surveys: Object.create(null), hostapd: [] };
+	var out = { devicesAvailable: false, devices: Object.create(null), stations: Object.create(null), surveys: Object.create(null), temperatures: {}, hostapd: [] };
 	var section = '', name = '', ok = false, device = null, link = null, station = null, record = null, status = null;
 	function flush() {
-		if (record && record.inUse && record.active != null && record.busy != null)
+		if (record && record.inUse && (record.noise != null || (record.active != null && record.busy != null)))
 			(out.surveys[name] || (out.surveys[name] = [])).push(record);
 		record = null;
 	}
 	String(raw || '').split('\n').forEach(function(line) {
+		var sensor = line.match(/^@@ temperature (ath12k|mt76) (-?\d{1,6})$/);
+		if (sensor) {
+			flush(); section = ''; status = null;
+			var raw = Number(sensor[2]), key = sensor[1];
+			if (raw >= -40000 && raw <= 150000 && (out.temperatures[key] == null || raw > out.temperatures[key]))
+				out.temperatures[key] = raw;
+			return;
+		}
 		var marker = line.match(/^@@ (\w+)(?: ([\w.:-]+))? (\d+)$/);
 		if (marker) {
 			flush(); section = marker[1]; name = marker[2] || ''; ok = marker[3] === '0';
@@ -112,6 +120,8 @@ function parse(raw) {
 			if ((m = text.match(/^frequency:\s+(\d+) MHz(.*)/))) {
 				flush(); record = { frequency: Number(m[1]), inUse: m[2].indexOf('[in use]') !== -1 };
 			} else if (record && (m = text.match(/^channel (active|busy) time:\s+(\d+)/))) record[m[1]] = Number(m[2]);
+			else if (record && (m = text.match(/^noise:\s*(-\d{1,3}) dBm$/)) && Number(m[1]) >= -128 && Number(m[1]) < 0)
+				record.noise = Number(m[1]);
 		} else if (status) {
 			var eq = text.indexOf('=');
 			if (eq > 0) status[text.slice(0, eq)] = text.slice(eq + 1);

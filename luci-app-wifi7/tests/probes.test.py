@@ -9,6 +9,32 @@ APP = Path(__file__).resolve().parents[1]
 
 
 class ProbeTests(unittest.TestCase):
+    def test_mt7996_components(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = (APP/'root/usr/libexec/wifi7-firmware').read_text().replace('/tmp/sysinfo/board_name', str(root/'board'))
+            (root/'board').write_text('gemtek,w1700k\n')
+            lines = ['WM Firmware Version: old', 'DSP Firmware Version: v1, Build Time: 20261001',
+                     'WA Firmware Version: v2', 'WM Firmware Version: v1, Build Time: 20261001']
+            (root/'dmesg').write_text('#!/bin/sh\n' + ''.join("echo 'mt7996e 0000:01:00.0: "+s+"'\n" for s in lines))
+            (root/'dmesg').chmod(0o755)
+            out = subprocess.check_output(['busybox','ash','-c',source], env=dict(os.environ, PATH=directory+':/usr/bin:/bin'), text=True)
+            self.assertEqual(out.splitlines(),[lines[3],lines[1],lines[2]])
+
+    def test_wireless_sensors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = (APP/'root/usr/libexec/wifi7-status').read_text().replace('/sys/class/hwmon',directory).replace('/var/run/hostapd', str(root/'sockets'))
+            for i,(name,raw) in enumerate([('cpu','89000'),('ath12k_hwmon','34500'),('mt7996_phy0.0','0'),
+                                          ('mt7996_phy0_2','45010'),('mt7996_phy0.1','bad'),('ath12k_hwmon','170000')]):
+                d = root/('hwmon%d'%i)
+                d.mkdir()
+                (d/'name').write_text(name+'\n')
+                (d/'temp1_input').write_text(raw+'\n')
+            out = subprocess.check_output(['busybox','ash','-c',source],env={'PATH':directory+':/usr/bin:/bin'},text=True)
+            self.assertEqual([s for s in out.splitlines() if s.startswith('@@ temperature')],
+                             ['@@ temperature ath12k 34500','@@ temperature mt76 0','@@ temperature mt76 45010'])
+
     def test_periodic_status_does_not_read_kernel_log(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

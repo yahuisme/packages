@@ -1,7 +1,60 @@
 // Real LuCI view and RPC; survey transport fixture only, no wireless writes.
 const assert=require('assert/strict');
 const {boot}=require('./integration.cjs');
+async function radioDetails(ath) {
+ const fw = 'Firmware Version: v1, Build Time: 20261001';
+ const firmware = {code:0,stdout:ath ? '@@ ath12k\n' : `WM ${fw}\nDSP ${fw}\nWA Firmware Version: v2\n`};
+ let raw = `@@ devices 0
+Interface ap-mld
+ - link ID 7 link addr aa:bb:cc:dd:ee:03
+ channel 36 (5180 MHz), width: 80 MHz, center1: 5210 MHz
+ - link ID 9 link addr aa:bb:cc:dd:ee:04
+ channel 37 (6135 MHz), width: 160 MHz
+@@ survey ap-mld 0
+ frequency: 5180 MHz [in use]
+ noise: -94 dBm
+ frequency: 5200 MHz [in use]
+ noise: -71 dBm
+@@ hostapd ap-mld_link7 0
+state=ENABLED
+freq=5180
+bss[0]=ap-mld
+num_sta[0]=2
+bss[1]=guest
+num_sta[1]=0
+@@ hostapd guest 0
+state=ENABLED
+freq=5180
+bss[0]=guest
+num_sta[0]=0
+@@ temperature ath12k 50150
+@@ temperature mt76 45000
+@@ temperature ath12k 49000
+`;
+ const h=await boot({readonly:true,firmware,reply:(o,m,p)=>{
+  if(m==='getBoardJSON')return [0,{model:{id:'askey,sbe1v1k'}}];
+  if(m==='exec' && p.command.includes('wifi7-status'))return [0,{code:0,stdout:raw}];
+  if(m==='info')return [0,{frequency:5180,channel:36,country:'US',noise:-89}];
+ }});
+ try {
+  await h.poll();
+  const info=()=>Array.from(h.node.querySelectorAll('.wifi7-info-value'),e=>e.textContent);
+  const values=()=>Array.from(h.node.querySelectorAll('.wifi7-card')[1].querySelectorAll('.wifi7-value'),e=>e.textContent);
+  if(!ath)assert.equal(info()[0],`WM, DSP ${fw}\nWA Firmware Version: v2`);
+  assert.deepEqual(info().slice(2),[ath?'Qualcomm QCN9274 × 3':'MediaTek MT7996',ath?'50.2 °C':'45 °C','5 GHz + 6 GHz']);
+  assert.deepEqual(values().slice(3),['5180 MHz','-94 dBm','2','US']);
+  raw=raw.replace('noise: -94','noise: 0').replace('num_sta[0]=2','num_sta[0]=0').replace('@@ temperature mt76 45000','@@ temperature mt76 0');
+  await h.poll();assert.deepEqual(values().slice(3),['5180 MHz','-89 dBm','0','US']);
+  if(!ath)assert.equal(info()[3],'0 °C');
+  raw=raw.replace('num_sta[0]=0','num_sta[0]=bad').replace('6135 MHz','bad');
+  await h.poll();assert.equal(values()[5],'—');assert.equal(info()[4],'—');
+  raw='@@ devices 1\n';await h.poll();assert.deepEqual(info().slice(3),['—','—']);
+  assert(!h.calls.some(c=>c.method==='assoclist'||c.params.command==='/usr/libexec/wifi7-status'));
+  assert.deepEqual(h.writes(),[]);
+ } finally {h.w.close();}
+}
 (async()=>{
+ await radioDetails(false);await radioDetails(true);
  let now=0;
  const h=await boot({setup(w){w.performance.now=()=>now;}});
  try {

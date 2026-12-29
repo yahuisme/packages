@@ -201,6 +201,27 @@ msgstr ""
 msgid "MLO requires at least two radio devices"
 msgstr ""
 
+msgid "Operating frequency"
+msgstr ""
+
+msgid "Noise floor"
+msgstr ""
+
+msgid "Reported associations"
+msgstr ""
+
+msgid "Driver country code"
+msgstr ""
+
+msgid "Wireless chipset"
+msgstr ""
+
+msgid "Highest radio temperature"
+msgstr ""
+
+msgid "Observed MLO bands"
+msgstr ""
+
 msgid "ath12k Firmware"
 msgstr ""
 

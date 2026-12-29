@@ -26,6 +26,13 @@ fi
 dmesg 2>/dev/null | awk '
     tolower($0) ~ /mt7996.*firmware.*version/ {
         sub(/^.*mt7996[^:]*:[[:space:]]*/, "")
-        line=substr($0,1,512)
+        sub(/^[[:xdigit:]]+:[[:xdigit:]]+\.[0-7]:[[:space:]]*/, "")
+        if ($0 ~ /^(WM|DSP|WA) Firmware Version:/) {
+            if (!($1 in part)) order[++n]=$1
+            part[$1]=substr($0,1,512)
+        } else line=substr($0,1,512)
     }
-    END {if (line) print line}'
+    END {
+        if (!n && line) print line
+        for (i=1;i<=n;i++) print part[order[i]]
+    }'

@@ -37,7 +37,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   };
   const values = () => [...node.querySelectorAll('.wifi7-card')].map(card => [...card.querySelectorAll('.wifi7-value')].map(v => v.textContent));
   await h.poll(); generation++; await h.poll();
-  assert.deepEqual(values(), [['—','—','—'],['36 / 80 MHz','20 dBm','20%'],['100 / 80 MHz','22 dBm','30%']],
+  assert.deepEqual(values(), [['—','—','—','—','—','—','—'],['36 / 80 MHz','20 dBm','20%','5180 MHz','—','—','—'],['100 / 80 MHz','22 dBm','30%','5500 MHz','—','—','—']],
    'ordinary same-band interfaces retain verified native radio mapping for readings and survey deltas');
   assert.equal(h.writes().length, 0);
   console.log('PASS same-band ordinary-interface telemetry and survey attribution');
@@ -56,27 +56,27 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   hostapd = '@@ hostapd wlan1 0\nfreq=5180\nchan_util_avg=51\n';
   runtime = copy(ordinary); runtime.radio0.interfaces = runtime.radio1.interfaces; runtime.radio1.interfaces = [];
   await h.poll();
-  assert.deepEqual(values()[1], ['—','—','—'], 'ordinary mapping with a different band is not evidence');
+  assert.deepEqual(values()[1], ['—','—','—','—','—','—','—'], 'ordinary mapping with a different band is not evidence');
   runtime = copy(ordinary); runtime.radio2.interfaces.push(...copy(runtime.radio1.interfaces));
   await h.poll();
-  assert.deepEqual(values()[1], ['—','—','—'], 'an interface shared by two same-band parents remains unknown');
+  assert.deepEqual(values()[1], ['—','—','—','—','—','—','—'], 'an interface shared by two same-band parents remains unknown');
   // Native MLO markers and collector link evidence must never become ordinary mappings.
   for (const marker of [{mld:true},{mld_links:[{},{}]},{links:[{},{}]},{config:{mlo:'1'}}]) {
    runtime = copy(ordinary); Object.assign(runtime.radio1.interfaces[0], marker);
    await h.poll();
-   assert.deepEqual(values()[1], ['—','—','—'], 'MLO mapping stays ambiguous: ' + JSON.stringify(marker));
+   assert.deepEqual(values()[1], ['—','—','—','—','—','—','—'], 'MLO mapping stays ambiguous: ' + JSON.stringify(marker));
   }
   runtime = copy(ordinary);
   h.mods.uci.add('wireless', 'wifi-iface', 'ap1'); h.mods.uci.set('wireless', 'ap1', 'mlo', '1');
-  await h.poll(); assert.deepEqual(values()[1], ['—','—','—'], 'configured MLO also forbids parent fallback');
+  await h.poll(); assert.deepEqual(values()[1], ['—','—','—','—','—','—','—'], 'configured MLO also forbids parent fallback');
   h.mods.uci.remove('wireless', 'ap1');
   devices = 'Interface wlan1\n - link ID 7 link addr aa:bb:cc:dd:ee:01\n channel 36 (5180 MHz), width: 80 MHz\n txpower 20.00 dBm\n';
-  await h.poll(); assert.deepEqual(values()[1], ['—','—','—'], 'collector link evidence forbids parent fallback without runtime MLO flags');
+  await h.poll(); assert.deepEqual(values()[1], ['—','—','—','—','—','—','—'], 'collector link evidence forbids parent fallback without runtime MLO flags');
   // Unique-band frequency attribution wins even over a mismatched MLO parent.
   devices = 'Interface wlan1\n - link ID 9 link addr aa:bb:cc:dd:ee:02\n channel 1 (2412 MHz), width: 20 MHz\n txpower 0.00 dBm\n';
   hostapd = '';
-  await h.poll(); assert.deepEqual(values()[0], ['1 / 20 MHz','0 dBm','—']);
-  assert.deepEqual(values()[1], ['—','—','—']);
+  await h.poll(); assert.deepEqual(values()[0], ['1 / 20 MHz','0 dBm','—','2412 MHz','—','—','—']);
+  assert.deepEqual(values()[1], ['—','—','—','—','—','—','—']);
   console.log('PASS band validation, unknown sockets, shared/MLO ambiguity and unique-band precedence');
   devices = ordinaryDevices; surveys = true; hostapd = '';
   runtime = copy(ordinary); runtime.radio1.interfaces[0].mld = true;
@@ -107,7 +107,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   runtime = copy(ordinary); nativeOnly = true;
   node.querySelector('.cbi-tabmenu').children[3].querySelector('a').click();
   await h.poll(); await h.poll();
-  assert.deepEqual(values(), [['—','—','—'],['36 / 80 MHz','20 dBm','—'],['100 / 80 MHz','22 dBm','—']],
+  assert.deepEqual(values(), [['—','—','—','—','—','—','—'],['36 / 80 MHz','20 dBm','—','5180 MHz','—','—','—'],['100 / 80 MHz','22 dBm','—','5500 MHz','—','—','—']],
    'native ordinary interface info also disambiguates same-band radios when collector/radio info is missing');
   assert.equal(h.writes().length, 0);
   console.log('PASS same-band failure/empty unknown cleanup and fresh-delta recovery without UCI writes');

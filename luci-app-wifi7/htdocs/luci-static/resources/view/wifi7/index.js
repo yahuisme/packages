@@ -33,6 +33,46 @@ function rate(value) {
 	var mbits = match ? Number(match[1]) : value && typeof value === 'object' ? value.rate / 1000 : NaN;
 	return Number.isFinite(mbits) && mbits > 0 ? mbits.toFixed(1).replace(/\.0$/, '') + ' Mbit/s' : '—';
 }
+function firmwareText(version, ath12k) {
+	var pattern = ath12k ? /^([\da-f]+:[\da-f]+:[\da-f]+\.[0-7]): (fw_version .+)$/i : /^(WM|DSP|WA) (Firmware Version: .+)$/;
+	var groups = new Map();
+	for (var line of version.split('\n')) {
+		var match = pattern.exec(line);
+		if (!match) return version;
+		if (!groups.has(match[2])) groups.set(match[2], []);
+		groups.get(match[2]).push(match[1]);
+	}
+	return Array.from(groups, function([details, devices]) {
+		return devices.join(', ') + (ath12k ? ': ' : ' ') + details;
+	}).join('\n');
+}
+// Count associations, not unique clients. Multiple control sockets may
+// report the same BSS list; never sum overlapping or incomplete samples.
+function associations(status, seen) {
+	var total = 0, found = false;
+	for (var key in status) {
+		var m = /^bss\[(\d+)\]$/.exec(key);
+		if (!m) continue;
+		found = true;
+		var name = status[key], raw = status['num_sta[' + m[1] + ']'];
+		if (!name || !/^\d{1,6}$/.test(raw)) return null;
+		if (seen[name] != null && seen[name] !== Number(raw)) return null;
+		if (seen[name] == null) total += seen[name] = Number(raw);
+	}
+	return found ? total : null;
+}
+function mloBands(devices) {
+	var groups = [];
+	for (var iface in devices) {
+		var links = Object.values(devices[iface].links);
+		if (links.length < 2) continue;
+		var bands = links.map(function(link) { return telemetry.band(link.frequency); });
+		if (bands.includes(null)) continue;
+		var label = Object.keys(names).filter(function(b) { return bands.includes(b); }).map(function(b) { return names[b]; }).join(' + ');
+		if (!groups.includes(label)) groups.push(label);
+	}
+	return groups.join(' / ') || '—';
+}
 function radioWidth(mode) {
 	var match = /^(?:HT|VHT|HE|EHT)(20|40|80|80\+80|160|320)$/.exec(mode);
 	return match ? match[1] + ' MHz' : null;
@@ -220,7 +260,8 @@ return view.extend({
 				])
 			]);
 			var body = E('div', { 'class': 'wifi7-card-body' });
-			[[ 'channel', _('Channel / Bandwidth')], ['power', _('TX Power')], ['util', _('Channel Utilization')]].forEach(function(item) {
+			[[ 'channel', _('Channel / Bandwidth')], ['power', _('TX Power')], ['util', _('Channel Utilization')],
+			 ['frequency', _('Operating frequency')], ['noise', _('Noise floor')], ['count', _('Reported associations')], ['region', _('Driver country code')]].forEach(function(item) {
 				c[item[0]] = E('span', { 'class': 'wifi7-value' }, '—');
 				body.appendChild(E('div', { 'class': 'wifi7-row' }, [ E('span', { 'class': 'wifi7-label' }, item[1]), c[item[0]] ]));
 			});
@@ -272,11 +313,21 @@ return view.extend({
 			controls.push(control);
 			settings.appendChild(box);
 		});
-		var fw = E('span', {}, [data.version || _('Unavailable')]), dfs = E('span', {}, _('Unknown'));
-		if (data.ath12k) fw.style.whiteSpace = 'pre-line';
+		var version = firmwareText(data.version, data.ath12k);
+		var fw = E('span', {}, [version || _('Unavailable')]), dfs = E('span', {}, _('Unknown'));
+		if (data.ath12k || version.includes('\n')) fw.style.whiteSpace = 'pre-line';
+		var temperature = E('span', {}, '—'), bands = E('span', {}, '—');
+		var degrees = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
+		function infoRow(label, value) {
+			return E('div', { 'class': 'wifi7-info-row' }, [ E('span', { 'class': 'wifi7-info-label' }, label), E('span', { 'class': 'wifi7-info-value' }, value) ]);
+		}
 		var overview = E('div', {}, [notice, grid, E('div', { 'class': 'cbi-section-node wifi7-system-info' }, [
-			E('div', { 'class': 'wifi7-info-row' }, [ E('span', { 'class': 'wifi7-info-label' }, data.unknown ? _('Firmware') : data.ath12k ? _('ath12k Firmware') : _('MT76 Firmware')), E('span', { 'class': 'wifi7-info-value' }, fw) ]),
-			E('div', { 'class': 'wifi7-info-row' }, [ E('span', { 'class': 'wifi7-info-label' }, _('5GHz DFS Status')), E('span', { 'class': 'wifi7-info-value' }, dfs) ]) ]) ]);
+			infoRow(data.unknown ? _('Firmware') : data.ath12k ? _('ath12k Firmware') : _('MT76 Firmware'), fw),
+			infoRow(_('5GHz DFS Status'), dfs),
+			infoRow(_('Wireless chipset'), data.unknown ? '—' : data.ath12k ? 'Qualcomm QCN9274 × 3' : 'MediaTek MT7996'),
+			infoRow(_('Highest radio temperature'), temperature),
+			infoRow(_('Observed MLO bands'), bands)
+		]) ]);
 		var clients = E('div', { 'class': 'cbi-section' });
 		var mlo = E('div', { 'class': 'cbi-section', 'data-wifi7-pane': 'mlo' }, E('div', { 'class': 'cbi-section-descr' }, _('Loading MLO configuration…')));
 		var mloLoaded = false, mloLoading = false;
@@ -586,6 +637,11 @@ return view.extend({
 					(parsed.surveys[iface] || []).forEach(function(s) {
 						var r = radioFor(iface, s.frequency);
 						if (!r) return;
+						if (s.noise != null) {
+							stats[r].noise ||= Object.create(null);
+							stats[r].noise[s.frequency] = s.noise;
+						}
+						if (s.active == null || s.busy == null) return;
 						// A reused interface name can move between same-band radios.
 						var key = r + '/' + iface + ':' + s.frequency;
 						// A new or reset BSS has no delta; keep this tick's valid reading.
@@ -637,9 +693,22 @@ return view.extend({
 					if (data.ath12k && (runtimeRadios[id]?.up === false || uniqueByBand[radios[index].band] !== id)) return;
 					if (!stats[id].current && telemetry.band(value.frequency) === radios[index].band)
 						stats[id].current = Object.assign({}, value, { width: radioWidth(value.htmode) });
+					if (value.frequency && stats[id].current?.frequency === value.frequency)
+						stats[id].info = value;
 				});
 				previous = nextPrevious;
-				parsed.hostapd.forEach(function(h) { var r = radioFor(h.socket, h.freq), u = telemetry.utilization(h.chan_util_avg); if (r && u != null) stats[r].util = u; });
+				parsed.hostapd.forEach(function(h) {
+					var r = radioFor(h.socket, h.freq), u = telemetry.utilization(h.chan_util_avg);
+					if (!r) return;
+					var s = stats[r];
+					if (u != null) s.util = u;
+					if (h.state !== 'ENABLED' || Number(h.freq) !== s.current?.frequency || s.count === null) return;
+					var count = associations(h, s.seen ||= Object.create(null));
+					s.count = count == null ? null : (s.count || 0) + count;
+				});
+				var peak = data.unknown ? null : parsed.temperatures[data.ath12k ? 'ath12k' : 'mt76'];
+				text(temperature, Number.isFinite(peak) ? degrees.format(peak / 1000) + ' °C' : '—');
+				text(bands, mloBands(parsed.devices));
 				radios.forEach(function(r) {
 					var id = r['.name'], d = runtimeRadios[id];
 					paintRadio(cells[id], d ? d.up : null, stats[id]);
@@ -660,6 +729,8 @@ return view.extend({
 				text(notice, _('Telemetry update failed'));
 				Object.keys(cells).forEach(function(id) { paintRadio(cells[id], null); });
 				text(dfs, _('Unknown'));
+				text(temperature, '—');
+				text(bands, '—');
 				if (!clientsSkipped) {
 					pendingClients = { rows: [], empty: _('Client data unavailable') };
 					if (activeTab === 3) renderClients();
@@ -680,6 +751,13 @@ return view.extend({
 			text(c.util, !stats || stats.util == null ? '—' : stats.util + '%');
 			text(c.channel, current && current.channel ? current.channel + ' / ' + (current.width || '—') : '—');
 			text(c.power, current && current.txpower != null ? current.txpower + ' dBm' : '—');
+			var freq = up !== false && current?.frequency;
+			var noise = stats?.noise?.[freq] ?? stats?.info?.noise ?? current?.noise;
+			var country = stats?.info?.country || current?.country;
+			text(c.frequency, Number.isInteger(freq) ? freq + ' MHz' : '—');
+			text(c.noise, freq && Number.isInteger(noise) && noise >= -128 && noise < 0 ? noise + ' dBm' : '—');
+			text(c.count, freq && stats.count != null ? String(stats.count) : '—');
+			text(c.region, freq && typeof country === 'string' && /^(?:[A-Z]{2}|00)$/.test(country) ? country : '—');
 		}
 		function renderClients() {
 			if (!pendingClients) return;
