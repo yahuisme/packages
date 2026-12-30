@@ -60,7 +60,7 @@ async function exercise(writable, available, offline = false) {
 		let temps = {cpu:50000, wan:65001, wifi:76000}, tempReads = 0;
 		let frame, tick, reads = 0, removed = 0, applies = 0, fail = false;
 		// Committed state and staged selection are independent.
-		let staged = 'boost';
+		let staged = 'boost', sectionType = 'fan';
 		const writes = [];
 		w.requestAnimationFrame = fn => { frame = fn; };
 		m.poll.add = (fn, n) => { assert.equal(n,5); tick = fn; fn(); };
@@ -77,7 +77,7 @@ async function exercise(writable, available, offline = false) {
 				if (!reply) throw Error('offline');
 				return reply;
 			}
-			if (spec.method === 'get') return w.JSON.parse(JSON.stringify({settings:{'.name':'settings','.type':'fan',mode:staged}}));
+			if (spec.method === 'get') return w.JSON.parse(JSON.stringify({settings:{'.name':'settings','.type':sectionType,mode:staged}}));
 			if (spec.method === 'set') {
 				writes.push({...opts});
 				assert.equal(config, 'sbe1v1kfan'); assert.equal(section, 'settings');
@@ -133,6 +133,11 @@ async function exercise(writable, available, offline = false) {
 		}
 		if (!writable) return;
 		select().value = 'full';
+		L.hasViewPermission = () => false;
+		await tick(); assert(select().disabled, 'permission revoked without a driver change');
+		await app.handleSave(); assert.deepEqual(writes, []);
+		L.hasViewPermission = () => true;
+		await tick(); assert(!select().disabled); assert.equal(select().value, 'full');
 		for (const capability of [null, false, undefined, true]) {
 			reply = capability === undefined ? null : {...initial,profile_supported:capability};
 			await tick(); assert.equal(select().value,'full');
@@ -178,6 +183,15 @@ async function exercise(writable, available, offline = false) {
 			reply = {...reply, pending:true}; await tick();
 			assert.match(view.textContent,/模式未确认生效/);
 			const map = m.dom.findClassInstance(view.querySelector('.cbi-map'));
+			// The backend only loads settings of type 'fan'.
+			sectionType = 'other'; await app.handleReset();
+			const beforeSave = writes.length;
+			if (select()) select().value = 'full';
+			await app.handleSaveApply(null, '0');
+			assert.equal(writes.length, beforeSave, 'do not stage a mode the service cannot load');
+			assert.match(doc.body.textContent, /请先恢复风扇配置/);
+			assert.equal(applies, 0);
+			sectionType = 'fan';
 			// An obsolete mode must not silently become the first native option.
 			staged = 'obsolete'; await app.handleReset();
 			assert.equal(select().value, '');

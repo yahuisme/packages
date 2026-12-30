@@ -245,6 +245,16 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    const before = writes();
    await map.save();
    assert.equal(writes(), before + 1, 'fresh edits can be explicitly saved after recovery');
+   // Revocation between Save and Apply must leave the visible form read-only.
+   const saving = app.handleSaveApply();
+   await Promise.resolve();
+   assert.equal(calls.at(-1)[0], 'saveSettings');
+   L.hasViewPermission = () => false;
+   await assert.rejects(saving);
+   assert.equal(calls.at(-1)[0], 'getSettings');
+   assert([...node.querySelectorAll('select')].every(input => input.disabled), 'revoked CPU controls must not look editable');
+   assert(w.document.querySelector('.cbi-button-save').disabled);
+   assert(w.document.querySelector('.cbi-button-apply').hasAttribute('disabled'));
    return;
   }
   exportDOM('');

@@ -137,6 +137,31 @@ async function until(fn){for(let i=0;i<500&&!fn();i++)await tick();assert(fn(),'
    console.log('PASS native modal set/reload/redraw barrier, cross-tab retry and detach');
   }finally{h.w.close();}
  }
+ for(const pane of ['radio','mlo'])if(!mode||mode===pane+'-save') {
+  for(const stop of ['detach','revoke']) {
+   const h=await boot();try {
+    if(pane==='mlo') {
+     await h.tab(2);await until(()=>h.q('.mlo-map'));
+     h.mods.uci.set('wireless','radio0','txpower','24');
+    } else h.field('radio0','power').value='24';
+    const post=h.mods.request.post;let release;
+    h.mods.request.post=async(url,req)=>{
+     const result=await post(url,req);
+     if(req.params[1]==='uci'&&req.params[2]==='set')await new Promise(r=>release=r);
+     return result;
+    };
+    (pane==='mlo'?h.q('[data-mlo-action="apply"]'):h.save).click();await until(()=>release);
+    assert.equal(h.db().staged.radio0.txpower,'24');
+    if(stop==='detach')h.node.remove();else h.w.L.hasViewPermission=()=>false;
+    release();await until(()=>!h.save.disabled || h.notifications.length || h.writes().length>1);
+    assert.deepEqual(h.writes().map(c=>c.method),['set'],pane+' must not start global Apply after '+stop);
+    assert.equal(h.db().committed.radio0.txpower,undefined);
+    if(stop==='detach')assert.equal(h.notifications.length,0);
+    else assert(h.save.disabled && h.notifications.at(-1)?.text.includes(h.w._('Permission denied')));
+   }finally{h.w.close();}
+  }
+  console.log('PASS '+pane+' staging survives detach and permission loss without Apply');
+ }
  if(mode)return;
  for(const first of ['radio','apply','reset']) {
   const h=await boot();try {

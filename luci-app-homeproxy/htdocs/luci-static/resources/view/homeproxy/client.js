@@ -141,21 +141,6 @@ function tailscaleStatusDisplay(status) {
 	return { text: _('Tailscale status is unavailable. Save and apply, then check that the client is running.') };
 }
 
-function renderStatus(isRunning, version, currentNode) {
-	let statusColor = isRunning == null ? 'inherit' : isRunning ? 'var(--success, light-dark(#15803d, #16a34a))' : 'var(--danger, light-dark(#b91c1c, #dc2626))';
-	let renderHTML = ('<span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%%">' +
-		'<span style="min-width:0;overflow-wrap:anywhere">%h (sing-box v%h)</span>' +
-		'<span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap;color:%s">' +
-		'<span aria-hidden="true" style="width:6px;height:6px;flex:none;border-radius:50%%;background:currentColor"></span><strong>%h</strong></span></span>')
-		.format(_('HomeProxy'), version, statusColor, isRunning == null ? _('Status unavailable') : isRunning ? _('RUNNING') : _('NOT RUNNING'));
-	let nodeColor = 'var(--cbi-primary-color, var(--primary, #1e90ff))';
-
-	if (currentNode)
-		renderHTML += '<div><em><span style="color:%s"><strong>%s</strong></span></em></div>'.format(nodeColor, '%h'.format(currentNode));
-
-	return renderHTML;
-}
-
 let stubValidator = {
 	factory: validation,
 	apply(type, value, args) {
@@ -358,7 +343,7 @@ return view.extend({
 					} else if ((current == null || current.error === 'runtime_unavailable') && isRunning !== false) {
 						current_label = _('Current node status unavailable');
 					}
-					const nextStatus = renderStatus(isRunning, features.version, current_label);
+					const nextStatus = hp.renderServiceStatus(_('HomeProxy'), isRunning, features.version, current_label);
 					if (nextStatus !== lastStatus) {
 						dom.content(status, nextStatus);
 						lastStatus = nextStatus;

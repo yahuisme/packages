@@ -118,6 +118,81 @@ async function until(check) { const end=performance.now()+3000; while(!check()) 
   assert.equal(viewer().value,'Log is empty.','Reset preserves a known empty log before the next poll');
   console.log('PASS status: one selected log read by offset; appended bytes only; selection/scroll; switch+reset in-flight lock; stale reply isolation; reentry; linked website name');
  } finally {h.w.close();}
+ for(const fault of ['cancel','changes','detach','revoked','mismatch','set','reload',null]) {
+  const h=await boot();
+  try {
+   await h.settle({results:[]});
+   const post=h.mods.request.post,sets=[],notes=[],applies=[];
+   const reply=(req,body,code=0)=>({ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[code,body]}))});
+   let finish;
+   h.mods.request.post=async(url,req)=>{
+    const [,obj,method,p]=req.params;
+    if(obj==='uci'&&method==='set') {
+     sets.push([p.section,p.values.log_level]);
+     await new Promise(resolve=>finish=resolve);
+     return reply(req,{},fault==='set'?6:0);
+    }
+    if(obj==='uci'&&method==='get') return reply(req,{values:{config:{'.name':'config','.type':'homeproxy',log_level:fault==='mismatch'?'warn':'debug'},server:{'.name':'server','.type':'homeproxy'}}},fault==='reload'?6:0);
+    if(obj==='uci'&&method==='changes') return reply(req,{changes:{
+     homeproxy:[['set','config','log_level','debug']], network:[['set','lan','ipaddr','192.0.2.1']]
+    }},fault==='changes'?6:0);
+    return post(url,req);
+   };
+   if(fault==='cancel') {
+    const indicators=h.w.document.createElement('div');indicators.id='indicators';h.w.document.body.prepend(indicators);
+    h.mods.fs.exec_direct=async()=>h.w.JSON.parse('{"inbound_interfaces":["lan"]}');
+    h.mods.request.request=async url=>{applies.push(url);return {status:204};};
+   } else h.mods.ui.changes.apply=checked=>applies.push(checked);
+   h.mods.ui.addNotification=(_title,body,severity)=>notes.push([body.textContent,severity]);
+   const level=()=>h.root().querySelector('[aria-label="Log level"]');
+   const change=(el,value)=>{el.value=value;el.dispatchEvent(new h.w.Event('change',{bubbles:true}));};
+   change(h.root().querySelector('[aria-label="Log source"]'),'sing-box-c');await tick();
+   h.mods.uci.set('homeproxy','server','enabled','1'); // Unrelated local draft.
+   const area=h.root().querySelector('textarea');
+   change(level(),'debug');await until(()=>finish);
+   assert.deepEqual(sets,[['config','debug']]);
+   assert(level().disabled);
+   const pendingLevel=h.mods.uci.get('homeproxy','config','log_level');
+   if(fault==='reload') {
+    await h.mods.dom.findClassInstance(h.root()).reset();await tick();
+    assert(level().disabled,'replacement viewer keeps the log level lock');
+    change(h.root().querySelector('[aria-label="Log source"]'),'sing-box-s');
+    assert.equal(level().value,'warn');
+   }
+   const reads=h.calls.filter(c=>c.method==='resources_get').length;
+   if (fault==='detach' || fault==='revoked') {
+    if (fault==='detach') h.root().remove();
+    else h.w.L.hasViewPermission=()=>false;
+    finish(); await until(()=>!h.app.logSession.savingLevel);
+    assert.deepEqual(applies,[],'a late save must not apply after navigation or permission loss');
+    assert.deepEqual(notes,[]);
+    continue;
+   }
+   if(fault==='cancel') {
+    finish();await until(()=>applies.length||h.w.document.body.textContent.includes('Connectivity change'));
+    assert.deepEqual(applies,[],'a new network change must trigger the native connectivity warning');
+    const cancel=[...h.w.document.querySelectorAll('button')].find(b=>b.textContent==='Cancel');
+    cancel.click();await tick();assert.deepEqual(applies,[]);
+    assert.equal(h.w.document.querySelector('[data-indicator="uci-changes"]').textContent,'Unsaved Changes: 2');
+    assert.equal(h.mods.ui.changes.changes.homeproxy[0][3],'debug');
+    continue;
+   }
+   finish();await until(()=>notes.length||applies.length);
+   assert.deepEqual(applies,fault?[]:[true],'apply only a verified log level');
+   assert.equal(pendingLevel,'warn','pending log level must not leak into the shared UCI cache');
+   assert.deepEqual(notes,fault?[['Unable to verify the saved entry. Reload the page before retrying.','error']]:[]);
+   assert.equal(h.mods.uci.get('homeproxy','config','log_level'),fault?'warn':'debug');
+   assert.equal(h.mods.uci.get('homeproxy','server','enabled'),'1');
+   assert.equal(h.calls.filter(c=>c.method==='resources_get').length,reads,'saving log level should not re-fetch resource status');
+   if(fault==='reload') {
+    assert.equal(level().value,'warn','client failure must not change server log level');
+    change(h.root().querySelector('[aria-label="Log source"]'),'sing-box-c');
+   } else assert.equal(h.root().querySelector('textarea'),area,'changing level does not redraw the status page');
+   assert.equal(level().disabled,!!fault);
+   assert.equal(level().selectedOptions[0].textContent,fault?'Status unavailable':'Debug');
+  } finally {h.w.close();}
+ }
+ console.log('PASS log level: isolated write, verified apply, set/read/mismatch failures, source switch and Reset');
  const ro=await boot([],{}, {readonly:true});
  try {
   await ro.settle({results:[]});

@@ -134,17 +134,27 @@ return view.extend({
 		}
 
 		var inFlight = null, applying = null, needsRefresh = !saved || saved.result !== 'ok';
-		var footerInitiallyLocked = needsRefresh;
+		// Native footer buttons capture the map permission at mount.
+		var footerReadonly = m.readonly;
+		function syncFooter() {
+			if (footerReadonly === m.readonly) return;
+			var footer = m.root.nextElementSibling;
+			if (footer && footer.classList.contains('cbi-page-actions')) footer.replaceWith(self.addFooter());
+			footerReadonly = m.readonly;
+		}
 		if (needsRefresh) refreshNotice(readError(saved), 'error');
 		function currentPair(current) {
 			return current ? { governor: current.cpu_governor, freq: String(current.cpu_max_freq) } : {};
 		}
-		function lockForRefresh() {
-			status = null;
+		function lockInputs() {
 			m.readonly = true;
-			paintSettingsState();
 			if (m.root)
 				m.root.querySelectorAll('select').forEach(function(select) { select.disabled = true; });
+		}
+		function lockForRefresh() {
+			status = null;
+			lockInputs();
+			paintSettingsState();
 		}
 		function setBaseline(result, pair) {
 			saved = result;
@@ -177,13 +187,7 @@ return view.extend({
 				return reset.call(m).then(function() {
 					needsRefresh = false;
 					if (m.root.isConnected) {
-						// Native footer buttons capture the map permission at mount.
-						if (footerInitiallyLocked && !m.readonly) {
-							var host = m.root.closest('#view');
-							var footer = host && host.querySelector(':scope > .cbi-page-actions');
-							if (footer) footer.replaceWith(self.addFooter());
-							footerInitiallyLocked = false;
-						}
+						syncFooter();
 						ui.addNotification(null, E('p', {}, _('Current state refreshed.')), 'info');
 					}
 				});
@@ -276,6 +280,10 @@ return view.extend({
 				throw err;
 			}).finally(function() {
 				if (needsRefresh) lockForRefresh();
+				if (m.root.isConnected && !L.hasViewPermission()) {
+					if (!m.readonly) lockInputs();
+					syncFooter();
+				}
 				inFlight = null;
 			});
 			return inFlight;

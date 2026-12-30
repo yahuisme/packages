@@ -104,6 +104,10 @@ function dashboard(fan, sensors, configure) {
 	return [style, E('div', { 'class': 'sbe-dashboard' }, [box, panel])];
 }
 
+function warn(message) {
+	ui.addNotification(null, E('p', {}, message), 'warning');
+}
+
 return view.extend({
 	load() {
 		return Promise.all([sample(status), sample(temperatures)]);
@@ -112,14 +116,11 @@ return view.extend({
 	async action(kind, checked) {
 		const map = this.map;
 		if (map.readonly || !map.root.isConnected || !L.hasViewPermission()) return;
-		const warn = message => ui.addNotification(null, E('p', {}, message), 'warning');
 		if (this.busy) return warn(_('Another operation is in progress. Retry later.'));
 		this.busy = true;
 		try {
 			if (kind === 'reset') return await map.reset();
-			const error = map.modeError();
-			if (error) return warn(error);
-			await map.save();
+			if (!await map.save()) return;
 			if (kind === 'apply' && this.map === map && map.root.isConnected && !map.readonly && L.hasViewPermission()) {
 				const changed = map.modeError();
 				if (changed) return warn(changed);
@@ -150,9 +151,11 @@ return view.extend({
 			}
 			return node;
 		};
-		let available;
+		let available, writable;
+		const canEdit = () => !map.readonly && L.hasViewPermission();
 		mode.validate = (sid, value) => (Object.hasOwn(modes, value) && (available || value === 'auto')) || _('Invalid mode');
-		map.modeError = () => available == null ? _('Read failed') :
+		map.modeError = () => uci.get(config, 'settings', '.type') !== 'fan' ? _('Restore the fan configuration before saving.') :
+			available == null ? _('Read failed') :
 			!mode.formvalue('settings') ? _('Invalid mode') :
 			!available && mode.formvalue('settings') !== 'auto' && _('Requires native kernel support');
 		// Preserve the native selection and any unsaved draft. Only Save/Reset
@@ -160,7 +163,8 @@ return view.extend({
 		function syncMode() {
 			const select = map.root.querySelector('select');
 			if (!select) return;
-			select.disabled = available == null || map.readonly || !L.hasViewPermission();
+			writable = canEdit();
+			select.disabled = available == null || !writable;
 			for (const option of select.options) {
 				option.disabled = !option.value || (!available && option.value !== 'auto');
 				option.hidden = option.disabled && !option.selected;
@@ -169,7 +173,7 @@ return view.extend({
 		}
 		function configure(reply) {
 			const next = typeof reply?.profile_supported === 'boolean' ? reply.profile_supported : null;
-			if (next === available) return;
+			if (next === available && writable === canEdit()) return;
 			available = next;
 			mode.description = available == null ? _('Mode support unknown. Retrying…') : available ?
 				_('Quiet lowers only the second PWM step to 54. Enhanced: minimum 128. Full speed: 255. All modes retain overheat protection.') :
@@ -200,9 +204,13 @@ return view.extend({
 				uci.unload(config);
 				await this.load();
 			}
+			if (!map.root.isConnected || !canEdit()) return false;
+			const error = map.modeError();
+			if (error) return warn(error);
 			reload = true;
 			await form.Map.prototype.save.apply(this, args);
 			reload = false;
+			return true;
 		};
 		return map.render().then(node => E('div', {}, [
 			E('h2', {}, _('SBE1V1K Fan Control')), ...dashboard(fan, sensors, configure), node

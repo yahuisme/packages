@@ -215,7 +215,21 @@ function count(name){return calls.filter(n=>n===name).length;}
  edit('target','failed.example');failure='save';await mods.app.handleSave();assert.equal(control('target').value,'failed.example');assert(notification.closest('.alert-message').classList.contains('error'));failure='';
  hold=deferred();const first=mods.app.handleSave();await settle();const writes=count('saveSettings');await mods.app.handleSaveApply();await mods.app.handleReset();assert.equal(count('saveSettings'),writes);assert(control('target').disabled);hold.resolve();await first;hold=null;
  writable=false;const before=calls.length;await mods.app.handleSave();await mods.app.handleSaveApply();await mods.app.handleReset();assert.equal(calls.length,before);await mods.app.handleReset();writable=true;
- root.remove();await settle();assert.equal(polls.size,0);
+ // A completed Save belongs to its original view, not the next page.
+ for(const action of ['handleSave','handleSaveApply']) {
+  const value=action+'.example';edit('target',value);hold=deferred();
+  const start=calls.length,lastNotice=notification,leaving=mods.app[action]();
+  await until(()=>calls.slice(start).includes('saveSettings'));
+  root.remove();hold.resolve();await leaving;hold=null;
+  assert.equal(staged.target,value);
+  assert.equal(notification,lastNotice,'a detached Save must not notify the next page');
+  assert.deepEqual(calls.slice(start),['saveSettings'],'no readback or Apply for an abandoned form');
+  if(action==='handleSave') {
+   root=await mods.app.render(await mods.app.load());w.document.querySelector('#view').prepend(root);
+   assert.equal(control('target').value,value);
+  }
+ }
+ await settle();assert.equal(polls.size,0);
  assert.equal(count('getPpeEntries'),0);assert.equal(count('apply'),0);
  console.log('PASS real LuCI native footer/ComboButton, persistent Save transport, refresh, Reset, double-group/single-group Apply, partial/retry, failure, readonly, guard, telemetry cleanup');w.close();
 })().catch(e=>{console.error(e);w.close();process.exitCode=1});

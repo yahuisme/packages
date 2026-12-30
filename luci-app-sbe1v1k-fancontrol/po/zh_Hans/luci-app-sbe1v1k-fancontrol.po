@@ -49,6 +49,9 @@ msgstr "全速"
 msgid "Grant access to SBE1V1K fan control"
 msgstr "授予访问 SBE1V1K 风扇控制的权限"
 
+msgid "Restore the fan configuration before saving."
+msgstr "请先恢复风扇配置，再保存设置。"
+
 msgid "Invalid mode"
 msgstr "模式无效"
 

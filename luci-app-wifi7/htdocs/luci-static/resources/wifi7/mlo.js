@@ -318,7 +318,11 @@ return baseclass.extend({
 				}).then(function() {
 					ui.addNotification(null, E('p', {}, _('Wireless changes reset; radio drafts were discarded.')), 'info');
 				});
-				return map.save().then(function() { return uci.apply(); }).then(function() {
+				return map.save().then(async function() {
+					if (!actionRoot.isConnected) return;
+					if (map.readonly || !L.hasViewPermission())
+						return ui.addNotification(null, E('p', {}, _('Permission denied')), 'warning');
+					await uci.apply();
 					operation.refreshApplied = function() {
 						return reloadConfiguration(operation.wirelessApplied).then(function() {
 							ui.addNotification(null, E('p', {}, _('Configuration applied. Runtime status will refresh.')), 'info');

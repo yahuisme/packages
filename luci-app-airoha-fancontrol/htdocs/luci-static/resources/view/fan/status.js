@@ -12,7 +12,8 @@ var callFanStatus = rpc.declare({
 var tempFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 1, useGrouping: false });
 
 var statusCSS = '\
-.fan-dashboard .fan-summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin-bottom:16px}\
+.fan-dashboard{container-type:inline-size}\
+.fan-dashboard .fan-summary-grid:where(:not(.hidden)){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:16px}\
 .fan-dashboard .fan-summary-card,.fan-dashboard .fan-panel{background:var(--cbi-section-bg,transparent);border:1px solid var(--cbi-border-color,var(--hairline,#e0e0e0));border-radius:6px;box-sizing:border-box}\
 .fan-dashboard .fan-summary-card{min-width:0;min-height:96px;padding:8px 16px;display:flex;flex-direction:column;justify-content:center;gap:4px;line-height:1.5;overflow-wrap:anywhere}\
 .fan-dashboard .fan-card-title,.fan-dashboard .fan-group-title{color:var(--cbi-muted-color,var(--text-muted,#666));}\
@@ -21,6 +22,8 @@ var statusCSS = '\
 .fan-dashboard .fan-temp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px}.fan-dashboard .fan-group-title{margin:8px 0}.fan-dashboard .fan-temp-card{padding:8px 0;border-bottom:1px solid var(--cbi-border-color,var(--hairline,#f0f0f0))}\
 .fan-dashboard .fan-temp-row{display:flex;align-items:baseline;justify-content:space-between;gap:16px}.fan-dashboard .fan-temp-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fan-dashboard .fan-temp-value{font-variant-numeric:tabular-nums;color:var(--fan-temp-accent)}\
 .fan-dashboard .fan-temp-track{height:6px;margin-top:8px;border-radius:3px;overflow:hidden;background:var(--cbi-input-bg,var(--surface-sunken,#eee))}.fan-dashboard .fan-temp-fill{height:100%;border-radius:inherit;background:var(--fan-temp-accent);transition:width .3s,background .3s}\
+@container (min-width:736px){.fan-dashboard .fan-summary-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}\
+@container (max-width:351px){.fan-dashboard .fan-summary-grid{grid-template-columns:1fr}}\
 @media(max-width:760px){.fan-dashboard .fan-temp-grid{grid-template-columns:1fr}}\
 @media(max-width:480px){.fan-dashboard .fan-panel{padding:8px}}\
 ';

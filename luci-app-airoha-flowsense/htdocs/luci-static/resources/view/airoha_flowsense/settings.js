@@ -233,14 +233,15 @@ return view.extend({
 					fail(settingsError(result.error));
 				}
 				if (!result || result.success !== true) fail(settingsError());
-				return getSettings();
+				if (root.isConnected) return getSettings();
 			}).then(function(result) {
+				if (!root.isConnected) return;
 				if (!result || result.success !== true || !result.pending || !Object.keys(desired).every(function(key) { return result.pending[key] === desired[key]; }))
 					fail(result && result.error ? settingsError(result.error) : _('Unable to verify saved settings.'));
 				settingsReady = true;
 				baseline = pendingRecord = result.pending; monitorDraft = {}; accelerationDraft = {};
 				if (!apply) { ui.addNotification(null, E('p', {}, _('Settings saved; not yet applied.')), 'info'); return; }
-				if (!root.isConnected || !L.hasViewPermission()) fail(_('Unable to save settings.'));
+				if (!L.hasViewPermission()) fail(_('Unable to save settings.'));
 				settingsReady = false;
 				return applySettings(JSON.stringify(desired)).then(function(result) {
 					if (!result || typeof result.success !== 'boolean') fail(settingsError());

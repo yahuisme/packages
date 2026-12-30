@@ -376,6 +376,21 @@ return baseclass.extend({
 		option.modalonly = true;
 	},
 
+	renderServiceStatus(title, isRunning, version, currentNode) {
+		const statusColor = isRunning == null ? 'inherit' : isRunning ? 'var(--success, light-dark(#15803d, #16a34a))' : 'var(--danger, light-dark(#b91c1c, #dc2626))';
+		let renderHTML = ('<span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%%">' +
+			'<span style="min-width:0;overflow-wrap:anywhere">%h (sing-box %h)</span>' +
+			'<span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap;color:%s">' +
+			'<span aria-hidden="true" style="width:6px;height:6px;flex:none;border-radius:50%%;background:currentColor"></span><strong>%h</strong></span></span>')
+			.format(title, version ? 'v' + version : _('Unknown version'), statusColor,
+				isRunning == null ? _('Status unavailable') : isRunning ? _('RUNNING') : _('NOT RUNNING'));
+
+		if (currentNode)
+			renderHTML += '<div><em><span style="color:var(--cbi-primary-color, var(--primary, #1e90ff))"><strong>%h</strong></span></em></div>'.format(currentNode);
+
+		return renderHTML;
+	},
+
 	getServiceStatus(instance) {
 		return callServiceList('homeproxy').then((res) => {
 			if (!res || typeof res !== 'object' || Array.isArray(res))

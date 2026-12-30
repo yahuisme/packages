@@ -32,6 +32,21 @@ function response(h,req,value) {
   assert.equal(writes,1);
   console.log('PASS resource revision rechecked on late mount, no second mutation');
  } finally {delayed.w.close();}
+ for(const name of ['client','server']) {
+  const h=await pageBoot(name,{'Unknown version':'未知版本'});
+  try {
+   const title=async()=>{
+    await Promise.all(h.polls().map(p=>p()));
+    return h.root().querySelector('#service_status span span').textContent;
+   };
+   const label=name==='client'?'HomeProxy':'HomeProxy Server';
+   assert.equal(await title(),label+' (sing-box v1.14.0)');
+   h.root().remove();await tick();
+   h.w.document.querySelector('#view').append(await h.app.render(['homeproxy',null,{hosts:{}}]));await tick();
+   assert.equal(await title(),label+' (sing-box 未知版本)',name+' capability probe failure');
+   assert(h.mods.dom.findClassInstance(h.root()).readonly);
+  } finally {h.w.close();}
+ }
  const service=await pageBoot('client');
  try {
   let reply;

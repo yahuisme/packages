@@ -55,6 +55,9 @@ msgstr ""
 msgid "Grant access to SBE1V1K fan control"
 msgstr ""
 
+msgid "Restore the fan configuration before saving."
+msgstr ""
+
 msgid "Invalid mode"
 msgstr ""
 

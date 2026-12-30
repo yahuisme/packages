@@ -447,7 +447,12 @@ return view.extend({
 					throw readError;
 				}
 				throw err;
-			}).then(function() { return uci.apply(); }).then(function() {
+			}).then(async function() {
+				// Save may outlive this page. Keep staging, but don't apply it globally.
+				if (!root.isConnected) return;
+				if (!L.hasViewPermission())
+					return ui.addNotification(null, E('p', {}, _('Permission denied')), 'warning');
+				await uci.apply();
 				// After confirmation, a retry must only reread, never save or apply.
 				controls.forEach(function(c) { c.pending = null; });
 				operation.refreshApplied = refreshApplied;

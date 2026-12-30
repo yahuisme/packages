@@ -23,6 +23,8 @@ const callConnStat = rpc.declare({
 	reject: true,
 	expect: { '': {} }
 });
+// Unlike uci.changes(), reject RPC errors instead of assuming no pending changes.
+const callChanges = rpc.declare({ object: 'uci', method: 'changes', reject: true });
 const callLogRead = rpc.declare({
 	object: 'luci.homeproxy',
 	method: 'log_read',
@@ -240,14 +242,35 @@ function getRuntimeLog(o) {
 		'class': 'cbi-input-textarea', readonly: true, wrap: 'off', spellcheck: 'false', rows: 20,
 		style: 'width:100%;font-family:monospace;white-space:pre;overflow:auto'
 	}, _('Collecting data...'));
+	const writable = () => !o.map.readonly && L.hasViewPermission();
 	const level = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Log level'),
-		disabled: o.map.readonly ? '' : null,
-		change: ui.createHandlerFn(this, (ev) => {
-			const section = sources[session.source].section;
-			if (!section || o.map.readonly) return;
-			uci.set('homeproxy', section, 'log_level', ev.target.value);
-			return o.map.save(null, true).then(() => ui.changes.apply(true));
-		})
+		change: async () => {
+			const section = sources[session.source].section, value = level.value;
+			if (!alive() || !section || !writable() || session.savingLevel || session.uncertainLevel) return;
+			session.savingLevel = true;
+			level.disabled = true;
+			try {
+				// Map.save() also stages unrelated drafts and redraws the whole page.
+				await uci.callSet('homeproxy', section, { log_level: value });
+				if (!o.map.root.isConnected) return;
+				const [snapshot, { changes }] = await Promise.all([uci.callLoad('homeproxy'), callChanges()]);
+				if (!o.map.root.isConnected) return;
+				// Native Apply uses this session-wide snapshot for connectivity warnings.
+				if (!L.isObject(changes)) throw new Error();
+				ui.changes.renderChangeIndicator(changes);
+				if (snapshot[section]?.log_level !== value) throw new Error();
+				uci.state.values.homeproxy[section].log_level = value;
+				if (alive() && writable()) ui.changes.apply(true);
+			} catch (e) {
+				if (!o.map.root.isConnected) return;
+				// A lost reply does not prove the change wasn't staged.
+				session.uncertainLevel = section;
+				ui.addNotification(null, E('p', {}, _('Unable to verify the saved entry. Reload the page before retrying.')), 'error');
+			} finally {
+				session.savingLevel = false;
+				session.syncLevel?.();
+			}
+		}
 	});
 	const choices = { trace: _('Trace'), debug: _('Debug'), info: _('Info'), warn: _('Warn'),
 		error: _('Error'), fatal: _('Fatal'), panic: _('Panic') };
@@ -263,6 +286,17 @@ function getRuntimeLog(o) {
 		}
 	}, Object.keys(sources).map((value) => E('option', { value,
 		selected: value === session.source ? '' : null }, sources[value].name)));
+	const syncLevel = () => {
+		const section = sources[session.source].section;
+		level.disabled = !writable() || !!session.savingLevel || !!session.uncertainLevel;
+		if (section && session.uncertainLevel === section) {
+			if (!level.querySelector('option[value=""]'))
+				level.appendChild(E('option', { value: '', disabled: '' }, _('Status unavailable')));
+			level.value = '';
+		} else {
+			level.value = section ? uci.get('homeproxy', section, 'log_level') || 'warn' : 'warn';
+		}
+	};
 	const configure = () => {
 		const selected = sources[session.source];
 		textarea.id = session.source + '-log';
@@ -272,7 +306,7 @@ function getRuntimeLog(o) {
 		const section = selected.section;
 		level.hidden = !section;
 		level.style.display = section ? '' : 'none';
-		level.value = section ? uci.get('homeproxy', section, 'log_level') || 'warn' : 'warn';
+		syncLevel();
 	};
 	const show = (text, dropped) => {
 		if (textarea.value === text) return;
@@ -355,10 +389,12 @@ function getRuntimeLog(o) {
 	configure();
 	alive = lifecycle.watch(root, () => {
 		session.refresh = refresh;
+		session.syncLevel = syncLevel;
+		syncLevel();
 		session.paintClean = () => { if (alive()) clean.disabled = o.map.readonly || !!session.cleaning; };
 		session.paintClean();
 	}, () => {
-		if (session.refresh === refresh) { session.refresh = null; session.paintClean = null; }
+		if (session.refresh === refresh) { session.refresh = null; session.paintClean = null; session.syncLevel = null; }
 	});
 	lifecycle.poll(root, 'runtime-log', refresh, () => {});
 	return root;
