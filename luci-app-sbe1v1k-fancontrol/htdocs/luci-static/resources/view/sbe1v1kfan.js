@@ -67,7 +67,9 @@ function dashboard(fan, sensors, configure) {
 		const pwm = Number.isInteger(s.pwm) && s.pwm >= 0 && s.pwm <= 255 ? s.pwm : null;
 		const rpm = Number.isInteger(s.rpm) && s.rpm >= 0 && s.rpm <= 1350000 ? s.rpm : null;
 		const mode = Object.hasOwn(modes, s.mode) ? modes[s.mode] : null;
-		set(0, Number.isInteger(s.state) && s.state >= 0 && s.state <= 3 ? s.state + ' / 3' : '—', _('Kernel request'));
+		const limit = s.max_state === undefined ? 3 : s.max_state;
+		const valid = (limit === 3 || limit === 8) && Number.isInteger(s.state) && s.state >= 0 && s.state <= limit;
+		set(0, valid ? `${s.state} / ${limit}` : '—', _('Kernel request'));
 		set(1, rpm == null ? '—' : rpm + ' RPM', rpm === 0 ? _('Check the fan') : _('PWM fan'));
 		set(2, pwm == null ? '—' : pwm + ' / 255', pwm == null ? '—' : Math.round(pwm * 100 / 255) + '%');
 		let hint = !mode ? _('Read failed') : typeof s.profile_supported !== 'boolean' ? _('Mode not confirmed') :
@@ -176,7 +178,7 @@ return view.extend({
 			if (next === available && writable === canEdit()) return;
 			available = next;
 			mode.description = available == null ? _('Mode support unknown. Retrying…') : available ?
-				_('Quiet lowers only the second PWM step to 54. Enhanced: minimum 128. Full speed: 255. All modes retain overheat protection.') :
+				_('Quiet lowers PWM at low and medium temperatures. Enhanced: minimum 128. Full speed: 255. All modes retain overheat protection.') :
 				_('Only system automatic is available without the matching kernel driver.');
 			if (map.root) {
 				syncMode();

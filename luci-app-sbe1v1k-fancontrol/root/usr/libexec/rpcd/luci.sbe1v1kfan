@@ -12,7 +12,14 @@ function configured() {
 	return s && s['.type'] === 'fan' && type(s.mode) === 'string' && index(['auto', 'quiet', 'boost', 'full'], s.mode) >= 0 ? s.mode : null;
 }
 
-const levels = [36, 72, 128, 255];
+// The same app may be installed on a previous four-step firmware.
+const curves = {
+	'3': { levels: [36, 72, 128, 255], quiet: [36, 54, 128, 255],
+	       trips: [40000, 50000, 65000, 80000] },
+	'8': { levels: [36, 45, 54, 63, 72, 86, 104, 128, 255],
+	       quiet: [36, 40, 45, 54, 63, 78, 100, 128, 255],
+	       trips: [40000, 45000, 48000, 53000, 56000, 59000, 62000, 65000, 80000] }
+};
 
 function read(path) {
 	let text = fs.readfile(path, 64);
@@ -38,30 +45,34 @@ function hardware() {
 	let fan = unique('/hwmon/hwmon*', '/name', 'pwmfan');
 	let zone = unique('/thermal/thermal_zone*', '/type', 'top-glue-thermal');
 	let cooler = unique('/thermal/cooling_device*', '/type', 'pwm-fan');
-	return { fan, zone, cooler };
+	let limit = cooler ? number(cooler + '/max_state', 0, 8) : null;
+	return { fan, zone, cooler, curve: curves[limit] };
 }
 
-// Identify the stock thermal topology. Trip indices
+// Check the selected thermal topology. Trip indices
 // are not stable: ipq9574.dtsi contributes an additional critical trip.
 function supported(hw) {
-	if (!hw.fan || !hw.zone || !hw.cooler ||
-	    read(hw.fan + '/pwm1_enable') !== '1' || read(hw.cooler + '/max_state') !== '3' ||
-	    read(hw.zone + '/mode') !== 'enabled' || read(hw.zone + '/policy') !== 'step_wise' ||
-	    fs.readfile(hw.fan + '/device/of_node/cooling-levels', 17) !==
-	        chr(0,0,0,36, 0,0,0,72, 0,0,0,128, 0,0,0,255))
+	if (!hw.fan || !hw.zone || !hw.cooler || !hw.curve ||
+	    read(hw.fan + '/pwm1_enable') !== '1' ||
+	    read(hw.zone + '/mode') !== 'enabled' || read(hw.zone + '/policy') !== 'step_wise')
+		return false;
+	let table = join('', map(hw.curve.levels, pwm => chr(0, 0, 0, pwm)));
+	if (fs.readfile(hw.fan + '/device/of_node/cooling-levels', length(table) + 1) !== table)
 		return false;
 
 	let device = fs.realpath(hw.cooler);
 	if (!device)
 		return false;
-	let trips = [40000, 50000, 65000, 80000];
+	let trips = slice(hw.curve.trips);
 	for (let file in fs.glob(hw.zone + '/cdev*_trip_point')) {
 		if (fs.realpath(replace(file, /_trip_point$/, '')) !== device)
 			continue;
 		let id = number(file, 0, 255);
 		let path = hw.zone + '/trip_point_' + id;
-		let i = index(trips, number(path + '_temp', 1, 150000));
-		if (id == null || i < 0 || read(path + '_type') !== 'active' || read(path + '_hyst') !== '1000')
+		let temp = number(path + '_temp', 1, 150000);
+		let i = index(trips, temp);
+		let hyst = length(hw.curve.levels) == 9 && temp >= 45000 && temp <= 62000 ? '2000' : '1000';
+		if (id == null || i < 0 || read(path + '_type') !== 'active' || read(path + '_hyst') !== hyst)
 			return false;
 		splice(trips, i, 1);
 	}
@@ -73,17 +84,23 @@ function profile_path(hw) {
 }
 
 function outputMatches(s) {
-	if (s.state == null) return false;
-	if (s.profile === 1) return s.pwm === (s.state === 1 ? 54 : levels[s.state]);
-	return s.pwm === levels[max(s.state, s.profile ?? 0)];
+	let curve = curves[s.max_state];
+	if (!curve || s.state == null) return false;
+	let pwm = curve.levels[s.state];
+	if (s.profile === 1) pwm = curve.quiet[s.state];
+	if (s.profile === 2) pwm = max(pwm, 128);
+	if (s.profile === 3) pwm = 255;
+	return s.pwm === pwm;
 }
 
 function output(hw) {
 	// A thermal transition can fall between the reads. Retry only a mismatch.
 	let s, path = profile_path(hw);
+	let limit = hw.curve ? length(hw.curve.levels) - 1 : null;
 	for (let i = 0; i < 2; i++) {
 		s = {
-			state: hw.cooler ? number(hw.cooler + '/cur_state', 0, 3) : null,
+			max_state: limit,
+			state: hw.curve ? number(hw.cooler + '/cur_state', 0, limit) : null,
 			pwm: hw.fan ? number(hw.fan + '/pwm1', 0, 255) : null,
 			profile: path ? number(path, 0, 3) : null
 		};
@@ -140,7 +157,7 @@ if (ARGV[0] === 'list') {
 	s.mode = configured();
 	s.supported = supported(hw);
 	let path = profile_path(hw);
-	// Only a stock topology with an absent attribute confirms auto-only.
+	// Only a recognized topology with an absent attribute confirms auto-only.
 	let unreadable = s.profile == null && path && !!fs.lstat(path);
 	s.profile_supported = !s.supported || unreadable ? null : s.profile != null;
 	s.pending = s.mode == null || (s.profile ?? 0) !== profiles[s.mode];

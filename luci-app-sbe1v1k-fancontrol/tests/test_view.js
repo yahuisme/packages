@@ -114,7 +114,7 @@ async function exercise(writable, available, offline = false) {
 		const hints = Array.from(view.querySelectorAll('.sbe-fan > div > span:last-child'), e => e.textContent);
 		assert.deepEqual(hints.slice(0, 2), ['内核请求', 'PWM 风扇']);
 		const help = () => view.querySelector('.cbi-value-description').textContent;
-		const profiles = '静音仅将第二档 PWM 降至 54，增强最低 128，全速 255。均保留高温保护。';
+		const profiles = '静音降低中低温档的 PWM，增强最低 128，全速 255。均保留高温保护。';
 		assert.equal(help(), available ? profiles : '缺少配套驱动，仅支持系统自动。');
 		assert.equal(view.querySelector('h2').textContent, 'SBE1V1K 风扇控制');
 		frame(); await new Promise(setImmediate); assert.equal(tempReads,1); assert.equal(reads,1,'reuse a fresh status across the synchronous first poll');
@@ -222,6 +222,10 @@ async function exercise(writable, available, offline = false) {
 		assert.equal(values()[3], available ? '静音' : '增强');
 		m.ui.changes.apply = () => applies++;
 		await app.handleSaveApply(null, '0'); assert.equal(staged,'auto'); assert.equal(applies,1);
+		for (const [state, pwm] of [[2,54], [7,128], [8,255], [9,255]]) {
+			reply = {...reply, state, pwm, max_state:8}; await tick();
+			assert.equal(values()[0], state > 8 ? '—' : `${state} / 8`);
+		}
 		reply = {mode:'auto', supported:true, temp:65001, state:3, rpm:0, pwm:128, fault:true}; await tick();
 		assert.deepEqual(values(), ['3 / 3','0 RPM','128 / 255','系统自动']);
 		assert.match(view.textContent,/请检查风扇/);

@@ -88,8 +88,8 @@ msgstr "系统自动"
 msgid "Mode support unknown. Retrying…"
 msgstr "模式检测失败，正在重试…"
 
-msgid "Quiet lowers only the second PWM step to 54. Enhanced: minimum 128. Full speed: 255. All modes retain overheat protection."
-msgstr "静音仅将第二档 PWM 降至 54，增强最低 128，全速 255。均保留高温保护。"
+msgid "Quiet lowers PWM at low and medium temperatures. Enhanced: minimum 128. Full speed: 255. All modes retain overheat protection."
+msgstr "静音降低中低温档的 PWM，增强最低 128，全速 255。均保留高温保护。"
 
 msgid "Mode not confirmed"
 msgstr "模式未确认生效"

@@ -127,6 +127,54 @@ class Fan(unittest.TestCase):
                 for action in ('tick', 'watch', 'recover'):
                     self.call(action, rc=1)
 
+    def test_nine_steps(self):
+        levels = (36, 45, 54, 63, 72, 86, 104, 128, 255)
+        quiet = (36, 40, 45, 54, 63, 78, 100, 128, 255)
+        table = self.h / 'device/of_node/cooling-levels'
+        table.write_bytes(struct.pack('>9I', *levels))
+        put(self.c / 'max_state', 8)
+        for i, t in enumerate((80, 65, 62, 59, 56, 53, 48, 45, 40), 3):
+            put(self.z / f'trip_point_{i}_temp', t * 1000)
+            put(self.z / f'trip_point_{i}_hyst', 2000 if 45 <= t <= 62 else 1000)
+            put(self.z / f'trip_point_{i}_type', 'active')
+            if i > 6:
+                (self.z / f'cdev{i}').symlink_to(self.c)
+                put(self.z / f'cdev{i}_trip_point', i)
+        profile = self.h / 'device/cooling_profile'
+        self.assertIs(self.status()['profile_supported'], False)
+        put(profile, 0)
+        for mode, wanted, outputs in [('quiet', 1, quiet), ('boost', 2, (128,) * 8 + (255,)),
+                                      ('full', 3, (255,) * 9), ('quiet', 1, quiet), ('auto', 0, levels)]:
+            self.mode(mode)
+            put(self.c / 'cur_state', 8)
+            put(self.h / 'pwm1', 255)
+            before = self.snapshot()
+            subprocess.run([UCODE, '-S', self.script, 'apply'], check=True, timeout=5)
+            after = self.snapshot()
+            self.assertEqual(profile.read_text(), f'{wanted}\n')
+            for snap in (before, after):
+                del snap[str(profile)]
+            self.assertEqual(before, after)
+            for state, pwm in enumerate(outputs):
+                put(self.c / 'cur_state', state)
+                put(self.h / 'pwm1', pwm)
+                st = self.status()
+                self.assertEqual((st['state'], st['max_state'], st['profile']), (state, 8, wanted))
+                self.assertTrue(st['profile_supported'])
+                self.assertFalse(st['pending'] or st['fault'])
+                put(self.h / 'pwm1', pwm - 1)
+                self.assertTrue(self.status()['fault'])
+        self.mode('full')
+        for file, bad in [(self.z / 'trip_point_5_hyst', 1000), (self.z / 'trip_point_4_hyst', 2000),
+                          (self.c / 'max_state', 3), (self.z / 'trip_point_8_temp', 50000),
+                          (table, struct.pack('>9I', *LEVELS, 72, 86, 104, 128, 255)),
+                          (table, table.read_bytes() + b'\0')]:
+            old = file.read_bytes()
+            file.write_bytes(bad) if isinstance(bad, bytes) else put(file, bad)
+            self.assertFalse(self.status()['supported'])
+            self.call('apply', rc=1)
+            file.write_bytes(old)
+
     def test_auto_rechecks_stale_output(self):
         self.kernel(1)
         profile = self.h / 'device/cooling_profile'
@@ -218,7 +266,7 @@ class Fan(unittest.TestCase):
         self.mode('full')
         self.assertEqual(json.loads(self.call('list')), {'status': {}})
         self.call('call', 'apply', rc=1)
-        self.assertEqual(self.status(), dict(supported=True, temp=44250, state=0, pwm=36,
+        self.assertEqual(self.status(), dict(supported=True, max_state=3, temp=44250, state=0, pwm=36,
                                              rpm=1230, mode='full', pending=True, fault=False,
                                              profile=None, profile_supported=False))
         put(self.h / 'fan1_input', 0)

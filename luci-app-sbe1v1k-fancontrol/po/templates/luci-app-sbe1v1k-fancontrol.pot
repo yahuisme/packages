@@ -88,7 +88,7 @@ msgstr ""
 msgid "Mode support unknown. Retrying…"
 msgstr ""
 
-msgid "Quiet lowers only the second PWM step to 54. Enhanced: minimum 128. Full speed: 255. All modes retain overheat protection."
+msgid "Quiet lowers PWM at low and medium temperatures. Enhanced: minimum 128. Full speed: 255. All modes retain overheat protection."
 msgstr ""
 
 msgid "Mode not confirmed"
