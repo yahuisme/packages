@@ -68,8 +68,8 @@ function dashboard(fan, sensors, configure) {
 		const rpm = Number.isInteger(s.rpm) && s.rpm >= 0 && s.rpm <= 1350000 ? s.rpm : null;
 		const mode = Object.hasOwn(modes, s.mode) ? modes[s.mode] : null;
 		const limit = s.max_state === undefined ? 3 : s.max_state;
-		const valid = (limit === 3 || limit === 8) && Number.isInteger(s.state) && s.state >= 0 && s.state <= limit;
-		set(0, valid ? `${s.state} / ${limit}` : '—', _('Kernel request'));
+		const valid = [3, 8, 15].includes(limit) && Number.isInteger(s.state) && s.state >= 0 && s.state <= limit;
+		set(0, valid ? `${s.state + 1}/${limit + 1}` : '—', _('Kernel request'));
 		set(1, rpm == null ? '—' : rpm + ' RPM', rpm === 0 ? _('Check the fan') : _('PWM fan'));
 		set(2, pwm == null ? '—' : pwm + ' / 255', pwm == null ? '—' : Math.round(pwm * 100 / 255) + '%');
 		let hint = !mode ? _('Read failed') : typeof s.profile_supported !== 'boolean' ? _('Mode not confirmed') :

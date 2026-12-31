@@ -119,7 +119,7 @@ async function exercise(writable, available, offline = false) {
 		assert.equal(view.querySelector('h2').textContent, 'SBE1V1K 风扇控制');
 		frame(); await new Promise(setImmediate); assert.equal(tempReads,1); assert.equal(reads,1,'reuse a fresh status across the synchronous first poll');
 		const values = () => Array.from(view.querySelectorAll('strong'), e => e.textContent);
-		assert.deepEqual(values(), ['0 / 3','1230 RPM','36 / 255','系统自动']);
+		assert.deepEqual(values(), ['1/4','1230 RPM','36 / 255','系统自动']);
 		if (!available) {
 			m.ui.changes.apply = () => applies++;
 			await app.handleSaveApply(null,'0'); assert.equal(applies,0);
@@ -222,12 +222,16 @@ async function exercise(writable, available, offline = false) {
 		assert.equal(values()[3], available ? '静音' : '增强');
 		m.ui.changes.apply = () => applies++;
 		await app.handleSaveApply(null, '0'); assert.equal(staged,'auto'); assert.equal(applies,1);
-		for (const [state, pwm] of [[2,54], [7,128], [8,255], [9,255]]) {
-			reply = {...reply, state, pwm, max_state:8}; await tick();
-			assert.equal(values()[0], state > 8 ? '—' : `${state} / 8`);
+		for (const [limit, state, expected] of [
+			[3, 0, '1/4'], [3, 3, '4/4'], [8, 2, '3/9'], [8, 7, '8/9'], [8, 8, '9/9'], [8, 9, '—'],
+			[15, 0, '1/16'], [15, 2, '3/16'], [15, 8, '9/16'], [15, 15, '16/16'],
+			[15, -1, '—'], [15, 16, '—'], [15, null, '—'], [null, 0, '—'], [7, 1, '—']
+		]) {
+			reply = {...reply, state, max_state:limit}; await tick();
+			assert.equal(values()[0], expected);
 		}
 		reply = {mode:'auto', supported:true, temp:65001, state:3, rpm:0, pwm:128, fault:true}; await tick();
-		assert.deepEqual(values(), ['3 / 3','0 RPM','128 / 255','系统自动']);
+		assert.deepEqual(values(), ['4/4','0 RPM','128 / 255','系统自动']);
 		assert.match(view.textContent,/请检查风扇/);
 		assert.match(view.textContent,/请检查散热状态/);
 		assert.equal(readings()[1], '65°C');

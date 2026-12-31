@@ -130,12 +130,23 @@ class Fan(unittest.TestCase):
     def test_nine_steps(self):
         levels = (36, 45, 54, 63, 72, 86, 104, 128, 255)
         quiet = (36, 40, 45, 54, 63, 78, 100, 128, 255)
+        self.check_curve((40, 45, 48, 53, 56, 59, 62, 65, 80), levels, quiet, (128,) * 8 + (255,))
+
+    def test_sixteen_steps(self):
+        trips = (40, 45, 48, 53, 56, 58, 60, 62, 65, 68, 70, 72, 74, 76, 78, 80)
+        levels = (36, 45, 54, 63, 72, 86, 100, 114, 128, 146, 164, 182, 200, 218, 236, 255)
+        quiet = (36, 40, 45, 54, 63, 78, 94, 111, 128, 146, 164, 182, 200, 218, 236, 255)
+        boost = (128,) * 9 + (146, 164, 182, 200, 218, 236, 255)
+        self.check_curve(trips, levels, quiet, boost)
+
+    def check_curve(self, trips, levels, quiet, boost):
         table = self.h / 'device/of_node/cooling-levels'
-        table.write_bytes(struct.pack('>9I', *levels))
-        put(self.c / 'max_state', 8)
-        for i, t in enumerate((80, 65, 62, 59, 56, 53, 48, 45, 40), 3):
+        table.write_bytes(struct.pack(f'>{len(levels)}I', *levels))
+        limit = len(levels) - 1
+        put(self.c / 'max_state', limit)
+        for i, t in enumerate(reversed(trips), 3):
             put(self.z / f'trip_point_{i}_temp', t * 1000)
-            put(self.z / f'trip_point_{i}_hyst', 2000 if 45 <= t <= 62 else 1000)
+            put(self.z / f'trip_point_{i}_hyst', 2000 if t not in (40, 65, 80) else 1000)
             put(self.z / f'trip_point_{i}_type', 'active')
             if i > 6:
                 (self.z / f'cdev{i}').symlink_to(self.c)
@@ -143,10 +154,10 @@ class Fan(unittest.TestCase):
         profile = self.h / 'device/cooling_profile'
         self.assertIs(self.status()['profile_supported'], False)
         put(profile, 0)
-        for mode, wanted, outputs in [('quiet', 1, quiet), ('boost', 2, (128,) * 8 + (255,)),
-                                      ('full', 3, (255,) * 9), ('quiet', 1, quiet), ('auto', 0, levels)]:
+        for mode, wanted, outputs in [('quiet', 1, quiet), ('boost', 2, boost),
+                                      ('full', 3, (255,) * len(levels)), ('quiet', 1, quiet), ('auto', 0, levels)]:
             self.mode(mode)
-            put(self.c / 'cur_state', 8)
+            put(self.c / 'cur_state', limit)
             put(self.h / 'pwm1', 255)
             before = self.snapshot()
             subprocess.run([UCODE, '-S', self.script, 'apply'], check=True, timeout=5)
@@ -159,15 +170,16 @@ class Fan(unittest.TestCase):
                 put(self.c / 'cur_state', state)
                 put(self.h / 'pwm1', pwm)
                 st = self.status()
-                self.assertEqual((st['state'], st['max_state'], st['profile']), (state, 8, wanted))
+                self.assertEqual((st['state'], st['max_state'], st['profile']), (state, limit, wanted))
                 self.assertTrue(st['profile_supported'])
                 self.assertFalse(st['pending'] or st['fault'])
                 put(self.h / 'pwm1', pwm - 1)
                 self.assertTrue(self.status()['fault'])
         self.mode('full')
-        for file, bad in [(self.z / 'trip_point_5_hyst', 1000), (self.z / 'trip_point_4_hyst', 2000),
+        hot = 3 + limit - trips.index(65)
+        for file, bad in [(self.z / 'trip_point_5_hyst', 1000), (self.z / f'trip_point_{hot}_hyst', 2000),
                           (self.c / 'max_state', 3), (self.z / 'trip_point_8_temp', 50000),
-                          (table, struct.pack('>9I', *LEVELS, 72, 86, 104, 128, 255)),
+                          (table, struct.pack(f'>{len(levels)}I', 37, *levels[1:])),
                           (table, table.read_bytes() + b'\0')]:
             old = file.read_bytes()
             file.write_bytes(bad) if isinstance(bad, bytes) else put(file, bad)
