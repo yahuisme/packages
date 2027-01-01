@@ -172,6 +172,9 @@ msgstr ""
 msgid "Create the network here, then choose the connection on the additional router."
 msgstr ""
 
+msgid "Choose an uplink port"
+msgstr ""
+
 msgid "Uplink port"
 msgstr ""
 

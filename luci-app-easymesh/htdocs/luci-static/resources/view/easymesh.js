@@ -263,11 +263,15 @@ return view.extend({
 					hint(_('Choose the checked apply option and sign in at %s before the countdown ends. If unreachable, wait for rollback.').format(address)) ],
 					'prepare-apply', _('Continue'), function() { prepareAgent(info.prepare, address); });
 			});
-			prepare.disabled = true;
-			ip.addEventListener('input', function() {
+			function validateAddress() {
 				var last = ip.value.slice(prefix.length);
 				prepare.disabled = !ip.value.startsWith(prefix) || !/^[1-9][0-9]{0,2}$/.test(last) || +last > 254 || ip.value === info.prepare;
-			});
+			}
+			var old = content.querySelector('#em-address');
+			if (old && old.dataset.original === info.prepare) ip.value = old.value;
+			ip.dataset.original = info.prepare;
+			validateAddress();
+			ip.addEventListener('input', validateAddress);
 			return E('div', { 'class': 'em-stack' }, [ hint(_('Disconnect the routers. Connect your computer to a LAN port on this router.')),
 				row(_('New address'), ip, _('Use an unused address starting with %s outside the main router’s automatic address range.').format(prefix)), E('div', {}, [ prepare ]) ]);
 		}
@@ -277,8 +281,7 @@ return view.extend({
 				return [ nameOf(r), r.disabled ? _('Disabled') : r.blocked ? _('Reserved for an existing network') : _('Available') ];
 			}));
 			if (!choices.length) {
-				message(errors.radio);
-				return [ section(_('Radio availability'), [ availability ]) ];
+				return [ section(_('Radio availability'), [ hint(errors.radio), availability ]) ];
 			}
 			var options = choices.map(function(r) { return [ r.id, nameOf(r) ]; });
 			var role = select('role', [ [ 'controller', _('Main router · Create a network') ], [ 'agent', _('Additional router · Join a network') ] ]);
@@ -312,7 +315,8 @@ return view.extend({
 				.find(function(r) { return r.band !== primary.band; });
 			if (other) second.value = other.id;
 			if (info.ports.length > 1) {
-				port.selectedIndex = -1;
+				port.prepend(E('option', { value: '', disabled: true }, _('Choose an uplink port')));
+				port.value = '';
 				port.setAttribute('aria-required', 'true');
 			}
 			mode.value = local.length ? 'reuse' : 'manual';
@@ -328,8 +332,9 @@ return view.extend({
 				var box = E('div', { 'class': 'em-stack em-credentials' }, [ title, row(_('Wi-Fi name'), ssid), secret ]);
 				return { box, ssid, key, show: function(visible, label) {
 					box.hidden = !visible;
+					if (!visible) key.value = ssid.value = '';
+					if (!visible || title.textContent !== label) { key.type = 'password'; toggle.textContent = _('Show'); }
 					title.textContent = label;
-					if (!visible) { key.value = ssid.value = ''; key.type = 'password'; toggle.textContent = _('Show'); }
 				} };
 			}
 			var first = credentials(''), extra = credentials('2');
@@ -360,6 +365,7 @@ return view.extend({
 				row(_('Additional radio'), second),
 				row(_('Roaming assistance'), roaming, _('Enable 802.11k/v and prplMesh steering. Leave off when using another steering service.')), availability ]) ]);
 			advanced.open = !!content.querySelector('#em-advanced[open]');
+			var previous = radio.value;
 			function selected(field) { return choices.find(function(r) { return r.id === field.value; }); }
 			function update(event) {
 				var agent = role.value === 'agent', modeLink = policy(), wired = agent && modeLink !== 'wireless';
@@ -367,6 +373,15 @@ return view.extend({
 				var preparing = agent && !!info.prepare;
 				prepare.hidden = !preparing;
 				var main = selected(radio);
+				// Switching the primary band keeps each network on its original band.
+				if (event?.target === radio && main.band === selected(second)?.band) {
+					second.value = previous;
+					if (mode.value === 'split') {
+						[ first.ssid.value, extra.ssid.value ] = [ extra.ssid.value, first.ssid.value ];
+						[ first.key.value, extra.key.value ] = [ extra.key.value, first.key.value ];
+					}
+				}
+				previous = radio.value;
 				var needsProtection = backup && !main.restricted && !info.stp && !!info.stpSection && !info.dhcp && !info.blocked && info.bridge;
 				protection.hidden = !needsProtection;
 				settings.hidden = footer.hidden = preparing || needsProtection;
@@ -374,7 +389,7 @@ return view.extend({
 				context.textContent = preparing ? _('Prepare agent') : needsProtection ? _('Loop protection') : _('Wi-Fi settings');
 				guide.hidden = !agent || preparing || info.blocked || !info.bridge || agent && info.dhcp;
 				backhaul.hidden = !agent || preparing;
-				ethernet.hidden = !wired || info.ports.length === 1 || preparing || needsProtection;
+				ethernet.hidden = !wired || info.ports.length < 2 || preparing || needsProtection;
 				portSummary.hidden = !wired || preparing || needsProtection || info.ports.length !== 1;
 				Array.from(second.options).forEach(function(o, i) { o.disabled = i > 0 && choices[i-1].band === main.band; });
 				if (second.selectedOptions[0] && second.selectedOptions[0].disabled) second.value = '';

@@ -87,7 +87,7 @@ async function boot(readonly, fail = false) {
       assert.equal(q('#em-ssid').value, 'Home');
       assert.equal(q('#em-role').value, 'agent');
       assert.equal(q('#em-key').value, 'a trial password');
-      assert.equal(q('#em-port').options.length, 2);
+      assert.deepEqual(Array.from(q('#em-port').options, o => o.value).filter(Boolean), ['lan1','lan2']);
       const second = q('#em-second');
       second.value = 'radio1'; second.dispatchEvent(new h.w.Event('change'));
       assert.ok(q('#em-preview').disabled);
@@ -181,7 +181,23 @@ async function boot(readonly, fail = false) {
   change('mode','split');
   assert.doesNotMatch(get('#em-summary').textContent, /password/i);
   assert.equal(get('#em-key2').closest('[hidden]'),null);
-  get('#em-key2').value='temporary';
+  change('ssid','Main5'); change('key','first-pass');
+  change('ssid2','Other2'); change('key2','second-pass');
+  get('#em-reveal').click(); get('#em-take').click();
+  change('radio','radio1');
+  assert.equal(get('#em-second').value,'radio0');
+  assert.equal(get('#em-mode').value,'split');
+  assert.equal(get('#em-key').type,'password');
+  assert.ok(!get('#em-take').checked);
+  local.status.ports.push('lan2'); await local.poll();
+  get('#em-take').click(); get('#em-preview').click();
+  await new Promise(resolve=>setImmediate(resolve));
+  const swapped = local.requests.at(-1);
+  assert.deepEqual([swapped.radio,swapped.ssid,swapped.key,swapped.second,swapped.ssid2,swapped.key2],
+    ['radio1','Other2','second-pass','radio0','Main5','first-pass']);
+  get('#em-cancel').click();
+  change('radio','radio0');
+  assert.equal(get('#em-key2').value,'second-pass');
   change('mode','reuse');
   assert.equal(get('#em-key2').value,'');
   local.j.window.close();
@@ -224,6 +240,11 @@ async function boot(readonly, fail = false) {
     }
     if (scenario==='invalid') { h.j.window.close(); continue; }
     ip.value='192.168.1.2'; ip.dispatchEvent(new h.w.Event('input'));
+    if (scenario==='ok') {
+      h.status.ports.push('lan2'); await h.poll();
+      assert.equal(q('#em-address').value,ip.value);
+      assert.ok(!q('#em-prepare').disabled);
+    }
     q('#em-prepare').click(); assert.ok(q('#modal').textContent.includes(ip.value));
     h.native.list = scenario==='list'; h.native.cidr = scenario==='cidr';
     if (scenario==='busy') h.native.changes.firewall=[['set','zone','name','custom']];
@@ -321,6 +342,16 @@ async function boot(readonly, fail = false) {
   Object.defineProperty(wizard.doc, 'visibilityState', {value:'hidden'});
   await wizard.poll(); assert.equal(wizard.calls.length,count);
   wizard.j.window.close();
+  const ports = await boot(false), field = id=>ports.doc.querySelector('#em-'+id);
+  ports.status.ports.push('lan2'); ports.status.prepared = true; await ports.poll();
+  assert.equal(field('port').value,'');
+  assert.match(field('port').selectedOptions[0]?.textContent || '', /select|choose/i);
+  assert.ok(field('preview').disabled);
+  ports.status.ports = []; await ports.poll();
+  assert.ok(field('port').closest('[hidden]'));
+  assert.match(field('next').textContent,/br-lan/);
+  field('wireless').click(); assert.match(field('next').textContent,/name and password/i);
+  ports.j.window.close();
   const restricted = await boot(false), pick = id=>restricted.doc.querySelector('#em-'+id);
   Object.assign(restricted.status,{prepared:true,stp:false,stpSection:'cfg123'});
   restricted.status.radios[0].restricted=true;
@@ -344,6 +375,10 @@ async function boot(readonly, fail = false) {
   assert.equal(empty.doc.querySelector('#em-key'), null);
   assert.equal(empty.doc.querySelector('#em-preview'), null);
   assert.match(empty.doc.querySelector('#em-root').textContent, /Select an enabled radio/);
+  empty.status.radios = structuredClone(fixture.radios);
+  await empty.poll();
+  assert.ok(empty.doc.querySelector('#em-preview'));
+  assert.doesNotMatch(empty.doc.querySelector('#em-root').textContent,/Select an enabled radio/);
   empty.j.window.close();
   const h = await boot(false, true);
   assert.ok(h.doc.querySelector('#em-retry'));

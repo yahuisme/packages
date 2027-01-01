@@ -180,6 +180,9 @@ msgstr "无线名称"
 msgid "Create the network here, then choose the connection on the additional router."
 msgstr "先在这里创建网络，再到子路由选择连接方式。"
 
+msgid "Choose an uplink port"
+msgstr "请选择上联端口"
+
 msgid "Uplink port"
 msgstr "连接主路由的端口"
 

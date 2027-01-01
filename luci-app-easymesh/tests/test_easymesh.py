@@ -209,6 +209,26 @@ config wifi-iface visitor
             self.assertFalse(pending.exists())
             self.assertEqual(self.wifi.read_text(), self.orig)
 
+    def test_interrupted_stage_is_private(self):
+        stage = self.root / 'var/run/easymesh-stage/delta'
+        stage.mkdir(parents=True)
+        (stage / 'wireless').write_text("wireless.radio0.disabled='1'\n")
+        (stage / 'prplmesh').write_text("prplmesh.config.gateway='1'\nprplmesh.config.old='stale'\n")
+        self.assertFalse(self.rpc('status')['radios'][0]['disabled'])
+        self.assertTrue(self.rpc('apply', **self.args)['ok'])
+        self.assertNotIn('stale', self.engine.read_text())
+        self.assertNotIn('disabled', self.wifi.read_text())
+        self.assertTrue(self.rpc('rollback')['ok'])
+        self.assertEqual(self.wifi.read_text(), self.orig)
+
+    def test_stage_failure_cleans_deltas(self):
+        self.program.write_text(self.program.read_text().replace('check(c.commit(name));',
+            "check(c.save(name)); die('io');"))
+        self.assertEqual(self.rpc('preview', **self.args).get('error'), 'io')
+        stage = self.root / 'var/run/easymesh-stage'
+        self.assertFalse(any(p.is_file() for p in stage.rglob('*')))
+        self.assertEqual(self.wifi.read_text(), self.orig)
+
     def test_restart_failure(self):
         code = self.program.read_text().replace('function invoke(args) {\n\treturn true;',
             "function invoke(args) {\n\treturn args[0] != '/etc/init.d/prplmesh' || args[1] != 'start';")
@@ -278,6 +298,17 @@ config wifi-iface visitor
         self.assertEqual(self.rpc('apply', **self.args).get('error'), 'service')
         self.assertEqual(self.wifi.read_text(), self.orig)
         self.assertFalse(self.rpc('status')['pending'])
+
+    def test_runtime_overrides_block_generation(self):
+        overrides = self.root / 'var/run/uci'
+        overrides.mkdir()
+        for name in ('wireless', 'prplmesh', 'network', 'dhcp'):
+            path = overrides / name
+            path.write_text('# runtime config\n')
+            self.assertEqual(self.rpc('preview', **self.args).get('error'), 'conflict', name)
+            self.assertEqual(path.read_text(), '# runtime config\n')
+            path.unlink()
+        self.assertTrue(self.rpc('preview', **self.args)['ok'])
 
     def test_rpcd_guard(self):
         for path in ['uci-trial', 'snapshot-files', 'snapshot-delta']:
@@ -600,7 +631,10 @@ if (ARGV[2] == 'commit' && !c.commit('dhcp')) exit(2);"""
         additions = '\n'.join(line[1:] for line in patches.splitlines() if line.startswith('+'))
         for value in ['WirelessOnly', 'easymesh.state', 'selected_iface_name', 'controller_connected',
                       'SCAN TYPE=ONLY', 'SCAN_RESULTS', 'multi_ap_backhaul_sta', 'NL80211_ATTR_4ADDR',
-                      'wan_monitor::ELinkState::eDown', 'get_4addr_mode()', 'SELECT_NETWORK']:
+                      'wan_monitor::ELinkState::eDown', 'get_4addr_mode()', 'SELECT_NETWORK',
+                      'sta_wlan_hal->attach(false)', 'wpa_ctrl_event->connect_step()',
+                      '"ATTACH", 6, MSG_DONTWAIT', 'if (attach_expired())',
+                      'std::free(err_buf)', 'uci_free_context(ctx)']:
             with self.subTest(contract=value):
                 self.assertTrue(value in additions, value)
 

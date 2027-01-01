@@ -9,6 +9,7 @@
 - [回程与状态补丁](patches/200-luci-backhaul.patch) 将 `br-lan` 与有线候选端口分开。子节点使用 `StaticList` 或 `WirelessOnly`。后者清空候选端口，前者按是否配置 STA 区分仅有线和有线优先。Agent 每两秒更新 `/var/run/easymesh.state`，包含进程号、控制器连接、自动配置、回程类型、控制器 MAC 和实际接口。LuCI 丢弃过期或进程不匹配的记录。
 - [无线回程补丁](patches/300-nl80211-station.patch) 监听所选有线端口的链路变化。仅有线模式等待端口恢复。有线优先模式允许转入无线选路，重新插线后沿用上游的控制器探测。无线侧先等待已有连接，再通过 wpa_supplicant 扫描并选择 netifd 创建的 Multi-AP 网络。入桥前检查内核四地址状态，入桥后复核实际网桥。
 - [日志补丁](patches/400-private-credentials.patch) 从 Agent 自动配置、连接恢复和 nl80211 接入点的日志中移除无线密钥及认证调试数据。
+- [资源管理补丁](patches/500-runtime-resources.patch) 由回程定时器分步连接 wpa_supplicant，避免在初始化等待期空转。读取接口列表后释放 UCI 上下文，并清理错误信息缓冲区。
 
 ## 运行边界
 

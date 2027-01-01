@@ -58,7 +58,7 @@ function unchanged(a, b) {
 }
 function clean() {
 	for (let name in [ ...files, 'dhcp', 'network' ]) {
-		check(!fs.stat(delta + name)?.size, 'conflict');
+		check(!fs.stat(delta + name)?.size && !fs.lstat(run + 'uci/' + name), 'conflict');
 		// libuci truncates committed session deltas. Even empty snapshots still guard a pending apply.
 		for (let path in fs.glob(run + 'rpcd/uci-*/' + name) || []) {
 			let st = fs.lstat(path);
@@ -224,10 +224,21 @@ function generate(plan, profiles, before) {
 	check(fs.mkdir(tmp, 0700) || fs.lstat(tmp)?.type == 'directory');
 	check(fs.chmod(tmp, 0700));
 	check(fs.mkdir(tmp + 'delta', 0700) || fs.lstat(tmp + 'delta')?.type == 'directory');
+	// A killed libuci commit can leave private deltas containing old settings.
+	function cleanup() {
+		for (let name in files) {
+			fs.unlink(tmp + name);
+			fs.unlink(tmp + 'delta/' + name);
+		}
+	}
+	cleanup();
 	let after = {};
 	try {
-		for (let name in files) write(tmp + name, before[name]);
-		let c = cursor(tmp, tmp + 'delta');
+		for (let name in files) {
+			check(!fs.lstat(tmp + 'delta/' + name));
+			write(tmp + name, before[name]);
+		}
+		let c = cursor(tmp, tmp + 'delta', '');
 		for (let name in files) check(c.load(name));
 		let master = plan.role == 'controller', roam = plan.roaming ? '1' : '0';
 		let names = [], bands = [], key = profiles[0].key;
@@ -274,14 +285,14 @@ function generate(plan, profiles, before) {
 			after[name] = fs.readfile(tmp + name);
 			check(length(after[name]) > 0);
 		}
-		let verify = cursor(tmp, tmp + 'delta');
+		let verify = cursor(tmp, tmp + 'delta', '');
 		for (let i, id in ids)
 			check(verify.get('prplmesh', id, 'key') === profiles[i].key && verify.get('prplmesh', id, 'ssid') === profiles[i].ssid);
 	} catch (e) {
-		for (let name in files) fs.unlink(tmp + name);
+		cleanup();
 		die('io');
 	}
-	for (let name in files) fs.unlink(tmp + name);
+	cleanup();
 	return after;
 }
 function boot() {
@@ -339,7 +350,7 @@ function topology() {
 }
 function health() {
 	let tx = record('pending'), current = tx || record('active');
-	let c = cursor(etc, run + 'easymesh-stage/delta');
+	let c = cursor(etc, delta, '');
 	let info = scan(c, current?.plan);
 	let issue = null;
 	try {
@@ -442,7 +453,7 @@ function dispatch(method, a) {
 		check(left(tx) > 0, 'expired');
 		clean();
 		unchanged(snapshot(), tx.after);
-		let c = cursor(etc, run + 'easymesh-stage/delta');
+		let c = cursor(etc, delta, '');
 		checkNetwork(tx.plan, c, scan(c, tx.plan));
 		check(readiness(tx.plan).ready, 'offline');
 		check(left(tx) > 0, 'expired');
@@ -460,7 +471,7 @@ function dispatch(method, a) {
 		let saved = record('active');
 		checkTransaction(saved, a);
 		check(saved.plan.role == 'controller' && readiness(saved.plan).ready, 'offline');
-		let c = cursor(etc, run + 'easymesh-stage/delta');
+		let c = cursor(etc, delta, '');
 		checkNetwork(saved.plan, c, scan(c, saved.plan));
 		unchanged(snapshot(), saved.after);
 		check(trim(capture('timeout 3 hostapd_cli -i wlan0 wps_pbc') || '') == 'OK', 'unavailable');
@@ -469,7 +480,7 @@ function dispatch(method, a) {
 	check(!active(), 'pending');
 	clean();
 	let before = snapshot();
-	let c = cursor(etc, run + 'easymesh-stage/delta');
+	let c = cursor(etc, delta, '');
 	let setup = preflight(a, c, scan(c)), plan = setup.plan;
 	let after = generate(plan, setup.profiles, before);
 	let revision = sha256(sprintf('%J', [ before.wireless, before.prplmesh, after.wireless, after.prplmesh,

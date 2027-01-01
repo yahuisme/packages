@@ -1,0 +1,264 @@
+Subject: Yield during station attachment and release UCI allocations
+
+--- a/agent/src/beerocks/slave/backhaul_manager/backhaul_manager.cpp
++++ b/agent/src/beerocks/slave/backhaul_manager/backhaul_manager.cpp
+@@ -2495,19 +2495,19 @@
+         break;
+     }
+     case EState::WPA_ATTACH: {
+-
++        const auto attach_expired = [this]() {
++            return std::chrono::steady_clock::now() >= state_time_stamp_timeout;
++        };
+         bool success = true;
+ 
+         const auto multi_ap_profile = AgentDB::get()->device_conf.multi_ap_profile;
+ 
+         for (auto &radio_info : m_radios_info) {
+-            std::string iface = radio_info->sta_iface;
+-            if (radio_info->sta_iface.empty())
++            if (radio_info->sta_iface.empty() ||
++                radio_info->sta_hal_int_events != beerocks::net::FileDescriptor::invalid_descriptor) {
+                 continue;
+-
+-            LOG(DEBUG) << FSM_CURR_STATE_STR << " iface: " << radio_info->sta_iface;
+-
+-            // Create a HAL instance if doesn't exists
++            }
++
+             if (!radio_info->sta_wlan_hal) {
+ 
+                 bwl::hal_conf_t hal_conf;
+@@ -2531,12 +2531,16 @@
+                     std::bind(&BackhaulManager::hal_event_handler, this, _1, radio_info->sta_iface),
+                     hal_conf);
+                 LOG_IF(!radio_info->sta_wlan_hal, FATAL) << "Failed creating HAL instance!";
+-            } else {
+-                LOG(DEBUG) << "STA HAL exists...";
+-            }
+-
+-            // Attach in BLOCKING mode
+-            auto attach_state = radio_info->sta_wlan_hal->attach(true);
++            }
++
++            // Let the FSM timer advance attachment without starving wired probes.
++            if (attach_expired()) {
++                break;
++            }
++            auto attach_state = radio_info->sta_wlan_hal->attach(false);
++            if (attach_expired()) {
++                break;
++            }
+             if (attach_state == bwl::HALState::Operational) {
+ #if defined(USE_PRPLMESH_WHM)
+                 // A known reattach invalidates the old supplicant bootstrap ID.
+@@ -2681,23 +2685,22 @@
+                 // Update the backhaul interface mac.
+                 radio->back.iface_mac = backhaul_mac;
+ 
+-            } else if (attach_state == bwl::HALState::Failed) {
+-                // Delete the HAL instance
+-                radio_info->sta_wlan_hal.reset();
++            } else {
++                if (attach_state == bwl::HALState::Failed) {
++                    radio_info->sta_wlan_hal.reset();
++                }
+                 success = false;
+-                break;
+-            }
+-        }
+-
++            }
++        }
++
++        if (attach_expired()) {
++            LOG(ERROR) << "attach wpa timeout";
++            platform_notify_error(bpl::eErrorCode::BH_TIMEOUT_ATTACHING_TO_WPA_SUPPLICANT, "");
++            stop_on_failure_attempts--;
++            FSM_MOVE_STATE(RESTART);
++            break;
++        }
+         if (!success) {
+-            if (std::chrono::steady_clock::now() > state_time_stamp_timeout) {
+-                LOG(ERROR) << "attach wpa timeout";
+-                platform_notify_error(bpl::eErrorCode::BH_TIMEOUT_ATTACHING_TO_WPA_SUPPLICANT, "");
+-                stop_on_failure_attempts--;
+-                FSM_MOVE_STATE(RESTART);
+-            } else {
+-                UTILS_SLEEP_MSEC(1000);
+-            }
+             break;
+         }
+ 
+--- a/agent/src/beerocks/slave/backhaul_manager/backhaul_manager.h
++++ b/agent/src/beerocks/slave/backhaul_manager/backhaul_manager.h
+@@ -695,7 +695,8 @@
+     const int SELECT_TIMEOUT_MSC                     = 500;
+     const int DEVICE_QUERY_RESPONSE_TIMEOUT_SECONDS  = 3;
+     const int WAIT_FOR_SCAN_RESULTS_TIMEOUT_SECONDS  = 20;
+-    const int WPA_ATTACH_TIMEOUT_SECONDS             = 5;
++    // Include the five-second nl80211 delay and subsequent command/event socket retries.
++    const int WPA_ATTACH_TIMEOUT_SECONDS             = 15;
+     const int CONNECTING_TO_MASTER_TIMEOUT_SECONDS   = 30;
+     const int MAX_FAILED_SCAN_ATTEMPTS               = 3;
+     const int MAX_FAILED_ROAM_SCAN_ATTEMPTS          = 4;
+--- a/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.cpp
++++ b/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.cpp
+@@ -365,7 +365,9 @@
+                     return (transition.change_destination(nl80211_fsm_state::Detach));
+                 }
+ 
+-                std::this_thread::sleep_for(std::chrono::seconds(1));
++                if (get_type() != HALType::Station) {
++                    std::this_thread::sleep_for(std::chrono::seconds(1));
++                }
+                 return false;
+             })
+ 
+@@ -421,7 +423,9 @@
+                     return false;
+                 }
+ 
+-                // Connect to wpa_supplicant/hostapd for events receiving
++                if (get_type() == HALType::Station) {
++                    return wpa_ctrl_event->connect_step();
++                }
+                 int result = wpa_ctrl_event->connect();
+ 
+                 // Opened fd is auto added by wpa_ctrl_client to ext_fds list
+--- a/framework/platform/bpl/cfg/uci/bpl_cfg_uci.cpp
++++ b/framework/platform/bpl/cfg/uci/bpl_cfg_uci.cpp
+@@ -197,6 +197,7 @@
+                     // Could not open directory
+                     LOG(ERROR) << __FUNCTION__ << ", could not open directory "
+                                << path_interface_name.c_str();
++                    uci_free_context(ctx);
+                     return RETURN_ERR;
+                 }
+ 
+@@ -296,6 +297,7 @@
+     struct uci_ptr ptr;
+     if ((uci_lookup_ptr(ctx, &ptr, pkg_name, true) != UCI_OK) || !ptr.p) {
+         LOG(ERROR) << __FUNCTION__ << ", uci lookup package failed!";
++        uci_free_context(ctx);
+         return RETURN_ERR;
+     }
+ 
+@@ -309,15 +311,13 @@
+         if (strncmp(s->type, sct_type, MAX_UCI_BUF_LEN) == 0) {
+ 
+             struct uci_option *opt = uci_lookup_option(ctx, s, opt_name);
+-            if (!opt) {
+-                continue;
+-            } else {
+-                LOG(DEBUG) << __FUNCTION__ << ", name: " << e->name << ", value: " << opt->v.string;
++            if (opt && opt->type == UCI_TYPE_STRING) {
+                 options.emplace(e->name, opt->v.string);
+             }
+         }
+     }
+ 
++    uci_free_context(ctx);
+     return RETURN_OK;
+ }
+ 
+--- a/framework/platform/bpl/common/uci/bpl_uci.cpp
++++ b/framework/platform/bpl/common/uci/bpl_uci.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <bcl/beerocks_string_utils.h>
+ #include <mapf/common/logger.h>
++#include <cstdlib>
+ 
+ extern "C" {
+ #include <uci.h>
+@@ -21,7 +22,9 @@
+ {
+     char *err_buf = nullptr;
+     uci_get_errorstr(ctx, &err_buf, "");
+-    return std::string(err_buf == nullptr ? "" : err_buf);
++    std::string error = err_buf ? err_buf : "";
++    std::free(err_buf);
++    return error;
+ }
+ 
+ std::shared_ptr<uci_context> alloc_context()
+--- a/common/beerocks/bwl/nl80211/wpa_ctrl_client.cpp
++++ b/common/beerocks/bwl/nl80211/wpa_ctrl_client.cpp
+@@ -9,6 +9,9 @@
+ #include "wpa_ctrl_client.h"
+ 
+ #include <easylogging++.h>
++#include <cerrno>
++#include <cstring>
++#include <sys/socket.h>
+ 
+ extern "C" {
+ #include <wpa_ctrl.h>
+@@ -111,8 +114,46 @@
+ 
+ bool wpa_ctrl_socket_event::connect() { return (open() && attach()); }
+ 
++bool wpa_ctrl_socket_event::connect_step()
++{
++    if (m_attached) {
++        return true;
++    }
++    if (!m_ctx) {
++        // Do not publish the event descriptor until ATTACH is acknowledged.
++        if (wpa_ctrl_socket::open()) {
++            if (::send(fd(), "ATTACH", 6, MSG_DONTWAIT) != 6) {
++                wpa_ctrl_socket::close();
++            } else {
++                m_station_subscription = true;
++            }
++        }
++        return false;
++    }
++
++    char reply[16];
++    auto n = ::recv(fd(), reply, sizeof(reply), MSG_DONTWAIT);
++    if (n == 3 && std::memcmp(reply, "OK\n", 3) == 0) {
++        m_attached = true;
++        add_event_fd(fd());
++        return true;
++    }
++    if ((n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) ||
++        (n > 0 && reply[0] == '<') || (n >= 7 && std::memcmp(reply, "IFNAME=", 7) == 0)) {
++        return false;
++    }
++    close();
++    return false;
++}
++
+ bool wpa_ctrl_socket_event::disconnect(bool force)
+ {
++    if (m_station_subscription) {
++        // A silent supplicant must not hold up timeout recovery or wired fallback.
++        (void)::send(fd(), "DETACH", 6, MSG_DONTWAIT);
++        m_station_subscription = false;
++        m_attached = false;
++    }
+     if (detach() || force) {
+         m_attached = false;
+         del_event_fd(fd());
+--- a/common/beerocks/bwl/nl80211/wpa_ctrl_client.h
++++ b/common/beerocks/bwl/nl80211/wpa_ctrl_client.h
+@@ -204,6 +204,9 @@
+      */
+     virtual bool connect() override;
+ 
++    // One station subscription step per backhaul timer tick.
++    bool connect_step();
++
+     /**
+      * @brief Detach and close event socket to hostapd/wpa_supplicant deamon.
+      *
+@@ -240,6 +243,7 @@
+      * (subscribed) for receiving unsolicited events from daemon.
+      */
+     bool m_attached;
++    bool m_station_subscription = false;
+ 
+     /**
+      * Reference to event queues list , with all monitored file descriptors.
