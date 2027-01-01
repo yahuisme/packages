@@ -156,9 +156,46 @@ return baseclass.extend({
 		o.modalonly = true;
 	},
 
+	// LuCI stages valid siblings even if parsing or cross-field validation fails.
+	// Keep only the pending deltas, never copy the full node inventory.
+	guardFormSave(map) {
+		const save = map.save;
+		let saving = false;
+		map.save = async function(cb, silent) {
+			if (saving) throw new Error(_('Save already in progress.'));
+			const { state } = this.data, config = this.config;
+			const pending = ['changes', 'deletes', 'creates'].map(key => state[key]);
+			const previous = pending.map(entries => entries[config]);
+			for (const entries of pending) {
+				if (entries[config])
+					entries[config] = Object.fromEntries(Object.entries(entries[config]).map(
+						([id, row]) => [id, row === true ? true : { ...row }]));
+			}
+			let validated = false;
+			saving = true;
+			try {
+				return await save.call(this, async () => {
+					if (typeof cb === 'function') await cb();
+					validated = true;
+				}, silent);
+			} finally {
+				// Once data.save starts, RPCs may have reached the session.
+				if (!validated) pending.forEach((entries, i) => {
+					if (previous[i]) entries[config] = previous[i];
+					else delete entries[config];
+				});
+				saving = false;
+			}
+		};
+	},
+
 	// GridSection normally saves the shared UCI cache and resets every parent
 	// widget. Give each save its own native cursor and refresh just this grid.
 	configureGrid(grid, modalClass, setup) {
+		// Native handleRemove deletes before Map.save can validate its siblings.
+		grid.handleRemove = function(id) {
+			return this.map.save(() => this.map.data.remove(this.map.config, id), true);
+		};
 		grid.renderMoreOptionsModal = async function(...args) {
 			await form.GridSection.prototype.renderMoreOptionsModal.apply(this, args);
 			const modal = this.getActiveModalMap()?.closest('.modal');

@@ -159,8 +159,8 @@ msgstr "隐藏"
 msgid "Wi-Fi password"
 msgstr "Wi-Fi 密码"
 
-msgid "WPA2-Personal · 8–63 printable ASCII characters."
-msgstr "WPA2 个人版，8–63 个可打印 ASCII 字符。"
+msgid "WPA2-Personal password: 8–63 printable ASCII characters."
+msgstr "WPA2 个人版密码：8–63 个可打印 ASCII 字符。"
 
 msgid "Wi-Fi name"
 msgstr "Wi-Fi 名称"

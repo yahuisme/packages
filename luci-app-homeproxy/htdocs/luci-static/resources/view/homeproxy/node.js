@@ -1529,6 +1529,7 @@ return view.extend({
 				return el;
 			});
 		};
+		hp.guardFormSave(m);
 		const saveMap = m.save;
 		m.save = function(cb, silent) {
 			if (removalUncertain) return Promise.reject(new Error(removalUnknownMessage));

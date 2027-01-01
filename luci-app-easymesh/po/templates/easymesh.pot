@@ -151,7 +151,7 @@ msgstr ""
 msgid "Wi-Fi password"
 msgstr ""
 
-msgid "WPA2-Personal · 8–63 printable ASCII characters."
+msgid "WPA2-Personal password: 8–63 printable ASCII characters."
 msgstr ""
 
 msgid "Wi-Fi name"

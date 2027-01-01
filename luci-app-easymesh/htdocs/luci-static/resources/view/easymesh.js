@@ -234,6 +234,7 @@ return view.extend({
 		}
 		function refresh() {
 			if (!root.isConnected) { poll.remove(refresh); return; }
+			if (mounting) return;
 			if (busy || refreshing || modal || document.visibilityState === 'hidden') return;
 			refreshing = true;
 			var stamp = serial;
@@ -427,14 +428,27 @@ return view.extend({
 			var first = credentials(''), extra = credentials('2');
 			// Preserve valid drafts across inventory changes. Require fresh consent.
 			var draft = content.querySelector('#em-setup[data-edited]');
-			[ controller, agentRole, ...links, port, radio, second, mode, first.ssid, first.key, extra.ssid, extra.key, roaming ].forEach(function(field) {
-				if (!draft) return;
-				var old = content.querySelector('#' + field.id);
-				if (!old) return;
-				if (field.type === 'checkbox' || field.type === 'radio') field.checked = old.checked;
-				else if (!field.options || Array.from(field.options).some(function(o) { return o.value === old.value; }))
-					field.value = old.value;
-			});
+			if (draft) {
+				for (var field of [ controller, agentRole, ...links, port, mode, roaming ]) {
+					var old = draft.querySelector('#' + field.id);
+					if (!field.options) field.checked = old.checked;
+					else if (Array.from(field.options).some(o => o.value === old.value)) field.value = old.value;
+				}
+				// Keep split credentials with their radio, even if the primary disappears.
+				var mainId = draft.querySelector('#em-radio').value;
+				var extraId = draft.querySelector('#em-second').value;
+				var remaining = [ mainId, extraId ].filter(id => choices.some(r => r.id === id));
+				radio.value = remaining[0] || primary.id;
+				second.value = remaining[1] || '';
+				function restore(entry, suffix) {
+					entry.ssid.value = draft.querySelector('#em-ssid' + suffix).value;
+					entry.key.value = draft.querySelector('#em-key' + suffix).value;
+				}
+				if (remaining.length) {
+					restore(first, mode.value === 'split' && remaining[0] === extraId ? '2' : '');
+					if (mode.value === 'split' && second.value) restore(extra, '2');
+				}
+			}
 			var enable, issue, next = hint(''), prepare = preparation(info), guide = hint(''), advice = hint(''), summary = E('div', { id: 'em-summary' });
 			var support = hint(_('Ethernet and wireless are supported. Choose the connection mode on the additional router.'));
 			support.classList.add('em-support');
@@ -614,7 +628,7 @@ return view.extend({
 				hint(_('Enable loop protection for wireless backup. Keep your computer connected by cable.')),
 				E('div', {}, [ protect ]) ]);
 			var inputGrid = E('div', { 'class': 'em-pair' }, [ first.box, extra.box ]);
-			var keyHelp = E('small', { id: 'em-key-help' }, _('WPA2-Personal · 8–63 printable ASCII characters.'));
+			var keyHelp = E('small', { id: 'em-key-help' }, _('WPA2-Personal password: 8–63 printable ASCII characters.'));
 			var inputs = E('div', { 'class': 'em-stack' }, [ inputGrid, keyHelp ]);
 			var settings = E('div', { 'class': 'em-stack' }, [
 				E('div', { 'class': 'em-pair' }, [ bands, modeRow ]), summary,
@@ -811,7 +825,14 @@ return view.extend({
 			content.replaceChildren.apply(content, parts);
 		}
 		draw(initial);
-		poll.add(refresh, 5);
+		// An initialized, empty LuCI poll queue ticks synchronously on add().
+		var loaded = performance.now(), mounting = false;
+		requestAnimationFrame(function() {
+			if (!root.isConnected) return;
+			mounting = !!initial && performance.now() - loaded < 5000;
+			poll.add(refresh, 5);
+			mounting = false;
+		});
 		return root;
 	}
 });

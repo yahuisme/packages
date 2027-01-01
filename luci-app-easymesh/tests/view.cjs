@@ -12,7 +12,7 @@ const fixture = {
     { id: 'radio1', band: '2g', aps: [{ ssid: '<img src=x>', id: 'ap1' }] }
   ]
 };
-async function boot(readonly, fail = false) {
+async function boot(readonly, fail = false, nativePoll = false) {
   const j = new JSDOM('<html><body><div id="maincontent"><div id="view"></div></div></body></html>',
     { url: 'http://localhost/cgi-bin/luci/admin/network/easymesh', runScripts: 'outside-only' });
   const w = j.window, doc = w.document, calls = [];
@@ -26,8 +26,13 @@ async function boot(readonly, fail = false) {
   L.loaded = true;
   let status = structuredClone(fixture), callback, requests = [];
   m.request.get = async url => ({ ok: true, url, status: 200, text: () => url.endsWith('/view/easymesh.js') ? source : read(path.basename(url, '.js')) });
-  m.poll.add = fn => { callback = fn; };
-  m.poll.remove = fn => { if (callback === fn) callback = null; };
+  const frames = [];
+  w.requestAnimationFrame = fn => frames.push(fn);
+  if (nativePoll) m.poll.start(); // Empty, initialized queue: add() ticks synchronously.
+  else {
+    m.poll.add = fn => { callback = fn; };
+    m.poll.remove = fn => { if (callback === fn) callback = null; };
+  }
   const native = { changes:{}, applied:[], writes:[], refuse:false };
   m.uci = { callSet: async (pkg, section, values) => {
     if (native.refuse) throw Error('denied');
@@ -72,9 +77,30 @@ async function boot(readonly, fail = false) {
     apply: checked => native.applied.push(checked), init: async () => {} };
   await L.require('view.easymesh');
   await new Promise(resolve => setImmediate(resolve));
+  frames.splice(0).forEach(fn => fn());
+  await new Promise(resolve => setImmediate(resolve));
   return { j, w, doc, native, calls, requests, get status() { return status; }, poll: () => callback?.(), hasPoll: () => !!callback };
 }
 (async () => {
+  const mounted = await boot(false, false, true);
+  try {
+    const poll = mounted.w.mods.poll;
+    assert.deepEqual(mounted.calls, ['status']);
+    assert.ok(poll.active(), 'status poll survives the first synchronous tick');
+    mounted.status.ports.push('lan2');
+    for (let i = 0; i < 5; i++) poll.step();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(mounted.calls, ['status', 'status']);
+    assert.equal(mounted.doc.querySelector('#em-port').options.length, 3);
+    mounted.doc.querySelector('#em-root').remove();
+    for (let i = 0; i < 5; i++) poll.step();
+    assert.ok(!poll.active());
+  } finally { mounted.j.window.close(); }
+  const retry = await boot(false, true, true);
+  try {
+    assert.deepEqual(retry.calls, ['status', 'status'], 'retry a failed load at mount');
+    assert.ok(retry.doc.querySelector('#em-retry'));
+  } finally { retry.j.window.close(); }
   for (const readonly of [true, false]) {
     const h = await boot(readonly), q = s => h.doc.querySelector(s);
     assert.ok(q('#em-root'));
@@ -304,6 +330,35 @@ async function boot(readonly, fail = false) {
   assert.ok(!get('#em-take').checked && get('#em-band-2g').disabled);
   change('mode','reuse');
   assert.equal(get('#em-key2').value,'');
+  change('radio','radio0');
+  get('#em-band-2g').click();
+  change('mode','split');
+  change('ssid','Five'); change('key','first-pass');
+  change('ssid2','Two'); change('key2','second-pass');
+  local.status.radios.push({id:'radio2',band:'5g',aps:[],reusable:false});
+  local.status.radios.shift();
+  await local.poll();
+  assert.equal(get('#em-radio').value,'radio1');
+  assert.equal(get('#em-ssid').value,'Two', 'keep credentials on their original band');
+  assert.equal(get('#em-key').value,'second-pass');
+  assert.ok(!get('#em-take').checked);
+  assert.equal(get('#em-mode').value,'manual');
+  local.status.radios.shift();
+  await local.poll();
+  assert.equal(get('#em-radio').value,'radio2');
+  assert.equal(get('#em-ssid').value,'', 'a replacement must not inherit the last radio’s draft');
+  assert.equal(get('#em-key').value,'');
+  assert.ok(get('#em-preview').disabled);
+  local.status.radios.push({id:'radio1',band:'2g',aps:[]});
+  await local.poll();
+  get('#em-band-2g').click();
+  change('ssid','Five'); change('key','first-pass');
+  change('mode','split');
+  change('ssid2','Guest'); change('key2','other-pass');
+  local.status.radios = [{id:'radio3',band:'5g',aps:[]}];
+  await local.poll();
+  assert.equal(get('#em-ssid').value,'');
+  assert.equal(get('#em-key').value,'');
   local.j.window.close();
   for (const replacement of [{id:'new',ssid:'Original'}, {id:'ap',ssid:'Other'}]) {
     const h = await boot(false), q = id => h.doc.querySelector('#em-'+id);
@@ -448,6 +503,7 @@ async function boot(readonly, fail = false) {
   el('key').value='12345678'; el('key').dispatchEvent(new wizard.w.Event('input',{bubbles:true}));
   assert.ok(el('key-error').hidden);
   assert.ok(!el('key-help').hidden);
+  assert.match(el('key-help').textContent, /password/i);
   el('ssid').value='Home'; el('ssid').dispatchEvent(new wizard.w.Event('input',{bubbles:true}));
   el('agent').click();
   wizard.status.dhcp=true; await wizard.poll();

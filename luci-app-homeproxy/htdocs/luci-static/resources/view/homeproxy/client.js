@@ -311,6 +311,7 @@ return view.extend({
 				}
 			};
 		}
+		hp.guardFormSave(m);
 		configureDomainListSave(m);
 		hp.protectSettings(m, data[1]);
 
@@ -440,17 +441,6 @@ return view.extend({
 		o.rmempty = false;
 		o.retain = true;
 		o.validate = validateDnsServer;
-
-		// Reject before LuCI stages sibling fields (notably IPv6 and Dashboard).
-		const parseMap = m.parse, settings = s;
-		m.parse = function() {
-			for (const field of settings.children) {
-				if ((field.tab === 'routing' || field.tab === 'dashboard') &&
-				    field.isActive('config') && !field.isValid('config'))
-					return field.parse('config');
-			}
-			return parseMap.call(this);
-		};
 
 		o = s.taboption('routing', form.ListValue, 'routing_mode', _('Routing mode'));
 		o.value('bypass_mainland_china', _('Bypass mainland China'));
