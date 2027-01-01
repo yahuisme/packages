@@ -1,2 +1,4 @@
 # Preserve upstream dashboard template-string whitespace verbatim.
 luci-app-homeproxy/root/etc/homeproxy/dashboard/** -whitespace
+# Context lines of unified diffs include a leading space.
+prplmesh-easymesh/patches/*.patch -whitespace

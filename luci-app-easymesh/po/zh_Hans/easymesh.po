@@ -1,0 +1,307 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-easymesh\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "An operation is running. Try again shortly."
+msgstr "正在处理其他操作，请稍后重试。"
+
+msgid "Resolve pending changes, other mesh services or conflicting interfaces first."
+msgstr "请先处理未应用的更改、其他组网服务或冲突的接口。"
+
+msgid "Configuration changed outside EasyMesh. Review it before restoring. No edited file will be replaced."
+msgstr "检测到外部修改。请先核对配置，已编辑的文件会保留。"
+
+msgid "Enter a name of 1–32 bytes and a password of 9–63 printable ASCII characters. Omit double quotes and backslashes."
+msgstr "名称需为 1–32 字节，密码需为 9–63 个可打印的 ASCII 字符。请勿使用双引号或反斜杠。"
+
+msgid "Select an enabled radio for each band. A guest network, multiple interfaces or a special configuration prevents takeover."
+msgstr "每个频段请选择一个已启用的射频。含访客网络、多个接口或特殊设置的射频无法接管。"
+
+msgid "Choose an Ethernet port that belongs to br-lan."
+msgstr "请选择 br-lan 的以太网端口。"
+
+msgid "The LAN must use br-lan. Check Network → Interfaces."
+msgstr "LAN 需使用 br-lan，请检查「网络 → 接口」。"
+
+msgid "Set up the agent as a bridged AP first. Disable its LAN DHCP and IPv6 router advertisements."
+msgstr "请先将子节点设为桥接 AP，并关闭其 LAN 的 DHCP 服务和 IPv6 路由通告。"
+
+msgid "Enable STP on br-lan before allowing automatic backhaul switching."
+msgstr "自动切换回程前，请先为 br-lan 启用生成树协议（STP）。"
+
+msgid "Review the current access point and allow replacement first."
+msgstr "请核对原接入点并允许替换。"
+
+msgid "Finish or undo the current setup first."
+msgstr "请先确认或撤销当前设置。"
+
+msgid "The confirmation period ended. Refresh to check recovery."
+msgstr "确认已超时，请刷新查看恢复结果。"
+
+msgid "A service failed to start or stop. Check recovery status and the system log."
+msgstr "服务启动或停止失败，请检查恢复状态和系统日志。"
+
+msgid "Wait for the controller, radio and backhaul checks to pass."
+msgstr "请等待控制器、无线接入点和回程检查通过。"
+
+msgid "The controller did not return a result. Check prplMesh and wpad."
+msgstr "控制器未返回结果，请检查 prplMesh 和 wpad。"
+
+msgid "Required configuration is missing. Check installed packages and refresh."
+msgstr "缺少必要配置，请检查软件包后刷新。"
+
+msgid "Prefer Ethernet"
+msgstr "有线优先"
+
+msgid "Ethernet only"
+msgstr "仅有线"
+
+msgid "Wireless only"
+msgstr "仅无线"
+
+msgid "Controller"
+msgstr "主节点"
+
+msgid "Agent"
+msgstr "子节点"
+
+msgid "Device role"
+msgstr "设备角色"
+
+msgid "Wi-Fi name"
+msgstr "无线名称"
+
+msgid "Radios"
+msgstr "射频"
+
+msgid "Backhaul"
+msgstr "回程"
+
+msgid "Ethernet and wireless"
+msgstr "有线和无线"
+
+msgid "EasyMesh"
+msgstr "EasyMesh"
+
+msgid "Operation failed. Refresh the page and check the system log."
+msgstr "操作失败，请刷新页面并查看系统日志。"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Create a network"
+msgstr "创建网络"
+
+msgid "Join a network"
+msgstr "加入网络"
+
+msgid "None"
+msgstr "无"
+
+msgid "Backhaul policy"
+msgstr "回程策略"
+
+msgid "Uplink port"
+msgstr "上联端口"
+
+msgid "Replace selected access points"
+msgstr "允许替换所选接入点"
+
+msgid "Only the listed access points will be replaced. Disabling EasyMesh restores their original settings."
+msgstr "仅替换列出的接入点。停用 EasyMesh 后会恢复原配置。"
+
+msgid "Use the controller’s Wi-Fi name and password. Keep a local management cable connected."
+msgstr "填写主节点的无线名称和密码，保留管理网线。"
+
+msgid "Set up one controller, then choose Join a network on each additional device."
+msgstr "先设置一台主节点，再在其他设备上选择「加入网络」。"
+
+msgid "Will replace %s"
+msgstr "将替换现有接入点 %s"
+
+msgid "New access points will be created on the selected radios."
+msgstr "将在所选射频上创建接入点。"
+
+msgid "Review changes"
+msgstr "预览更改"
+
+msgid "Wi-Fi will restart. Reconnect and confirm within 180 seconds or the original settings will be restored."
+msgstr "无线网络将重启。请重新连接并在 180 秒内确认，超时后将恢复原配置。"
+
+msgid "Apply and test"
+msgstr "应用并测试"
+
+msgid "This device"
+msgstr "本机角色"
+
+msgid "Primary radio"
+msgstr "主射频"
+
+msgid "Wireless backhaul uses this radio. Match its channel on both devices."
+msgstr "无线回程使用此射频。请将两端设为相同信道。"
+
+msgid "Additional radio"
+msgstr "附加射频"
+
+msgid "Wi-Fi password"
+msgstr "无线密码"
+
+msgid "WPA2-Personal · 9–63 printable ASCII characters. The same credentials are used for backhaul."
+msgstr "采用 WPA2 个人版，密码为 9–63 个可打印的 ASCII 字符。回程使用相同的名称和密码。"
+
+msgid "Roaming assistance"
+msgstr "辅助漫游"
+
+msgid "Enable 802.11k/v and prplMesh steering. Leave off when using another steering service."
+msgstr "启用 802.11k/v 和 prplMesh 终端引导。使用其他漫游服务时请关闭此项。"
+
+msgid "Radio availability"
+msgstr "射频状态"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Reserved for an existing network"
+msgstr "已有网络占用"
+
+msgid "Available"
+msgstr "可用"
+
+msgid "Link checks passed"
+msgstr "链路检查已通过"
+
+msgid "Waiting for the network"
+msgstr "等待网络就绪"
+
+msgid "Not connected"
+msgstr "未连接"
+
+msgid "AP configuration"
+msgstr "接入点配置"
+
+msgid "Ready"
+msgstr "已就绪"
+
+msgid "Waiting"
+msgstr "等待中"
+
+msgid "Active uplink"
+msgstr "当前上联"
+
+msgid "Ethernet"
+msgstr "有线"
+
+msgid "Wireless"
+msgstr "无线"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Bridge port"
+msgstr "网桥端口"
+
+msgid "Not attached"
+msgstr "未接入"
+
+msgid "Wireless association"
+msgstr "无线关联"
+
+msgid "Connected"
+msgstr "已连接"
+
+msgid "Signal"
+msgstr "信号强度"
+
+msgid "Four-address mode"
+msgstr "四地址模式"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "Not confirmed"
+msgstr "未确认"
+
+msgid "Automatic restore in %d seconds. Test client access and the management page before confirming."
+msgstr "将在 %d 秒后自动恢复。确认前请测试终端联网和管理页面访问。"
+
+msgid "Keep settings"
+msgstr "保留设置"
+
+msgid "Undo changes"
+msgstr "撤销更改"
+
+msgid "Start WPS"
+msgstr "启动 WPS"
+
+msgid "Pair a device"
+msgstr "设备配对"
+
+msgid "Start WPS on the primary radio only when your device is nearby. Other devices within range may join."
+msgstr "请在待配对设备就近准备好后启动主射频的 WPS。范围内的其他设备也可能加入。"
+
+msgid "WPS started. Check the joining device for progress."
+msgstr "WPS 已启动，请在待配对设备上查看进度。"
+
+msgid "Disable and restore"
+msgstr "停用并恢复"
+
+msgid "Restore original settings"
+msgstr "恢复原配置"
+
+msgid "The mesh will stop and Wi-Fi will restart with the original settings."
+msgstr "组网服务将停止，无线网络将以原配置重启。"
+
+msgid "Verify your connection"
+msgstr "确认连接"
+
+msgid "Network overview"
+msgstr "网络概览"
+
+msgid "Refresh devices"
+msgstr "刷新设备"
+
+msgid "Client"
+msgstr "终端"
+
+msgid "IP address"
+msgstr "IP 地址"
+
+msgid "Parent bridge"
+msgstr "上级网桥"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Network devices"
+msgstr "网络设备"
+
+msgid "Request the latest node and client list from the controller."
+msgstr "从主节点获取最新节点和终端列表。"
+
+msgid "Unable to reach EasyMesh. Reconnect to the router and refresh."
+msgstr "暂时无法连接 EasyMesh，请重新连接路由器后刷新。"
+
+msgid "Retry"
+msgstr "重试"
+
+msgid "Read-only access. Contact an administrator to change settings."
+msgstr "当前为只读模式。请联系管理员更改设置。"
+
+msgid "Grant access to EasyMesh"
+msgstr "授予访问 EasyMesh 的权限"
+
+msgid "Show"
+msgstr "显示"
+
+msgid "Hide"
+msgstr "隐藏"
+
+msgid "Network setup"
+msgstr "组网设置"
+
+msgid "Wireless settings"
+msgstr "无线设置"

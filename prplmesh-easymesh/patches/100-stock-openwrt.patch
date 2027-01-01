@@ -1,0 +1,2478 @@
+From: fxfall/zmesh-prplmesh at 92a5dc6c9a2e74c0931e6f6874920c49213b20ea
+Subject: Adapt the stock OpenWrt platform and WPA control client to 6.3.0
+
+Based on the stock platform work of Andrei Ovcharenko and Fall.
+See README.md for origin, licenses and the exact rebase procedure.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b6f4521..038602d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -74,6 +74,7 @@ option (ENABLE_NBAPI "Build the northbound (high-level) API" ON)
+ option (ENABLE_VBSS "Build with Virtual BSS support" ON)
+ 
+ option(USE_PRPLMESH_WHM "Use prplMesh Wireless Hardware Manager" ON)
++option(PRPLMESH_STOCK_OPENWRT_UCI "Build against stock OpenWrt UCI/ubus without Ambiorix or WHM" OFF)
+ 
+ option (ENABLE_BEEROCKS_CLI "Build beerocks CLI" ON)
+ option (ENABLE_PRPLMESH_CLI "Build prplMesh CLI" ON)
+@@ -247,7 +248,7 @@ set(BEEROCKS_LOG_FILES_AUTO_ROLL "true" CACHE STRING "Auto rollback prplMesh log
+ set(BEEROCKS_LOG_STDOUT_ENABLED  "false" CACHE STRING "Print logs to stdout")
+ set(BEEROCKS_LOG_SYSLOG_ENABLED  "true" CACHE STRING "Send logs to syslog")
+ #full ascending list: trace, debug, info, warning, error, fatal
+-set(BEEROCKS_SYSLOG_LEVEL_LIST   "error,fatal" CACHE STRING "Syslog level list")
++set(BEEROCKS_SYSLOG_LEVEL_LIST   "error,info,warning,fatal" CACHE STRING "Syslog level list")
+ if (TARGET_PLATFORM STREQUAL "linux")
+     set(BEEROCKS_CONTROLLER_LOG_SIZE "30000000" CACHE STRING "Max controller log size")
+     set(BEEROCKS_AGENT_LOG_SIZE "2000000" CACHE STRING "Max agent log size")
+diff --git a/agent/config/beerocks_agent.conf.in b/agent/config/beerocks_agent.conf.in
+index 7ea4e09..72ae48f 100644
+--- a/agent/config/beerocks_agent.conf.in
++++ b/agent/config/beerocks_agent.conf.in
+@@ -93,7 +93,7 @@ em_handle_third_party=0
+ 
+ [log]
+ #full ascending list: trace, debug, info, warning, error, fatal
+-log_global_levels=error,info,warning,fatal,trace,debug
++log_global_levels=error,info,warning,fatal
+ log_global_syslog_levels=@BEEROCKS_SYSLOG_LEVEL_LIST@
+ log_global_size=@BEEROCKS_AGENT_LOG_SIZE@
+ log_files_enabled=@BEEROCKS_LOG_FILES_ENABLED@
+diff --git a/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.cpp b/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.cpp
+index e28a22e..2c48ea8 100644
+--- a/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.cpp
++++ b/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.cpp
+@@ -766,6 +766,20 @@ bool ApManager::ap_manager_fsm(bool &continue_processing)
+             m_generate_connected_clients_events = !is_finished_all_clients;
+         }
+ 
++        // Periodic reconciliation: HALs with an idempotent sweep re-run it to
++        // recover association events lost while the control socket was busy
++        // and to clean up stale clients.
++        if (!m_generate_connected_clients_events &&
++            ap_wlan_hal->supports_connected_clients_reconciliation() &&
++            now > m_next_client_reconciliation_time) {
++            m_next_client_reconciliation_time = now + std::chrono::seconds(60);
++            if (ap_wlan_hal->pre_generate_connected_clients_events()) {
++                m_generate_connected_clients_events = true;
++            } else {
++                LOG(WARNING) << "Failed to prepare connected clients reconciliation";
++            }
++        }
++
+         // Allow clients with expired blocking period timer
+         allow_expired_clients();
+         break;
+diff --git a/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.h b/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.h
+index 0aa37f2..942563a 100644
+--- a/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.h
++++ b/agent/src/beerocks/fronthaul_manager/ap_manager/ap_manager.h
+@@ -331,6 +331,8 @@ private:
+     bool m_generate_connected_clients_events                     = false;
+     std::chrono::steady_clock::time_point m_next_generate_connected_events_time =
+         std::chrono::steady_clock::time_point::min();
++    std::chrono::steady_clock::time_point m_next_client_reconciliation_time =
++        std::chrono::steady_clock::now() + std::chrono::seconds(60);
+ 
+     //Timer for triggering a CSA notification
+     void start_csa_notification_timer(
+diff --git a/agent/src/beerocks/slave/CMakeLists.txt b/agent/src/beerocks/slave/CMakeLists.txt
+index 4768e10..36b760b 100755
+--- a/agent/src/beerocks/slave/CMakeLists.txt
++++ b/agent/src/beerocks/slave/CMakeLists.txt
+@@ -15,11 +15,12 @@ file(GLOB beerocks_agent_sources
+     ${MODULE_PATH}/tasks/*.c*
+     ${MODULE_PATH}/traffic_separation/*.c*
+     ${MODULE_PATH}/gate/*.c*
+-    ${MODULE_PATH}/nbapi/*.c*
+     ${MODULE_PATH}/*.c*
+ )
+ 
+ if (ENABLE_NBAPI)
++    file(GLOB beerocks_agent_nbapi_sources ${MODULE_PATH}/nbapi/*.c*)
++    list(APPEND beerocks_agent_sources ${beerocks_agent_nbapi_sources})
+     add_subdirectory("nbapi")
+ endif()
+ 
+diff --git a/agent/src/beerocks/slave/beerocks_agent_main.cpp b/agent/src/beerocks/slave/beerocks_agent_main.cpp
+index 37cbab1..1787b84 100644
+--- a/agent/src/beerocks/slave/beerocks_agent_main.cpp
++++ b/agent/src/beerocks/slave/beerocks_agent_main.cpp
+@@ -755,6 +755,20 @@ int main(int argc, char *argv[])
+             return 1;
+         }
+     }
++
++    // Stock OpenWrt can move the wired EasyMesh backhaul between bridges at
++    // runtime (for example from the management LAN to a dedicated SSID
++    // network).  Keep every agent component on the UCI-selected bridge rather
++    // than the static value shipped in beerocks_agent.conf.
++    std::string configured_bridge_iface;
++    if (beerocks::bpl::bpl_cfg_get_backhaul_wire_iface(configured_bridge_iface) &&
++        !configured_bridge_iface.empty()) {
++        beerocks_slave_conf.bridge_iface = configured_bridge_iface;
++    } else {
++        LOG(WARNING) << "Unable to read backhaul_wire_iface; using bridge_iface='"
++                     << beerocks_slave_conf.bridge_iface << "' from agent configuration";
++    }
++
+     // beerocks system hang tester
+     if (beerocks_slave_conf.enable_system_hang_test == "1") {
+ 
+diff --git a/agent/src/beerocks/slave/tasks/link_metrics_collection_task.cpp b/agent/src/beerocks/slave/tasks/link_metrics_collection_task.cpp
+index 278d4cd..7896bba 100644
+--- a/agent/src/beerocks/slave/tasks/link_metrics_collection_task.cpp
++++ b/agent/src/beerocks/slave/tasks/link_metrics_collection_task.cpp
+@@ -1873,8 +1873,18 @@ bool LinkMetricsCollectionTask::get_neighbor_links(
+ 
+     for (const auto &bh_wifi_info : db->backhaul.backhaul_links) {
+         auto radio = db->radio(bh_wifi_info.iface_name);
++        if (!radio) {
++            LOG(WARNING) << "Backhaul radio " << bh_wifi_info.iface_name << " not found";
++            continue;
++        }
++
+         if (radio->back.iface_name.empty()) {
+-            LOG(WARNING) << "Found empty backhaul link name!";
++            // backhaul_links also contains credentials for radios that are not currently
++            // used for wireless backhaul. An empty back interface is expected for them.
++            if (db->backhaul.connection_type == AgentDB::sBackhaul::eConnectionType::Wireless &&
++                db->backhaul.selected_iface_name == bh_wifi_info.iface_name) {
++                LOG(WARNING) << "Found empty backhaul link name!";
++            }
+             continue;
+         }
+ 
+diff --git a/common/beerocks/bwl/CMakeLists.txt b/common/beerocks/bwl/CMakeLists.txt
+index 387d876..390524c 100644
+--- a/common/beerocks/bwl/CMakeLists.txt
++++ b/common/beerocks/bwl/CMakeLists.txt
+@@ -115,34 +115,56 @@ elseif(BWL_TYPE STREQUAL "DWPAL")
+ 
+ elseif(BWL_TYPE STREQUAL "NL80211")
+ 
+-    file(GLOB HOSTAPD_SEARCH_PATHS "${PLATFORM_BUILD_DIR}/hostapd*/hostapd-*")
+-    find_path(HOSTAPD_INCLUDE_DIR NAMES "src/common/wpa_ctrl.h" PATHS ${HOSTAPD_SEARCH_PATHS} NO_CMAKE_FIND_ROOT_PATH)
+-    set(HOSTAPD_DIR "${HOSTAPD_INCLUDE_DIR}")
++    option(BWL_BUNDLED_WPA_CTRL
++        "Use the bundled minimal hostapd control interface client instead of a hostapd source tree"
++        OFF)
+ 
+     find_package(nl-genl-3 REQUIRED)
+     list(APPEND BWL_LIBS nl-genl-3)
+ 
+-    file(GLOB bwl_platform_sources
+-        ${MODULE_PATH}/shared/*.c*
+-        ${MODULE_PATH}/nl80211/*.c*
++    if(BWL_BUNDLED_WPA_CTRL)
+ 
+-        # WPA Control Interface
+-        ${HOSTAPD_DIR}/src/common/wpa_ctrl.c
+-        ${HOSTAPD_DIR}/src/utils/os_unix.c
+-    )
++        file(GLOB bwl_platform_sources
++            ${MODULE_PATH}/shared/*.c*
++            ${MODULE_PATH}/nl80211/*.c*
+ 
+-    # Enable WPA control interface
+-    add_definitions(
+-        -DCONFIG_CTRL_IFACE
+-        -DCONFIG_CTRL_IFACE_UNIX
+-    )
++            # WPA Control Interface (bundled minimal client)
++            ${MODULE_PATH}/nl80211/wpa_ctrl_compat/wpa_ctrl_compat.c
++        )
+ 
+-    # Hostapd/NL80211 include directories
+-    include_directories(
+-        ${HOSTAPD_DIR}/src/utils
+-        ${HOSTAPD_DIR}/src/common
+-        ${HOSTAPD_DIR}/src/drivers
+-    )
++        include_directories(
++            ${MODULE_PATH}/nl80211/wpa_ctrl_compat
++        )
++
++    else()
++
++        file(GLOB HOSTAPD_SEARCH_PATHS "${PLATFORM_BUILD_DIR}/hostapd*/hostapd-*")
++        find_path(HOSTAPD_INCLUDE_DIR NAMES "src/common/wpa_ctrl.h" PATHS ${HOSTAPD_SEARCH_PATHS} NO_CMAKE_FIND_ROOT_PATH)
++        set(HOSTAPD_DIR "${HOSTAPD_INCLUDE_DIR}")
++
++        file(GLOB bwl_platform_sources
++            ${MODULE_PATH}/shared/*.c*
++            ${MODULE_PATH}/nl80211/*.c*
++
++            # WPA Control Interface
++            ${HOSTAPD_DIR}/src/common/wpa_ctrl.c
++            ${HOSTAPD_DIR}/src/utils/os_unix.c
++        )
++
++        # Enable WPA control interface
++        add_definitions(
++            -DCONFIG_CTRL_IFACE
++            -DCONFIG_CTRL_IFACE_UNIX
++        )
++
++        # Hostapd/NL80211 include directories
++        include_directories(
++            ${HOSTAPD_DIR}/src/utils
++            ${HOSTAPD_DIR}/src/common
++            ${HOSTAPD_DIR}/src/drivers
++        )
++
++    endif()
+ 
+     # Platform libraries
+     link_directories(
+diff --git a/common/beerocks/bwl/include/bwl/ap_wlan_hal.h b/common/beerocks/bwl/include/bwl/ap_wlan_hal.h
+index dd53397..8d4878b 100644
+--- a/common/beerocks/bwl/include/bwl/ap_wlan_hal.h
++++ b/common/beerocks/bwl/include/bwl/ap_wlan_hal.h
+@@ -483,6 +483,14 @@ public:
+      */
+     virtual bool pre_generate_connected_clients_events() = 0;
+ 
++    /**
++     * @brief Whether generate_connected_clients_events() is idempotent for
++     * this HAL (unchanged clients produce no duplicate events and stale
++     * clients are reported as disconnected), so the AP manager may re-run
++     * it periodically to reconcile missed association events.
++     */
++    virtual bool supports_connected_clients_reconciliation() const { return false; }
++
+     /**
+      * @brief Start WPS PBC procedure on a given VAP 
+      *
+diff --git a/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.cpp b/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.cpp
+index 02bc754..4ac9039 100644
+--- a/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.cpp
++++ b/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.cpp
+@@ -13,8 +13,10 @@
+ #include <bcl/son/son_assoc_frame_utils.h>
+ #include <bcl/son/son_wireless_utils.h>
+ #include <bwl/key_value_parser.h>
++#include <cctype>
+ #include <cmath>
+ #include <easylogging++.h>
++#include <fstream>
+ #include <hostapd/configuration.h>
+ #include <linux/nl80211.h>
+ #include <netlink/genl/ctrl.h>
+@@ -22,7 +24,10 @@
+ #include <netlink/genl/genl.h>
+ #include <netlink/msg.h>
+ #include <netlink/netlink.h>
++#include <sstream>
++#include <sys/wait.h>
+ #include <type_traits>
++#include <unistd.h>
+ 
+ //////////////////////////////////////////////////////////////////////////////
+ ////////////////////////// Local Module Definitions //////////////////////////
+@@ -120,11 +125,14 @@ static uint8_t wpa_bw_to_beerocks_bw(const std::string &chan_width)
+ 
+ /// @brief figures out hostapd config file name by the
+ //  interface name and loads its content
+-static prplmesh::hostapd::Configuration load_hostapd_config(const std::string &radio_iface_name)
++static prplmesh::hostapd::Configuration
++load_hostapd_config(const std::string &radio_iface_name, std::string *matched_path = nullptr)
+ {
+     std::vector<std::string> hostapd_cfg_names = {
+         "/tmp/run/hostapd-phy0.conf", "/tmp/run/hostapd-phy1.conf", "/var/run/hostapd-phy0.conf",
+         "/var/run/hostapd-phy1.conf", "/var/run/hostapd-phy2.conf", "/var/run/hostapd-phy3.conf",
++        "/var/run/hostapd-phy0.0.conf", "/var/run/hostapd-phy1.0.conf",
++        "/var/run/hostapd-phy2.0.conf", "/var/run/hostapd-phy3.0.conf",
+         "/nvram/hostapd0.conf",       "/nvram/hostapd1.conf",       "/nvram/hostapd2.conf",
+         "/nvram/hostapd3.conf",       "/nvram/hostapd4.conf",       "/nvram/hostapd5.conf",
+         "/nvram/hostapd6.conf",       "/nvram/hostapd7.conf"};
+@@ -154,6 +162,10 @@ static prplmesh::hostapd::Configuration load_hostapd_config(const std::string &r
+             continue;
+         }
+ 
++        if (matched_path) {
++            *matched_path = try_fname;
++        }
++
+         // all is good, return the conf
+         return hostapd_conf;
+     }
+@@ -162,6 +174,68 @@ static prplmesh::hostapd::Configuration load_hostapd_config(const std::string &r
+     return prplmesh::hostapd::Configuration("file not found");
+ }
+ 
++/**
++ * @brief Fallback reload for stock OpenWrt hostapd.uc where ctrl_iface lacks
++ * the prplOS-specific "UPDATE " command and iface->config_fname is NULL.
++ */
++static bool apply_hostapd_ubus_config_set(const std::string &cfg_path)
++{
++    const std::string tag("hostapd-phy");
++    auto pos = cfg_path.find(tag);
++    if (pos == std::string::npos) {
++        LOG(ERROR) << "Cannot extract phy name from hostapd config path: " << cfg_path;
++        return false;
++    }
++    pos += tag.size();
++    std::string digits;
++    while (pos < cfg_path.size() && std::isdigit(static_cast<unsigned char>(cfg_path[pos]))) {
++        digits.push_back(cfg_path[pos++]);
++    }
++    if (digits.empty()) {
++        LOG(ERROR) << "Invalid phy index in hostapd config path: " << cfg_path;
++        return false;
++    }
++
++    const std::string phy       = "phy" + digits;
++    const std::string prev_path = cfg_path + ".prev";
++    const std::string payload   = "{\"phy\":\"" + phy + "\",\"config\":\"" + cfg_path +
++                                "\",\"prev_config\":\"" + prev_path + "\"}";
++
++    pid_t pid = fork();
++    if (pid < 0) {
++        LOG(ERROR) << "fork() failed while invoking ubus hostapd config_set";
++        return false;
++    }
++    if (pid == 0) {
++        execlp("ubus", "ubus", "call", "hostapd", "config_set", payload.c_str(),
++               static_cast<char *>(nullptr));
++        _exit(127);
++    }
++
++    int status = 0;
++    while (waitpid(pid, &status, 0) < 0) {
++        if (errno != EINTR) {
++            LOG(ERROR) << "waitpid() failed for ubus hostapd config_set";
++            return false;
++        }
++    }
++    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
++        LOG(ERROR) << "ubus call hostapd config_set failed for " << phy << " (status=" << status
++                   << ")";
++        return false;
++    }
++
++    std::ifstream src(cfg_path, std::ios::binary);
++    std::ofstream dst(prev_path, std::ios::binary | std::ios::trunc);
++    if (src && dst) {
++        dst << src.rdbuf();
++    }
++
++    LOG(INFO) << "Applied hostapd config via ubus config_set for " << phy << " (" << cfg_path
++              << ")";
++    return true;
++}
++
+ /**
+ * @brief Assign hostapd parameters based on authentication and
+ * encryption configuration.
+@@ -572,7 +646,8 @@ bool ap_wlan_hal_nl80211::set_channel(int chan, beerocks::eWiFiBandwidth bw, int
+     }
+ 
+     // Load hostapd config for the radio
+-    prplmesh::hostapd::Configuration conf = load_hostapd_config(m_radio_info.iface_name);
++    std::string cfg_path;
++    prplmesh::hostapd::Configuration conf = load_hostapd_config(m_radio_info.iface_name, &cfg_path);
+     if (!conf) {
+         LOG(ERROR) << "Unable to load hostapd config for interface " << m_radio_info.iface_name;
+         return false;
+@@ -633,7 +708,7 @@ bool ap_wlan_hal_nl80211::set_channel(int chan, beerocks::eWiFiBandwidth bw, int
+ 
+     // make hostapd reload its configuration file:
+     const std::string cmd{"UPDATE "};
+-    if (!wpa_ctrl_send_msg(cmd)) {
++    if (!wpa_ctrl_send_msg(cmd) && !apply_hostapd_ubus_config_set(cfg_path)) {
+         LOG(ERROR) << "'" << cmd << "' command to hostapd failed";
+         return false;
+     }
+@@ -889,7 +964,8 @@ bool ap_wlan_hal_nl80211::update_vap_credentials(
+     const std::string &bridge_ifname)
+ {
+     // Load hostapd config for the radio
+-    prplmesh::hostapd::Configuration conf = load_hostapd_config(m_radio_info.iface_name);
++    std::string cfg_path;
++    prplmesh::hostapd::Configuration conf = load_hostapd_config(m_radio_info.iface_name, &cfg_path);
+     if (!conf) {
+         LOG(ERROR) << "Autoconfiguration: no hostapd config to apply configuration!";
+         return false;
+@@ -1047,7 +1123,7 @@ bool ap_wlan_hal_nl80211::update_vap_credentials(
+         }
+ 
+         const std::string cmd("UPDATE ");
+-        if (!wpa_ctrl_send_msg(cmd)) {
++        if (!wpa_ctrl_send_msg(cmd) && !apply_hostapd_ubus_config_set(cfg_path)) {
+             LOG(ERROR) << "Autoconfiguration: \"" << cmd << "\" command to hostapd has failed";
+             return false;
+         }
+@@ -1291,18 +1367,344 @@ bool ap_wlan_hal_nl80211::set_disabled_subchannels(uint16_t bitmap)
+     return true;
+ }
+ 
++// IEEE 802.11 HT capability bits needed to interpret hostapd station dumps;
++// the stock build has no hostapd headers to take them from.
++static constexpr uint16_t NL80211_HT_CAP_SUPP_CHANNEL_WIDTH_SET = 0x0002;
++static constexpr uint16_t NL80211_HT_CAP_SMPS_MASK              = 0x000C;
++static constexpr uint16_t NL80211_HT_CAP_SHORT_GI20MHZ          = 0x0020;
++static constexpr uint16_t NL80211_HT_CAP_SHORT_GI40MHZ          = 0x0040;
++
++static void sta_caps_from_ht(const int *HT_MCS, const std::string &ht_cap_str,
++                             beerocks::message::sRadioCapabilities &sta_caps)
++{
++    sta_caps.ht_bw = beerocks::BANDWIDTH_UNKNOWN;
++
++    if (ht_cap_str.empty()) {
++        sta_caps.ant_num = 1;
++        return;
++    }
++
++    uint16_t ht_cap = uint16_t(std::strtoul(ht_cap_str.c_str(), nullptr, 16));
++    sta_caps.ht_bw  = (ht_cap & NL80211_HT_CAP_SUPP_CHANNEL_WIDTH_SET) ? beerocks::BANDWIDTH_40
++                                                                      : beerocks::BANDWIDTH_20;
++    sta_caps.ht_sm_power_save    = ((ht_cap & NL80211_HT_CAP_SMPS_MASK) >> 2) & 0x03;
++    sta_caps.ht_low_bw_short_gi  = (ht_cap & NL80211_HT_CAP_SHORT_GI20MHZ) != 0;
++    sta_caps.ht_high_bw_short_gi = (ht_cap & NL80211_HT_CAP_SHORT_GI40MHZ) != 0;
++
++    uint32_t ht_mcs = 0;
++    for (uint8_t i = 0; i < 4; i++) {
++        ht_mcs |= uint32_t(HT_MCS[i]) << (8 * i);
++    }
++    uint32_t mask = 0x80000000;
++    for (uint8_t i = 4; i > 0; i--) {     // 4ss
++        for (int8_t j = 7; j >= 0; j--) { // 8 bits
++            if ((ht_mcs & mask) > 0) {
++                sta_caps.ht_ss   = i;
++                sta_caps.ant_num = i;
++                sta_caps.ht_mcs  = j;
++                return;
++            }
++            mask /= 2;
++        }
++    }
++}
++
++static void sta_caps_from_vht(const int16_t *VHT_MCS, const std::string &vht_cap_str,
++                              beerocks::message::sRadioCapabilities &sta_caps)
++{
++    sta_caps.vht_bw = beerocks::BANDWIDTH_UNKNOWN;
++
++    if (!vht_cap_str.empty()) {
++        uint32_t vht_cap          = std::strtoul(vht_cap_str.c_str(), nullptr, 16);
++        uint8_t supported_bw_bits = (vht_cap >> 2) & 0x03;
++
++        sta_caps.vht_bw =
++            (supported_bw_bits == 0) ? beerocks::BANDWIDTH_80 : beerocks::BANDWIDTH_160;
++        sta_caps.vht_low_bw_short_gi  = (vht_cap >> 5) & 0x01;
++        sta_caps.vht_high_bw_short_gi = (vht_cap >> 6) & 0x01;
++
++        uint16_t vht_mcs_rx = uint16_t(VHT_MCS[0]);
++        for (uint8_t i = 4; i > 0; i--) { // 4ss
++            uint16_t vht_mcs_temp = (vht_mcs_rx >> (2 * (i - 1))) & 0x03;
++            if (vht_mcs_temp != 0x3) { // 0x3 == not supported
++                sta_caps.vht_ss  = i;
++                sta_caps.ant_num = i;
++                sta_caps.vht_mcs = vht_mcs_temp + 7;
++                break;
++            }
++        }
++        sta_caps.vht_su_beamformer = (vht_cap >> 11) & 0x01;
++        sta_caps.vht_mu_beamformer = (vht_cap >> 19) & 0x01;
++    } else if (sta_caps.ant_num == 0) {
++        sta_caps.ant_num = 1;
++    }
++
++    if (sta_caps.vht_ss) {
++        sta_caps.wifi_standard = STANDARD_AC;
++    } else if (sta_caps.ht_ss) {
++        sta_caps.wifi_standard = STANDARD_N;
++    } else {
++        sta_caps.wifi_standard = STANDARD_A;
++    }
++}
++
++static void sta_caps_from_rates(const int *supported_rates,
++                                beerocks::message::sRadioCapabilities &sta_caps)
++{
++    uint16_t max_rate = 0;
++    for (int i = 0; i < 16; i++) {
++        uint16_t temp_rate = (supported_rates[i] & 0x7F) * 5; // rate/2 * 10
++        if (temp_rate > max_rate) {
++            max_rate = temp_rate;
++        }
++    }
++    son::wireless_utils::get_mcs_from_rate(max_rate, beerocks::ANT_MODE_1X1_SS1,
++                                           beerocks::BANDWIDTH_20, sta_caps.default_mcs,
++                                           sta_caps.default_short_gi);
++}
++
++// Parse one hostapd STA-FIRST/STA-NEXT reply block into an association
++// notification. Returns nullptr on malformed input. A station that has not
++// completed association carries no connected_time line; it is reported
++// through @a associated so the caller can skip it but keep iterating.
++static std::shared_ptr<char> parse_sta_block(const std::string &reply, int vap_id, bool radio_5G,
++                                             bool &associated, sMacAddr &mac_out)
++{
++    std::istringstream stream(reply);
++    std::string line;
++
++    if (!std::getline(stream, line)) {
++        return nullptr;
++    }
++    if (!line.empty() && line.back() == '\r') {
++        line.pop_back();
++    }
++    if (!looks_like_mac(line)) {
++        return nullptr;
++    }
++    mac_out = tlvf::mac_from_string(line);
++
++    std::unordered_map<std::string, std::string> options;
++    while (std::getline(stream, line)) {
++        if (!line.empty() && line.back() == '\r') {
++            line.pop_back();
++        }
++        auto separator = line.find('=');
++        if (separator == std::string::npos) {
++            continue;
++        }
++        options[line.substr(0, separator)] = line.substr(separator + 1);
++    }
++
++    associated = (options.find("connected_time") != options.end());
++
++    auto msg_buff = ALLOC_SMART_BUFFER(sizeof(sACTION_APMANAGER_CLIENT_ASSOCIATED_NOTIFICATION));
++    auto msg = reinterpret_cast<sACTION_APMANAGER_CLIENT_ASSOCIATED_NOTIFICATION *>(msg_buff.get());
++    if (!msg) {
++        LOG(FATAL) << "Memory allocation failed";
++        return nullptr;
++    }
++    memset(msg_buff.get(), 0, sizeof(sACTION_APMANAGER_CLIENT_ASSOCIATED_NOTIFICATION));
++
++    msg->params.vap_id       = vap_id;
++    msg->params.mac          = mac_out;
++    msg->params.capabilities = {};
++
++    int supported_rates[16] = {0};
++    std::istringstream rates(options["supported_rates"]);
++    std::string rate;
++    for (int i = 0; i < 16 && (rates >> rate); i++) {
++        supported_rates[i] = int(std::strtoul(rate.c_str(), nullptr, 16));
++    }
++
++    int HT_MCS[16]          = {0};
++    const auto &ht_mcs_line = options["ht_mcs_bitmask"];
++    for (size_t i = 0; i < 16 && 2 * i + 1 < ht_mcs_line.length(); i++) {
++        HT_MCS[i] = int(std::strtoul(ht_mcs_line.substr(2 * i, 2).c_str(), nullptr, 16));
++    }
++
++    int16_t VHT_MCS[1]       = {0};
++    const auto &vht_mcs_line = options["rx_vht_mcs_map"];
++    if (vht_mcs_line.length() >= 4) {
++        VHT_MCS[0] = int16_t(std::strtoul(vht_mcs_line.substr(0, 4).c_str(), nullptr, 16));
++    }
++
++    msg->params.capabilities.max_tx_power =
++        uint8_t(std::strtoul(options["max_txpower"].c_str(), nullptr, 10));
++
++    sta_caps_from_ht(HT_MCS, options["ht_caps_info"], msg->params.capabilities);
++    if (radio_5G) {
++        sta_caps_from_vht(VHT_MCS, options["vht_caps_info"], msg->params.capabilities);
++    }
++    sta_caps_from_rates(supported_rates, msg->params.capabilities);
++
++    return msg_buff;
++}
++
+ bool ap_wlan_hal_nl80211::generate_connected_clients_events(
+     bool &is_finished_all_clients, std::chrono::steady_clock::time_point max_iteration_timeout)
+ {
+-    LOG(TRACE) << __func__ << " - NOT IMPLEMENTED!";
++    auto next_unhandled_vap = [this]() {
++        for (const auto &vap : m_radio_info.available_vaps) {
++            if (m_completed_vaps.find(vap.first) == m_completed_vaps.end()) {
++                return vap.first;
++            }
++        }
++        return INVALID_VAP_ID;
++    };
++
++    is_finished_all_clients = false;
++
++    if (m_vap_id_in_progress == INVALID_VAP_ID) {
++        m_vap_id_in_progress = next_unhandled_vap();
++        m_vap_restart_count  = 0;
++    }
++
++    while (m_vap_id_in_progress != INVALID_VAP_ID) {
++        auto vap_it = m_radio_info.available_vaps.find(m_vap_id_in_progress);
++        if (vap_it == m_radio_info.available_vaps.end() || vap_it->second.bss.empty()) {
++            m_completed_vaps.insert(m_vap_id_in_progress);
++            m_vap_id_in_progress = next_unhandled_vap();
++            continue;
++        }
++        // On stock OpenWrt the BSS name is the real netdev the control
++        // socket is registered under; wlanX.Y spellings do not exist here.
++        auto vap_iface = vap_it->second.bss;
++
++        bool vap_done       = false;
++        bool vap_enumerated = false;
++        while (!vap_done) {
++            if (std::chrono::steady_clock::now() > max_iteration_timeout) {
++                // Out of time budget: resume from the same cursor next wakeup.
++                return true;
++            }
++
++            std::string cmd = m_queried_first ? "STA-NEXT " + tlvf::mac_to_string(m_prev_client_mac)
++                                              : "STA-FIRST";
++            char placeholder = 0;
++            char *reply      = &placeholder;
++            if (!wpa_ctrl_send_msg(cmd, &reply, vap_iface) || !reply) {
++                LOG(WARNING) << __func__ << ": '" << cmd << "' failed on " << vap_iface;
++                if (m_queried_first && m_vap_restart_count++ < 2) {
++                    // The cursor station may just have disconnected; restart
++                    // this VAP - the handled set keeps events deduplicated.
++                    m_queried_first   = false;
++                    m_prev_client_mac = beerocks::net::network_utils::ZERO_MAC;
++                    return true;
++                }
++                // A dead control socket must not wedge the whole FSM.
++                vap_done = true;
++                break;
++            }
++
++            std::string text(reply);
++            if (text.empty() || text.rfind("FAIL", 0) == 0) {
++                if (!text.empty() && m_queried_first && m_vap_restart_count++ < 2) {
++                    // FAIL for a known cursor: the station disappeared
++                    // between STA-NEXT calls - restart this VAP once.
++                    m_queried_first   = false;
++                    m_prev_client_mac = beerocks::net::network_utils::ZERO_MAC;
++                    continue;
++                }
++                // Only an empty reply is a clean end-of-list; FAIL past the
++                // restart budget leaves the VAP only partially walked.
++                vap_enumerated = text.empty();
++                vap_done       = true;
++                break;
++            }
++            if (text.rfind("UNKNOWN", 0) == 0) {
++                LOG(WARNING) << "Station enumeration is unsupported on " << vap_iface;
++                vap_done = true;
++                break;
++            }
++
++            bool associated = false;
++            sMacAddr sta_mac;
++            auto msg_buff = parse_sta_block(text, m_vap_id_in_progress, get_radio_info().is_5ghz,
++                                            associated, sta_mac);
++            if (!msg_buff) {
++                LOG(WARNING) << "Malformed station block on " << vap_iface
++                             << ", skipping the rest of this VAP";
++                vap_done = true;
++                break;
++            }
++
++            m_queried_first   = true;
++            m_prev_client_mac = sta_mac;
++
++            if (!m_handled_clients.insert(sta_mac).second) {
++                continue; // seen earlier in this sweep
++            }
++            if (!associated) {
++                continue; // authenticated but not associated
++            }
++
++            auto known = m_connected_clients.find(sta_mac);
++            if (known != m_connected_clients.end() && known->second == m_vap_id_in_progress) {
++                continue; // unchanged client: no duplicate event
++            }
++            m_connected_clients[sta_mac] = m_vap_id_in_progress;
++            LOG(DEBUG) << "Importing connected client " << sta_mac << " on " << vap_iface;
++            event_queue_push(Event::STA_Connected, msg_buff);
++        }
++
++        m_completed_vaps.insert(m_vap_id_in_progress);
++        if (vap_enumerated) {
++            m_enumerated_vaps.insert(m_vap_id_in_progress);
++        }
++        m_queried_first      = false;
++        m_prev_client_mac    = beerocks::net::network_utils::ZERO_MAC;
++        m_vap_id_in_progress = next_unhandled_vap();
++        m_vap_restart_count  = 0;
++    }
++
++    // Reconcile only clients that existed before the sweep, on VAPs whose
++    // enumeration reached end-of-list. Runtime events remove their station
++    // from the snapshot, preventing a concurrent reconnect from being undone.
++    for (const auto &client : m_clients_before_sweep) {
++        if (m_enumerated_vaps.find(client.second) == m_enumerated_vaps.end() ||
++            m_handled_clients.find(client.first) != m_handled_clients.end()) {
++            continue;
++        }
++
++        auto current = m_connected_clients.find(client.first);
++        if (current == m_connected_clients.end() || current->second != client.second) {
++            continue;
++        }
++
++        auto msg_buff =
++            ALLOC_SMART_BUFFER(sizeof(sACTION_APMANAGER_CLIENT_DISCONNECTED_NOTIFICATION));
++        auto msg =
++            reinterpret_cast<sACTION_APMANAGER_CLIENT_DISCONNECTED_NOTIFICATION *>(msg_buff.get());
++        if (!msg) {
++            continue;
++        }
++        memset(msg_buff.get(), 0, sizeof(sACTION_APMANAGER_CLIENT_DISCONNECTED_NOTIFICATION));
++        msg->params.mac    = client.first;
++        msg->params.vap_id = client.second;
++        LOG(DEBUG) << "Client " << client.first
++                   << " no longer known to hostapd, reporting stale disconnect";
++        event_queue_push(Event::STA_Disconnected, msg_buff);
++        m_connected_clients.erase(current);
++    }
++
++    m_clients_before_sweep.clear();
++    m_enumerated_vaps.clear();
++    m_handled_clients.clear();
+     is_finished_all_clients = true;
+     return true;
+ }
+ 
+ bool ap_wlan_hal_nl80211::pre_generate_connected_clients_events()
+ {
+-
+-    LOG(TRACE) << __func__ << " - NOT IMPLEMENTED!";
++    m_vap_id_in_progress = INVALID_VAP_ID;
++    m_prev_client_mac    = beerocks::net::network_utils::ZERO_MAC;
++    m_queried_first      = false;
++    m_vap_restart_count  = 0;
++    m_completed_vaps.clear();
++    m_enumerated_vaps.clear();
++    m_handled_clients.clear();
++    m_clients_before_sweep = m_connected_clients;
+     return true;
+ }
+ 
+@@ -1380,8 +1782,9 @@ bool ap_wlan_hal_nl80211::process_nl80211_event(parsed_obj_map_t &parsed_obj)
+         memset(msg_buff.get(), 0, sizeof(sACTION_APMANAGER_CLIENT_ASSOCIATED_NOTIFICATION));
+ 
+         if (vap_id < 0) {
+-            LOG(ERROR) << "Invalid vap_id " << vap_id;
+-            return false;
++            // A hostapd reload can emit stale events before the VAP mapping is refreshed.
++            LOG(DEBUG) << "Ignoring stale nl80211 event with invalid vap_id " << vap_id;
++            return true;
+         }
+ 
+         std::string src_mac      = parsed_obj[bwl::EVENT_KEYLESS_PARAM_MAC];
+@@ -1427,6 +1830,8 @@ bool ap_wlan_hal_nl80211::process_nl80211_event(parsed_obj_map_t &parsed_obj)
+         }
+ 
+         // Add the message to the queue
++        m_connected_clients[msg->params.mac] = vap_id;
++        m_clients_before_sweep.erase(msg->params.mac);
+         event_queue_push(Event::STA_Connected, msg_buff);
+ 
+     } break;
+@@ -1445,14 +1850,17 @@ bool ap_wlan_hal_nl80211::process_nl80211_event(parsed_obj_map_t &parsed_obj)
+         memset(msg_buff.get(), 0, sizeof(sACTION_APMANAGER_CLIENT_DISCONNECTED_NOTIFICATION));
+ 
+         if (vap_id < 0) {
+-            LOG(ERROR) << "Invalid vap_id " << vap_id;
+-            return false;
++            // A hostapd reload can emit stale events before the VAP mapping is refreshed.
++            LOG(DEBUG) << "Ignoring stale nl80211 event with invalid vap_id " << vap_id;
++            return true;
+         }
+ 
+         // Store the MAC address of the disconnected STA
+         msg->params.vap_id = vap_id;
+         msg->params.mac    = tlvf::mac_from_string(parsed_obj[bwl::EVENT_KEYLESS_PARAM_MAC]);
+ 
++        m_connected_clients.erase(msg->params.mac);
++        m_clients_before_sweep.erase(msg->params.mac);
+         // Add the message to the queue
+         event_queue_push(Event::STA_Disconnected, msg_buff);
+ 
+@@ -1540,8 +1948,9 @@ bool ap_wlan_hal_nl80211::process_nl80211_event(parsed_obj_map_t &parsed_obj)
+             vap_id = beerocks::IFACE_RADIO_ID;
+         }
+         if (vap_id == beerocks::IFACE_ID_INVALID) {
+-            LOG(ERROR) << "Invalid vap_id " << vap_id;
+-            return false;
++            // A hostapd reload can emit stale events before the VAP mapping is refreshed.
++            LOG(DEBUG) << "Ignoring stale nl80211 event with invalid vap_id " << vap_id;
++            return true;
+         }
+         msg->vap_id = vap_id;
+ 
+@@ -1560,8 +1969,9 @@ bool ap_wlan_hal_nl80211::process_nl80211_event(parsed_obj_map_t &parsed_obj)
+             vap_id = beerocks::IFACE_RADIO_ID;
+         }
+         if (vap_id == beerocks::IFACE_ID_INVALID) {
+-            LOG(ERROR) << "Invalid vap_id " << vap_id;
+-            return false;
++            // A hostapd reload can emit stale events before the VAP mapping is refreshed.
++            LOG(DEBUG) << "Ignoring stale nl80211 event with invalid vap_id " << vap_id;
++            return true;
+         }
+         msg->vap_id = vap_id;
+ 
+diff --git a/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.h b/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.h
+index df1c064..0ea1423 100644
+--- a/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.h
++++ b/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.h
+@@ -12,6 +12,10 @@
+ #include "base_wlan_hal_nl80211.h"
+ #include <bwl/ap_wlan_hal.h>
+ 
++#include <set>
++#include <unordered_map>
++#include <unordered_set>
++
+ namespace bwl {
+ namespace nl80211 {
+ 
+@@ -93,6 +97,7 @@ public:
+      * @see ap_wlan_hal::pre_generate_connected_clients_events
+      */
+     virtual bool pre_generate_connected_clients_events() override;
++    virtual bool supports_connected_clients_reconciliation() const override { return true; }
+ 
+     virtual bool start_wps_pbc() override;
+     virtual bool set_mbo_assoc_disallow(const std::string &bssid, bool enable) override;
+@@ -147,6 +152,18 @@ protected:
+     }
+ 
+ private:
++    // Connected-clients import and reconciliation (STA-FIRST/STA-NEXT sweep)
++    static constexpr int INVALID_VAP_ID = -1;
++    std::set<int> m_completed_vaps;
++    std::set<int> m_enumerated_vaps;
++    std::unordered_set<sMacAddr> m_handled_clients;
++    std::unordered_map<sMacAddr, int> m_connected_clients;
++    std::unordered_map<sMacAddr, int> m_clients_before_sweep;
++    sMacAddr m_prev_client_mac = {};
++    bool m_queried_first       = false;
++    int m_vap_id_in_progress   = INVALID_VAP_ID;
++    int m_vap_restart_count    = 0;
++
+     // Unassociated measurement state variables
+     std::chrono::steady_clock::time_point m_unassoc_measure_start;
+     int m_unassoc_measure_window_size = 0;
+diff --git a/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.cpp b/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.cpp
+index fa64178..ed16a59 100644
+--- a/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.cpp
++++ b/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.cpp
+@@ -27,9 +27,28 @@
+ #include <netlink/msg.h>
+ #include <netlink/netlink.h>
+ 
++#include <cctype>
++
+ namespace bwl {
+ namespace nl80211 {
+ 
++bool looks_like_mac(const std::string &text)
++{
++    if (text.length() != 17) {
++        return false;
++    }
++    for (size_t i = 0; i < text.length(); i++) {
++        if (i % 3 == 2) {
++            if (text[i] != ':') {
++                return false;
++            }
++        } else if (!std::isxdigit(static_cast<unsigned char>(text[i]))) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ //////////////////////////////////////////////////////////////////////////////
+ ///////////////////////// Local Module Definitions ///////////////////////////
+ //////////////////////////////////////////////////////////////////////////////
+diff --git a/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.h b/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.h
+index 9de06d3..9d72be9 100644
+--- a/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.h
++++ b/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.h
+@@ -34,6 +34,9 @@ enum class nl80211_fsm_event { Attach, Detach };
+ constexpr char global_iface[]   = "global";
+ constexpr char base_ctrl_path[] = "/var/run/";
+ 
++// Validate the canonical colon-separated MAC format returned by hostapd.
++bool looks_like_mac(const std::string &text);
++
+ /*!
+  * Base class for the wav abstraction layer.
+  * Read more about virtual inheritance: https://en.wikipedia.org/wiki/Virtual_inheritance
+diff --git a/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.cpp b/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.cpp
+index f945c6e..53c1b4f 100644
+--- a/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.cpp
++++ b/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.cpp
+@@ -26,6 +26,7 @@ extern "C" {
+ #include <netlink/genl/genl.h>
+ #include <netlink/msg.h>
+ #include <netlink/netlink.h>
++#include <sstream>
+ 
+ namespace bwl {
+ namespace nl80211 {
+@@ -457,24 +458,128 @@ bool mon_wlan_hal_nl80211::channel_scan_dump_results()
+ bool mon_wlan_hal_nl80211::generate_connected_clients_events(
+     bool &is_finished_all_clients, std::chrono::steady_clock::time_point max_iteration_timeout)
+ {
+-    LOG(TRACE) << __func__ << " - NOT IMPLEMENTED";
+-    is_finished_all_clients = true;
++    auto next_unhandled_vap = [this]() {
++        for (const auto &vap : m_radio_info.available_vaps) {
++            if (m_completed_vaps.find(vap.first) == m_completed_vaps.end()) {
++                return vap.first;
++            }
++        }
++        return INVALID_VAP_ID;
++    };
++
++    is_finished_all_clients = false;
++
++    if (m_vap_id_in_progress == INVALID_VAP_ID) {
++        m_vap_id_in_progress = next_unhandled_vap();
++        m_vap_restart_count  = 0;
++    }
++
++    while (m_vap_id_in_progress != INVALID_VAP_ID) {
++        auto vap_it = m_radio_info.available_vaps.find(m_vap_id_in_progress);
++        if (vap_it == m_radio_info.available_vaps.end() || vap_it->second.bss.empty()) {
++            m_completed_vaps.insert(m_vap_id_in_progress);
++            m_vap_id_in_progress = next_unhandled_vap();
++            continue;
++        }
++        // On stock OpenWrt the BSS name is the real netdev the control
++        // socket is registered under; wlanX.Y spellings do not exist here.
++        auto vap_iface = vap_it->second.bss;
++
++        bool vap_done = false;
++        while (!vap_done) {
++            if (std::chrono::steady_clock::now() > max_iteration_timeout) {
++                // Out of time budget: resume from the same cursor next wakeup.
++                return true;
++            }
++
++            std::string cmd = m_queried_first ? "STA-NEXT " + tlvf::mac_to_string(m_prev_client_mac)
++                                              : "STA-FIRST";
++            char placeholder = 0;
++            char *reply      = &placeholder;
++            if (!wpa_ctrl_send_msg(cmd, &reply, vap_iface) || !reply) {
++                LOG(WARNING) << __func__ << ": '" << cmd << "' failed on " << vap_iface;
++                if (m_queried_first && m_vap_restart_count++ < 2) {
++                    m_queried_first   = false;
++                    m_prev_client_mac = beerocks::net::network_utils::ZERO_MAC;
++                    return true;
++                }
++                vap_done = true;
++                break;
++            }
++
++            std::string text(reply);
++            if (text.empty() || text.rfind("FAIL", 0) == 0) {
++                if (!text.empty() && m_queried_first && m_vap_restart_count++ < 2) {
++                    m_queried_first   = false;
++                    m_prev_client_mac = beerocks::net::network_utils::ZERO_MAC;
++                    continue;
++                }
++                vap_done = true;
++                break;
++            }
++            if (text.rfind("UNKNOWN", 0) == 0) {
++                LOG(WARNING) << "Station enumeration is unsupported on " << vap_iface;
++                vap_done = true;
++                break;
++            }
++
++            std::istringstream stream(text);
++            std::string first_line;
++            std::getline(stream, first_line);
++            if (!first_line.empty() && first_line.back() == '\r') {
++                first_line.pop_back();
++            }
++            if (!looks_like_mac(first_line)) {
++                LOG(WARNING) << "Malformed station block on " << vap_iface
++                             << ", skipping the rest of this VAP";
++                vap_done = true;
++                break;
++            }
++
++            m_queried_first   = true;
++            m_prev_client_mac = tlvf::mac_from_string(first_line);
+ 
+-    // TODO: implement the API (PPM-1152)
+-    // currently returning true even though not implemented in order not to break
+-    // the flow if this HAL is used by any flow, since the API return value is checked by
+-    // a common flow in the monitor.
++            if (!m_handled_clients.insert(m_prev_client_mac).second) {
++                continue; // seen earlier in this sweep
++            }
++            if (text.find("connected_time=") == std::string::npos) {
++                continue; // authenticated but not associated
++            }
++
++            auto msg_buff =
++                ALLOC_SMART_BUFFER(sizeof(sACTION_MONITOR_CLIENT_ASSOCIATED_NOTIFICATION));
++            auto msg =
++                reinterpret_cast<sACTION_MONITOR_CLIENT_ASSOCIATED_NOTIFICATION *>(msg_buff.get());
++            if (!msg) {
++                LOG(FATAL) << "Memory allocation failed";
++                return false;
++            }
++            memset(msg_buff.get(), 0, sizeof(sACTION_MONITOR_CLIENT_ASSOCIATED_NOTIFICATION));
++            msg->vap_id = m_vap_id_in_progress;
++            msg->mac    = m_prev_client_mac;
++            event_queue_push(Event::STA_Connected, msg_buff);
++        }
++
++        m_completed_vaps.insert(m_vap_id_in_progress);
++        m_queried_first      = false;
++        m_prev_client_mac    = beerocks::net::network_utils::ZERO_MAC;
++        m_vap_id_in_progress = next_unhandled_vap();
++        m_vap_restart_count  = 0;
++    }
++
++    m_handled_clients.clear();
++    is_finished_all_clients = true;
+     return true;
+ }
+ 
+ bool mon_wlan_hal_nl80211::pre_generate_connected_clients_events()
+ {
+-    LOG(TRACE) << __func__ << " - NOT IMPLEMENTED";
+-
+-    // TODO: implement the API (PPM-1152)
+-    // currently returning true even though not implemented in order not to break
+-    // the flow if this HAL is used by any flow, since the API return value is checked by
+-    // a common flow in the monitor.
++    m_vap_id_in_progress = INVALID_VAP_ID;
++    m_prev_client_mac    = beerocks::net::network_utils::ZERO_MAC;
++    m_queried_first      = false;
++    m_vap_restart_count  = 0;
++    m_completed_vaps.clear();
++    m_handled_clients.clear();
+     return true;
+ }
+ 
+diff --git a/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.h b/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.h
+index 9c1ab98..80559a9 100644
+--- a/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.h
++++ b/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.h
+@@ -12,6 +12,9 @@
+ #include "base_wlan_hal_nl80211.h"
+ #include <bwl/mon_wlan_hal.h>
+ 
++#include <set>
++#include <unordered_set>
++
+ namespace bwl {
+ namespace nl80211 {
+ 
+@@ -88,6 +91,15 @@ protected:
+ 
+     // Private data-members:
+ private:
++    // Connected-clients import (STA-FIRST/STA-NEXT sweep)
++    static constexpr int INVALID_VAP_ID = -1;
++    std::set<int> m_completed_vaps;
++    std::unordered_set<sMacAddr> m_handled_clients;
++    sMacAddr m_prev_client_mac = {};
++    bool m_queried_first       = false;
++    int m_vap_id_in_progress   = INVALID_VAP_ID;
++    int m_vap_restart_count    = 0;
++
+     std::shared_ptr<char> m_temp_wav_value;
+ };
+ 
+diff --git a/common/beerocks/bwl/nl80211/wpa_ctrl_compat/wpa_ctrl.h b/common/beerocks/bwl/nl80211/wpa_ctrl_compat/wpa_ctrl.h
+new file mode 100644
+index 0000000..3be8676
+--- /dev/null
++++ b/common/beerocks/bwl/nl80211/wpa_ctrl_compat/wpa_ctrl.h
+@@ -0,0 +1,68 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent
++ *
++ * SPDX-FileCopyrightText: 2026 the prplMesh contributors (see AUTHORS.md)
++ *
++ * This code is subject to the terms of the BSD+Patent license.
++ * See LICENSE file for more details.
++ */
++
++/*
++ * Minimal client for the hostapd / wpa_supplicant control interface.
++ *
++ * Self-contained implementation of the documented control interface
++ * protocol (https://w1.fi/wpa_supplicant/devel/ctrl_iface_page.html) with
++ * the same API as hostap's wpa_ctrl.h, so BWL can talk to the control
++ * sockets of an already installed hostapd without needing a hostapd
++ * source tree at build time. Only UNIX datagram sockets are supported.
++ */
++
++#ifndef BWL_WPA_CTRL_COMPAT_H_
++#define BWL_WPA_CTRL_COMPAT_H_
++
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct wpa_ctrl;
++
++/* Open a connection to the daemon control socket at @ctrl_path.
++ * Returns NULL on failure. */
++struct wpa_ctrl *wpa_ctrl_open(const char *ctrl_path);
++
++/* Same as wpa_ctrl_open(), but create the local client socket inside
++ * @cli_path instead of /tmp. */
++struct wpa_ctrl *wpa_ctrl_open2(const char *ctrl_path, const char *cli_path);
++
++/* Close the connection and remove the local client socket. */
++void wpa_ctrl_close(struct wpa_ctrl *ctrl);
++
++/* Send @cmd and wait for the solicited reply. Unsolicited event messages
++ * arriving while waiting are passed to @msg_cb when given and dropped
++ * otherwise. On entry *reply_len holds the size of @reply; on success it
++ * is set to the reply size (the reply is not NUL terminated). Returns 0
++ * on success, -1 on error and -2 on timeout. */
++int wpa_ctrl_request(struct wpa_ctrl *ctrl, const char *cmd, size_t cmd_len, char *reply,
++                     size_t *reply_len, void (*msg_cb)(char *msg, size_t len));
++
++/* Register (unregister) this connection as an event monitor.
++ * Returns 0 on success, -1 on failure and -2 on timeout. */
++int wpa_ctrl_attach(struct wpa_ctrl *ctrl);
++int wpa_ctrl_detach(struct wpa_ctrl *ctrl);
++
++/* Receive one pending message. Sizes behave as in wpa_ctrl_request().
++ * Returns 0 on success and -1 on error. */
++int wpa_ctrl_recv(struct wpa_ctrl *ctrl, char *reply, size_t *reply_len);
++
++/* Return 1 when a message is waiting, 0 when not, -1 on error. */
++int wpa_ctrl_pending(struct wpa_ctrl *ctrl);
++
++/* File descriptor of the underlying socket for select()/poll() loops. */
++int wpa_ctrl_get_fd(struct wpa_ctrl *ctrl);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* BWL_WPA_CTRL_COMPAT_H_ */
+diff --git a/common/beerocks/bwl/nl80211/wpa_ctrl_compat/wpa_ctrl_compat.c b/common/beerocks/bwl/nl80211/wpa_ctrl_compat/wpa_ctrl_compat.c
+new file mode 100644
+index 0000000..711302c
+--- /dev/null
++++ b/common/beerocks/bwl/nl80211/wpa_ctrl_compat/wpa_ctrl_compat.c
+@@ -0,0 +1,272 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent
++ *
++ * SPDX-FileCopyrightText: 2026 the prplMesh contributors (see AUTHORS.md)
++ *
++ * This code is subject to the terms of the BSD+Patent license.
++ * See LICENSE file for more details.
++ */
++
++#include "wpa_ctrl.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <grp.h>
++#include <pwd.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/select.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/time.h>
++#include <sys/types.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++/* Directory for the local (client) end of the connection. The daemon only
++ * replies to a bound datagram socket, so every connection creates one. */
++#define WPA_CTRL_CLIENT_DIR "/tmp"
++
++/* How long wpa_ctrl_request() waits for a solicited reply. Same value as
++ * the reference client so BWL retry counting keeps its meaning. */
++#define WPA_CTRL_REPLY_TIMEOUT_SEC 10
++
++/* OpenWrt runs hostapd inside a procd jail as user/group "network" while
++ * BWL usually runs as root. The daemon must be able to send datagrams to
++ * our client socket, so the socket node is made group accessible and
++ * handed over to that account (statically allocated as 101 on OpenWrt,
++ * resolved by name when possible). */
++#define WPA_CTRL_DAEMON_FALLBACK_ID 101
++
++struct wpa_ctrl {
++    int s;
++    struct sockaddr_un local;
++    struct sockaddr_un dest;
++};
++
++static void wpa_ctrl_grant_daemon_access(const char *path)
++{
++    struct group *grp  = getgrnam("network");
++    struct passwd *pwd = getpwnam("network");
++    gid_t gid          = grp ? grp->gr_gid : (gid_t)WPA_CTRL_DAEMON_FALLBACK_ID;
++    uid_t uid          = pwd ? pwd->pw_uid : (uid_t)WPA_CTRL_DAEMON_FALLBACK_ID;
++
++    /* Group first so restricted processes still hand over what they can,
++     * then full ownership; each step is best effort by design - even when
++     * both fail the socket keeps working for a root daemon. */
++    if (lchown(path, (uid_t)-1, gid) != 0) {
++        /* best effort by design */
++    }
++    if (lchown(path, uid, gid) != 0) {
++        /* best effort by design */
++    }
++}
++
++struct wpa_ctrl *wpa_ctrl_open2(const char *ctrl_path, const char *cli_path)
++{
++    struct wpa_ctrl *ctrl;
++    static unsigned int counter = 0;
++    unsigned int tries          = 0;
++    size_t dest_len;
++    int flags;
++    int written;
++
++    if (!ctrl_path) {
++        return NULL;
++    }
++    if (!cli_path) {
++        cli_path = WPA_CTRL_CLIENT_DIR;
++    }
++
++    ctrl = calloc(1, sizeof(*ctrl));
++    if (!ctrl) {
++        return NULL;
++    }
++
++    ctrl->s = socket(PF_UNIX, SOCK_DGRAM, 0);
++    if (ctrl->s < 0) {
++        free(ctrl);
++        return NULL;
++    }
++
++    /* Set client socket file permissions so that bind() creates the client
++     * socket with these permissions and there is no need to try to change
++     * them with chmod() after bind() which would have potential issues with
++     * race conditions. These permissions are needed to make sure the jailed
++     * hostapd on OpenWrt can send replies to this socket. */
++    if (fchmod(ctrl->s, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP) != 0) {
++        /* best effort by design */
++    }
++
++    ctrl->local.sun_family = AF_UNIX;
++
++try_again:
++    written = snprintf(ctrl->local.sun_path, sizeof(ctrl->local.sun_path), "%s/wpa_ctrl_%d-%u",
++                       cli_path, (int)getpid(), counter);
++    if (written < 0 || (size_t)written >= sizeof(ctrl->local.sun_path)) {
++        close(ctrl->s);
++        free(ctrl);
++        return NULL;
++    }
++    tries++;
++    if (bind(ctrl->s, (struct sockaddr *)&ctrl->local, sizeof(ctrl->local)) < 0) {
++        if (errno == EADDRINUSE && tries < 2) {
++            /* A previous process that had our PID left the node behind;
++             * reclaim the name. */
++            unlink(ctrl->local.sun_path);
++            goto try_again;
++        }
++        if (tries < 5) {
++            counter++;
++            goto try_again;
++        }
++        close(ctrl->s);
++        free(ctrl);
++        return NULL;
++    }
++    counter++;
++
++    wpa_ctrl_grant_daemon_access(ctrl->local.sun_path);
++
++    dest_len = strlen(ctrl_path);
++    if (dest_len >= sizeof(ctrl->dest.sun_path)) {
++        goto fail;
++    }
++    ctrl->dest.sun_family = AF_UNIX;
++    memcpy(ctrl->dest.sun_path, ctrl_path, dest_len + 1);
++    if (connect(ctrl->s, (struct sockaddr *)&ctrl->dest, sizeof(ctrl->dest)) < 0) {
++        goto fail;
++    }
++
++    /* The connection is never meant for processes BWL spawns. */
++    flags = fcntl(ctrl->s, F_GETFD);
++    if (flags >= 0) {
++        (void)fcntl(ctrl->s, F_SETFD, flags | FD_CLOEXEC);
++    }
++
++    return ctrl;
++
++fail:
++    unlink(ctrl->local.sun_path);
++    close(ctrl->s);
++    free(ctrl);
++    return NULL;
++}
++
++struct wpa_ctrl *wpa_ctrl_open(const char *ctrl_path) { return wpa_ctrl_open2(ctrl_path, NULL); }
++
++void wpa_ctrl_close(struct wpa_ctrl *ctrl)
++{
++    if (!ctrl) {
++        return;
++    }
++    unlink(ctrl->local.sun_path);
++    close(ctrl->s);
++    free(ctrl);
++}
++
++int wpa_ctrl_request(struct wpa_ctrl *ctrl, const char *cmd, size_t cmd_len, char *reply,
++                     size_t *reply_len, void (*msg_cb)(char *msg, size_t len))
++{
++    struct timeval tv;
++    fd_set rfds;
++    ssize_t res;
++
++    if (!ctrl || !cmd || !reply || !reply_len || !*reply_len) {
++        return -1;
++    }
++
++    if (send(ctrl->s, cmd, cmd_len, 0) < 0) {
++        return -1;
++    }
++
++    for (;;) {
++        tv.tv_sec  = WPA_CTRL_REPLY_TIMEOUT_SEC;
++        tv.tv_usec = 0;
++        FD_ZERO(&rfds);
++        FD_SET(ctrl->s, &rfds);
++        int sres = select(ctrl->s + 1, &rfds, NULL, NULL, &tv);
++        if (sres < 0) {
++            if (errno == EINTR) {
++                continue;
++            }
++            return -1;
++        }
++        if (!FD_ISSET(ctrl->s, &rfds)) {
++            return -2;
++        }
++
++        res = recv(ctrl->s, reply, *reply_len, 0);
++        if (res < 0) {
++            if (errno == EINTR) {
++                continue;
++            }
++            return -1;
++        }
++        if (res > 0 &&
++            (reply[0] == '<' || ((size_t)res > 7 && strncmp(reply, "IFNAME=", 7) == 0))) {
++            /* Unsolicited event, not the reply we are waiting for. */
++            if (msg_cb) {
++                size_t event_len = (size_t)res;
++                if (event_len == *reply_len) {
++                    event_len--;
++                }
++                reply[event_len] = '\0';
++                msg_cb(reply, event_len);
++            }
++            continue;
++        }
++        *reply_len = (size_t)res;
++        return 0;
++    }
++}
++
++static int wpa_ctrl_attach_helper(struct wpa_ctrl *ctrl, int attach)
++{
++    char reply[10];
++    size_t reply_len = sizeof(reply);
++    int ret;
++
++    ret = wpa_ctrl_request(ctrl, attach ? "ATTACH" : "DETACH", 6, reply, &reply_len, NULL);
++    if (ret) {
++        return ret;
++    }
++    return (reply_len == 3 && memcmp(reply, "OK\n", 3) == 0) ? 0 : -1;
++}
++
++int wpa_ctrl_attach(struct wpa_ctrl *ctrl) { return wpa_ctrl_attach_helper(ctrl, 1); }
++
++int wpa_ctrl_detach(struct wpa_ctrl *ctrl) { return wpa_ctrl_attach_helper(ctrl, 0); }
++
++int wpa_ctrl_recv(struct wpa_ctrl *ctrl, char *reply, size_t *reply_len)
++{
++    ssize_t res;
++
++    if (!ctrl || !reply || !reply_len) {
++        return -1;
++    }
++    res = recv(ctrl->s, reply, *reply_len, 0);
++    if (res < 0) {
++        return -1;
++    }
++    *reply_len = (size_t)res;
++    return 0;
++}
++
++int wpa_ctrl_pending(struct wpa_ctrl *ctrl)
++{
++    struct timeval tv = {0, 0};
++    fd_set rfds;
++
++    if (!ctrl) {
++        return -1;
++    }
++    FD_ZERO(&rfds);
++    FD_SET(ctrl->s, &rfds);
++    if (select(ctrl->s + 1, &rfds, NULL, NULL, &tv) < 0) {
++        return -1;
++    }
++    return FD_ISSET(ctrl->s, &rfds) ? 1 : 0;
++}
++
++int wpa_ctrl_get_fd(struct wpa_ctrl *ctrl) { return ctrl ? ctrl->s : -1; }
+diff --git a/common/beerocks/bwl/shared/nl80211_socket.h b/common/beerocks/bwl/shared/nl80211_socket.h
+index 916b942..29aba9f 100644
+--- a/common/beerocks/bwl/shared/nl80211_socket.h
++++ b/common/beerocks/bwl/shared/nl80211_socket.h
+@@ -21,6 +21,8 @@ namespace bwl {
+ class nl80211_socket : public nl_genl_socket {
+ 
+ public:
++    using nl_genl_socket::send_receive_msg;
++
+     /**
+      * @brief Class destructor.
+      */
+diff --git a/common/beerocks/scripts/prplmesh_utils.sh.in b/common/beerocks/scripts/prplmesh_utils.sh.in
+index 9431fed..b0bacd2 100755
+--- a/common/beerocks/scripts/prplmesh_utils.sh.in
++++ b/common/beerocks/scripts/prplmesh_utils.sh.in
+@@ -165,7 +165,7 @@ stop_func() {
+ 
+ main() {
+     case "${TARGET_PLATFORM}" in
+-        linux|rdkb)
++        linux|rdkb|openwrt)
+             ;;
+         *)
+             echo "Unsupported platform: ${TARGET_PLATFORM}" >&2
+diff --git a/controller/config/CMakeLists.txt b/controller/config/CMakeLists.txt
+index 1b13361..6463988 100644
+--- a/controller/config/CMakeLists.txt
++++ b/controller/config/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ set(BEEROCKS_CONTROLLER_DATAELEMENTS_VAP_CONFIGS 0)
+-if (NOT USE_PRPLMESH_WHM)
++if (NOT USE_PRPLMESH_WHM AND NOT PRPLMESH_STOCK_OPENWRT_UCI)
+         set(BEEROCKS_CONTROLLER_DATAELEMENTS_VAP_CONFIGS 1)
+ endif()
+ 
+diff --git a/controller/config/beerocks_controller.conf.in b/controller/config/beerocks_controller.conf.in
+index be33029..5646005 100644
+--- a/controller/config/beerocks_controller.conf.in
++++ b/controller/config/beerocks_controller.conf.in
+@@ -57,7 +57,7 @@ use_dataelements_vap_configs=@BEEROCKS_CONTROLLER_DATAELEMENTS_VAP_CONFIGS@
+ 
+ [log]
+ #full ascending list: trace, debug, info, warning, error, fatal
+-log_global_levels=error,info,warning,fatal,trace,debug
++log_global_levels=error,info,warning,fatal
+ log_global_syslog_levels=@BEEROCKS_SYSLOG_LEVEL_LIST@
+ log_global_size=@BEEROCKS_CONTROLLER_LOG_SIZE@
+ log_files_enabled=@BEEROCKS_LOG_FILES_ENABLED@
+diff --git a/controller/src/beerocks/master/beerocks_master_main.cpp b/controller/src/beerocks/master/beerocks_master_main.cpp
+index 5a74826..96e9450 100644
+--- a/controller/src/beerocks/master/beerocks_master_main.cpp
++++ b/controller/src/beerocks/master/beerocks_master_main.cpp
+@@ -681,6 +681,18 @@ int main(int argc, char *argv[])
+         }
+     }
+ 
++    // The wired EasyMesh tree can be moved between OpenWrt bridges at runtime.
++    // Keep the controller on the same UCI-selected bridge as the agent instead
++    // of retaining the static bridge_iface from beerocks_agent.conf.
++    std::string configured_bridge_iface;
++    if (beerocks::bpl::bpl_cfg_get_backhaul_wire_iface(configured_bridge_iface) &&
++        !configured_bridge_iface.empty()) {
++        beerocks_slave_conf.bridge_iface = configured_bridge_iface;
++    } else {
++        LOG(WARNING) << "Unable to read backhaul_wire_iface; using bridge_iface='"
++                     << beerocks_slave_conf.bridge_iface << "' from agent configuration";
++    }
++
+     std::string base_master_name = std::string(BEEROCKS_CONTROLLER);
+ 
+     //kill running master
+@@ -880,6 +892,25 @@ int main(int argc, char *argv[])
+         beerocks::btl::create_broker_client_factory(broker_uds_path, event_loop);
+     LOG_IF(!broker_client_factory, FATAL) << "Unable to create broker client factory!";
+ 
++    // The controller can run without a local agent. Configure the transport directly so that
++    // IEEE1905.1 frames received on the bridge are not dropped while no agent is present (or while
++    // the local agent is still starting). Keep this client alive for the lifetime of the controller.
++    auto transport_config_client = broker_client_factory->create_instance();
++    if (!transport_config_client) {
++        LOG(ERROR) << "Unable to create broker client for transport configuration!";
++        return 1;
++    }
++
++    if (!transport_config_client->configure_al_mac(tlvf::mac_from_string(bridge_info.mac))) {
++        LOG(ERROR) << "Unable to configure transport AL MAC " << bridge_info.mac;
++        return 1;
++    }
++
++    if (!transport_config_client->configure_interfaces(bridge_iface, {}, true, true)) {
++        LOG(ERROR) << "Unable to configure transport bridge " << bridge_iface;
++        return 1;
++    }
++
+     son::Controller controller(master_db, std::move(broker_client_factory), std::move(ucc_server),
+                                std::move(cmdu_server), timer_manager, event_loop);
+ 
+diff --git a/controller/src/beerocks/master/db/db.cpp b/controller/src/beerocks/master/db/db.cpp
+index 10d225a..2dbe526 100644
+--- a/controller/src/beerocks/master/db/db.cpp
++++ b/controller/src/beerocks/master/db/db.cpp
+@@ -7370,9 +7370,17 @@ bool db::handle_current_op_class(const sMacAddr &radio_mac, uint8_t op_class, ui
+         return false;
+     }
+ 
+-    if (radio->band != son::wireless_utils::which_freq_op_cls(op_class)) {
++    auto op_class_band = son::wireless_utils::which_freq_op_cls(op_class);
++    if (radio->band == beerocks::FREQ_UNKNOWN) {
++        // Radios registered from a Topology Response (agents that skip WSC
++        // onboarding for a band) start without a band; learn it from the
++        // first reported operating class.
++        LOG(INFO) << "Radio " << radio_mac << " band learned from op class " << int(op_class)
++                  << ": " << op_class_band;
++        radio->band = op_class_band;
++    } else if (radio->band != op_class_band) {
+         LOG(ERROR) << "This should not happen. Radio band changed from " << radio->band << " to "
+-                   << son::wireless_utils::which_freq_op_cls(op_class);
++                   << op_class_band;
+         return false;
+     }
+ 
+@@ -7459,6 +7467,10 @@ bool db::dm_clear_empty_current_op_classes(const sMacAddr &radio_mac)
+         return false;
+     }
+ 
++    if (radio->dm_path.empty()) {
++        return true;
++    }
++
+     for (int i = 0; i < Agent::operatingClassProfileIndex::OPERATING_CLASS_MAX_BW; i++) {
+         if (radio->current_operating_class_profile[i].op_class == 0) {
+             set_dm_current_op_class(radio_mac, i, 0, 0, 0);
+diff --git a/controller/src/beerocks/master/tasks/topology_task.cpp b/controller/src/beerocks/master/tasks/topology_task.cpp
+index 4dff898..c2ce764 100644
+--- a/controller/src/beerocks/master/tasks/topology_task.cpp
++++ b/controller/src/beerocks/master/tasks/topology_task.cpp
+@@ -308,9 +308,26 @@ bool topology_task::handle_topology_response(const sMacAddr &src_mac,
+             // Update BSSes in the Agent
+             auto radio = database.get_radio(src_mac, radio_entry.radio_uid());
+             if (!radio) {
++                // Some stock agents never run WSC onboarding for one of their
++                // radios (e.g. 6 GHz on Wi-Fi 7 units), so the radio is absent
++                // from the database and every report about it would be dropped
++                // here. Register it from the Topology Response instead; the
++                // band and channel are learned from the next Operating Channel
++                // Report.
+                 LOG(WARNING) << "OperationalBSS on unknown radio  " << radio_entry.radio_uid()
+-                             << " on " << src_mac;
+-                continue;
++                             << " on " << src_mac << ", registering it";
++                if (!database.add_radio(radio_entry.radio_uid(), src_mac)) {
++                    continue;
++                }
++                radio = database.get_radio(src_mac, radio_entry.radio_uid());
++                if (!radio) {
++                    continue;
++                }
++                // The radio carries operational BSSes, so mark it active for
++                // the connection map right away; the WSC onboarding flow will
++                // never do it for radios it does not see.
++                son_actions::set_radio_active(database, tasks,
++                                              tlvf::mac_to_string(radio_entry.radio_uid()), true);
+             }
+ 
+             radio->bsses.keep_new_prepare();
+diff --git a/framework/platform/bpl/CMakeLists.txt b/framework/platform/bpl/CMakeLists.txt
+index 813d4a8..d60d280 100644
+--- a/framework/platform/bpl/CMakeLists.txt
++++ b/framework/platform/bpl/CMakeLists.txt
+@@ -88,19 +88,32 @@ if (TARGET_PLATFORM STREQUAL "openwrt")
+         add_definitions(-DHAVE_C99)
+         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -std=c99")
+ 
+-    # Other OpenWRT based platforms (e.g. Turris-Omnia or GL.iNet-B1300)
++    # Stock OpenWrt with native UCI/ubus and no Ambiorix/WHM dependencies.
+     else()
+ 
+-        file(GLOB_RECURSE bpl_platform_sources
+-          ${MODULE_PATH}/arp/linux/*.c*
+-          ${MODULE_PATH}/dhcp/luci_rpc/*.c*
+-          ${MODULE_PATH}/db/uci/*.c*
+-          ${MODULE_PATH}/cfg/dm/*.c*
+-          ${MODULE_PATH}/cfg/vendor/*.c*
+-          ${MODULE_PATH}/common/uci/*.c*
+-          ${MODULE_PATH}/board/system_ubus/*.c*
+-          ${MODULE_PATH}/service_prioritization/tc/service_prio_utils_tc.cpp
+-        )
++        if (PRPLMESH_STOCK_OPENWRT_UCI)
++            file(GLOB_RECURSE bpl_platform_sources
++              ${MODULE_PATH}/arp/linux/*.c*
++              ${MODULE_PATH}/cfg/uci/*.c*
++              ${MODULE_PATH}/cfg/vendor/*.c*
++              ${MODULE_PATH}/common/uci/*.c*
++              ${MODULE_PATH}/db/uci/*.c*
++              ${MODULE_PATH}/dhcp/uci/*.c*
++              ${MODULE_PATH}/board/system_ubus/*.c*
++              ${MODULE_PATH}/service_prioritization/tc/service_prio_utils_tc.cpp
++            )
++        else()
++            file(GLOB_RECURSE bpl_platform_sources
++              ${MODULE_PATH}/arp/linux/*.c*
++              ${MODULE_PATH}/dhcp/luci_rpc/*.c*
++              ${MODULE_PATH}/db/uci/*.c*
++              ${MODULE_PATH}/cfg/dm/*.c*
++              ${MODULE_PATH}/cfg/vendor/*.c*
++              ${MODULE_PATH}/common/uci/*.c*
++              ${MODULE_PATH}/board/system_ubus/*.c*
++              ${MODULE_PATH}/service_prioritization/tc/service_prio_utils_tc.cpp
++            )
++        endif()
+ 
+         find_package(ubus REQUIRED)
+ 
+@@ -160,11 +173,13 @@ else()
+ 
+ endif()
+ 
+-find_package(amxb REQUIRED)
+-find_package(amxc REQUIRED)
+-find_package(amxd REQUIRED)
+-find_package(amxp REQUIRED)
+-list(APPEND BPL_LIBS amxb amxc amxd amxp)
++if (NOT PRPLMESH_STOCK_OPENWRT_UCI)
++    find_package(amxb REQUIRED)
++    find_package(amxc REQUIRED)
++    find_package(amxd REQUIRED)
++    find_package(amxp REQUIRED)
++    list(APPEND BPL_LIBS amxb amxc amxd amxp)
++endif()
+ 
+ # BPL pwhm DM via wbapi
+ if (USE_PRPLMESH_WHM)
+@@ -209,7 +224,7 @@ if (USE_PRPLMESH_WHM)
+     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${WBAPI_SOCK}")
+ 
+     list(APPEND BPL_LIBS wbapi)
+-else ()
++elseif (NOT PRPLMESH_STOCK_OPENWRT_UCI)
+     file(GLOB_RECURSE bpl_platform_sources
+         ${MODULE_PATH}/*/linux/*.c*
+ 	    ${MODULE_PATH}/service_prioritization/dummy/service_prio_utils_dummy.c*
+diff --git a/framework/platform/bpl/cfg/uci/bpl_cfg.cpp b/framework/platform/bpl/cfg/uci/bpl_cfg.cpp
+index 78b20b2..f5dfb9e 100644
+--- a/framework/platform/bpl/cfg/uci/bpl_cfg.cpp
++++ b/framework/platform/bpl/cfg/uci/bpl_cfg.cpp
+@@ -16,14 +16,41 @@
+ #include "bpl_cfg_uci.h"
+ 
+ #include <bcl/beerocks_string_utils.h>
++#include <bcl/beerocks_version.h>
+ #include <mapf/common/logger.h>
+ #include <mapf/common/utils.h>
+ 
++#include <fstream>
++
+ using namespace mapf;
+ 
+ namespace beerocks {
+ namespace bpl {
+ 
++static bool read_device_info_file(const char *path, std::string &value)
++{
++    std::ifstream input(path, std::ios::binary);
++    if (!input.good()) {
++        return false;
++    }
++
++    std::getline(input, value, '\0');
++    auto line_end = value.find_first_of("\r\n");
++    if (line_end != std::string::npos) {
++        value.erase(line_end);
++    }
++    while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) {
++        value.pop_back();
++    }
++    auto first = value.find_first_not_of(" \t");
++    if (first == std::string::npos) {
++        value.clear();
++        return false;
++    }
++    value.erase(0, first);
++    return true;
++}
++
+ bool bpl_cfg_get_agent_mac(std::string &agent_mac)
+ {
+     agent_mac = DEFAULT_AGENT_MAC;
+@@ -174,8 +201,8 @@ int cfg_get_dcs_channel_pool(const BPL_WLAN_IFACE &iface,
+         return RETURN_ERR;
+     }
+ 
+-    if (radio_num < 0) {
+-        MAPF_ERR("invalid input: radio_num < 0");
++    if (iface.radio_num < 0) {
++        MAPF_ERR("invalid input: iface.radio_num < 0");
+         return RETURN_ERR;
+     }
+ 
+@@ -1145,8 +1172,12 @@ bool get_controller_heartbeat_state_timeout_seconds(std::chrono::seconds &timeou
+ 
+ bool cfg_get_private_bridge_iface(std::string &bridge_iface)
+ {
++    if (bpl_cfg_get_backhaul_wire_iface(bridge_iface) && !bridge_iface.empty()) {
++        return true;
++    }
++
+     bridge_iface = DEFAULT_PRIVATE_BRIDGE_IFACE;
+-    return true;
++    return false;
+ }
+ 
+ bool cfg_get_guest_bridge_iface(std::string &bridge_iface)
+@@ -1175,5 +1206,72 @@ bool cfg_get_traffic_separation_guest_vid(int &guest_vid)
+ 
+ bool cfg_commit_changes() { return uci_commit_changes("prplmesh"); }
+ 
++bool get_friendly_name(std::string &friendly_name)
++{
++    if (!read_device_info_file("/proc/sys/kernel/hostname", friendly_name)) {
++        return get_model_name(friendly_name);
++    }
++    return true;
++}
++
++bool get_serial_number(std::string &serial_number)
++{
++    if (!read_device_info_file("/sys/firmware/devicetree/base/serial-number", serial_number) &&
++        !read_device_info_file("/proc/device-tree/serial-number", serial_number) &&
++        !read_device_info_file("/tmp/sysinfo/board_name", serial_number)) {
++        serial_number = "openwrt-prplmesh";
++    }
++    return true;
++}
++
++bool get_software_version(std::string &software_version)
++{
++    software_version = beerocks::version::get_module_version();
++    return true;
++}
++
++bool get_manufacturer(std::string &manufacturer)
++{
++    if (!read_device_info_file("/tmp/sysinfo/board_name", manufacturer)) {
++        manufacturer = "OpenWrt";
++        return true;
++    }
++
++    auto separator = manufacturer.find(',');
++    if (separator != std::string::npos) {
++        manufacturer.erase(separator);
++    }
++    return true;
++}
++
++bool get_model_name(std::string &model_name)
++{
++    if (!read_device_info_file("/tmp/sysinfo/model", model_name)) {
++        model_name = "OpenWrt";
++    }
++    return true;
++}
++
++bool get_model_number(std::string &model_number)
++{
++    if (!read_device_info_file("/tmp/sysinfo/board_name", model_number)) {
++        return get_model_name(model_number);
++    }
++    return true;
++}
++
++bool get_ruid_chipset_vendor(const sMacAddr &ruid, std::string &chipset_vendor)
++{
++    (void)ruid;
++    chipset_vendor = "generic-nl80211";
++    return true;
++}
++
++bool get_max_prioritization_rules(uint32_t &max_prioritization_rules)
++{
++    max_prioritization_rules = 1;
++    return true;
++}
++
+ } // namespace bpl
+ } // namespace beerocks
+diff --git a/framework/platform/bpl/cfg/uci/bpl_cfg_helper.cpp b/framework/platform/bpl/cfg/uci/bpl_cfg_helper.cpp
+index 493a4ed..fc136e4 100644
+--- a/framework/platform/bpl/cfg/uci/bpl_cfg_helper.cpp
++++ b/framework/platform/bpl/cfg/uci/bpl_cfg_helper.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include "bpl_cfg_helper.h"
+ #include "bpl_cfg_uci.h"
++#include "bpl_cfg_wifi_utils.h"
+ 
+ #include <mapf/common/logger.h>
+ #include <mapf/common/utils.h>
+@@ -38,6 +39,52 @@ int cfg_get_prplmesh_hostapd_ifaces(std::unordered_map<std::string, std::string>
+                                                    (char *)"hostap_iface", hostapd_ifaces);
+ }
+ 
++bool cfg_get_prplmesh_wireless_section(const std::string &iface, std::string &section_name)
++{
++    section_name.clear();
++
++    // Keep compatibility with systems that still explicitly configure ifname.
++    if (uci_find_section_by_option("wireless", "wifi-iface", "ifname", iface, section_name) &&
++        !section_name.empty()) {
++        return true;
++    }
++
++    std::string prplmesh_radio;
++    if (!uci_find_section_by_option("prplmesh", "wifi-device", "hostap_iface", iface,
++                                    prplmesh_radio) ||
++        prplmesh_radio.empty()) {
++        return false;
++    }
++
++    if (uci_get_option("prplmesh", "wifi-device", prplmesh_radio, "wireless_section",
++                       section_name) &&
++        uci_section_exists("wireless", "wifi-iface", section_name)) {
++        return true;
++    }
++
++    std::string wireless_device;
++    if (!uci_get_option("prplmesh", "wifi-device", prplmesh_radio, "wireless_device",
++                        wireless_device)) {
++        wireless_device = prplmesh_radio;
++    }
++
++    std::vector<std::string> sections;
++    if (!uci_get_all_sections("wireless", "wifi-iface", sections)) {
++        return false;
++    }
++    std::vector<std::string> matching_sections;
++    for (const auto &candidate : sections) {
++        std::string device;
++        std::string mode;
++        if (uci_get_option("wireless", "wifi-iface", candidate, "device", device) &&
++            device == wireless_device &&
++            uci_get_option("wireless", "wifi-iface", candidate, "mode", mode) && mode == "ap") {
++            matching_sections.push_back(candidate);
++        }
++    }
++    return wifi_cfg_utils::select_unique_wireless_section(matching_sections, section_name);
++}
++
+ int cfg_get_prplmesh_radio_param(int radio_id, const std::string &radio_param, char *buf,
+                                  size_t buf_len)
+ {
+diff --git a/framework/platform/bpl/cfg/uci/bpl_cfg_helper.h b/framework/platform/bpl/cfg/uci/bpl_cfg_helper.h
+index 8d30352..dd4338b 100644
+--- a/framework/platform/bpl/cfg/uci/bpl_cfg_helper.h
++++ b/framework/platform/bpl/cfg/uci/bpl_cfg_helper.h
+@@ -25,6 +25,16 @@ namespace bpl {
+  **/
+ int cfg_get_prplmesh_hostapd_ifaces(std::unordered_map<std::string, std::string> &hostapd_ifaces);
+ 
++/**
++ * Resolve a runtime hostapd interface to its stock OpenWrt wifi-iface section.
++ *
++ * Modern OpenWrt normally omits the legacy wireless.*.ifname option. In that
++ * case the prplmesh wifi-device section may provide wireless_section (for
++ * example default_radio0). As a compatibility fallback, wireless_device or
++ * the prplmesh section name is matched against wireless.*.device.
++ */
++bool cfg_get_prplmesh_wireless_section(const std::string &iface, std::string &section_name);
++
+ /**
+  * Returns the value of requested param from DB
+  *
+diff --git a/framework/platform/bpl/cfg/uci/bpl_cfg_uci.cpp b/framework/platform/bpl/cfg/uci/bpl_cfg_uci.cpp
+index 27f2ac6..59dca31 100644
+--- a/framework/platform/bpl/cfg/uci/bpl_cfg_uci.cpp
++++ b/framework/platform/bpl/cfg/uci/bpl_cfg_uci.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include "bpl_cfg_uci.h"
+ #include "../../common/utils/utils.h"
++#include "bpl_cfg_helper.h"
+ #include <easylogging++.h>
+ #include <mapf/common/utils.h>
+ 
+@@ -130,6 +131,23 @@ int cfg_uci_get_wireless_from_ifname(enum paramType type, const char *interface_
+         }
+     }
+ 
++    // Modern stock OpenWrt omits wireless.*.ifname. Resolve the runtime
++    // hostapd interface through the explicit prplmesh mapping first.
++    if (!is_section_found) {
++        std::string mapped_section;
++        if (cfg_get_prplmesh_wireless_section(interface_name, mapped_section)) {
++            uci_foreach_element(&p->sections, e)
++            {
++                s = uci_to_section(e);
++                if (!strncmp(s->type, "wifi-iface", MAX_UCI_BUF_LEN) &&
++                    mapped_section == s->e.name) {
++                    is_section_found = true;
++                    break;
++                }
++            }
++        }
++    }
++
+     // If interface not found in etc/config/wireless 'config wifi-iface'.
+     // Try to get ifname using option path from 'config wifi-device'.
+     // This doesn't work for RDK-B, since there is no etc/config/wireless file.
+diff --git a/framework/platform/bpl/cfg/uci/bpl_cfg_wifi.cpp b/framework/platform/bpl/cfg/uci/bpl_cfg_wifi.cpp
+index 108073c..669b949 100644
+--- a/framework/platform/bpl/cfg/uci/bpl_cfg_wifi.cpp
++++ b/framework/platform/bpl/cfg/uci/bpl_cfg_wifi.cpp
+@@ -14,16 +14,113 @@
+ 
+ #include "bpl_cfg_helper.h"
+ #include "bpl_cfg_uci.h"
++#include "bpl_cfg_wifi_utils.h"
+ 
+ #include <bcl/beerocks_string_utils.h>
+ #include <mapf/common/logger.h>
+ #include <mapf/common/utils.h>
+ 
++#include <sstream>
++#include <utility>
++
+ using namespace mapf;
+ 
+ namespace beerocks {
+ namespace bpl {
+ 
++static bool same_bss_profile(const son::wireless_utils::sBssInfoConf &lhs,
++                             const son::wireless_utils::sBssInfoConf &rhs)
++{
++    return lhs.ssid == rhs.ssid && lhs.authentication_type == rhs.authentication_type &&
++           lhs.encryption_type == rhs.encryption_type && lhs.network_key == rhs.network_key &&
++           lhs.fronthaul == rhs.fronthaul && lhs.backhaul == rhs.backhaul;
++}
++
++static void
++add_or_merge_bss_profile(std::list<son::wireless_utils::sBssInfoConf> &wireless_settings,
++                         son::wireless_utils::sBssInfoConf configuration)
++{
++    for (auto &existing : wireless_settings) {
++        if (!same_bss_profile(existing, configuration)) {
++            continue;
++        }
++        existing.operating_class.splice(existing.operating_class.end(),
++                                        configuration.operating_class);
++        existing.operating_class.sort();
++        existing.operating_class.unique();
++        return;
++    }
++    wireless_settings.push_back(std::move(configuration));
++}
++
++static bool
++bpl_cfg_get_explicit_bss_profiles(std::list<son::wireless_utils::sBssInfoConf> &wireless_settings)
++{
++    std::vector<std::string> sections;
++    if (!uci_get_all_sections("prplmesh", "bss_profile", sections)) {
++        LOG(ERROR) << "No explicit prplmesh bss_profile sections found";
++        return false;
++    }
++
++    for (const auto &section_name : sections) {
++        OptionsUnorderedMap options;
++        if (!uci_get_section("prplmesh", "bss_profile", section_name, options)) {
++            LOG(ERROR) << "Failed to read explicit BSS profile " << section_name;
++            return false;
++        }
++
++        son::wireless_utils::sBssInfoConf configuration{};
++        configuration.ssid        = options["ssid"];
++        configuration.network_key = options["key"];
++        // An absent encryption option must not silently fall back to an
++        // open network; intentionally open profiles say 'none' explicitly.
++        if (options["encryption"].empty()) {
++            LOG(ERROR) << "Missing encryption in explicit BSS profile " << section_name;
++            return false;
++        }
++        configuration.authentication_type =
++            wifi_cfg_utils::authentication_from_uci(options["encryption"]);
++        configuration.encryption_type = wifi_cfg_utils::encryption_from_uci(options["encryption"]);
++        configuration.fronthaul       = wifi_cfg_utils::parse_bool(options["fronthaul"], true);
++        configuration.backhaul        = wifi_cfg_utils::parse_bool(options["backhaul"], false);
++
++        std::istringstream bands(options["bands"]);
++        std::string band;
++        while (bands >> band) {
++            if (!wifi_cfg_utils::append_operating_classes(band, configuration.operating_class)) {
++                LOG(ERROR) << "Invalid band '" << band << "' in BSS profile " << section_name;
++                return false;
++            }
++        }
++
++        if (configuration.ssid.empty() || configuration.operating_class.empty() ||
++            configuration.authentication_type == WSC::eWscAuth::WSC_AUTH_INVALID ||
++            configuration.encryption_type == WSC::eWscEncr::WSC_ENCR_INVALID) {
++            LOG(ERROR) << "Incomplete or invalid explicit BSS profile " << section_name;
++            return false;
++        }
++
++        if (configuration.authentication_type != WSC::eWscAuth::WSC_AUTH_OPEN) {
++            const std::string &key = configuration.network_key;
++            bool valid_key         = key.length() >= 8 && key.length() <= 64;
++            if (valid_key && key.length() == 64) {
++                // 64 characters mean a raw PSK, which is hexadecimal only;
++                // passphrases are limited to 8..63 characters.
++                valid_key = key.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
++            }
++            if (!valid_key) {
++                LOG(ERROR) << "Missing or invalid key in secured explicit BSS profile "
++                           << section_name;
++                return false;
++            }
++        }
++
++        add_or_merge_bss_profile(wireless_settings, std::move(configuration));
++    }
++
++    return !wireless_settings.empty();
++}
++
+ static bool bpl_cfg_get_bss_configuration(const std::string &section_name,
+                                           son::wireless_utils::sBssInfoConf &configuration)
+ {
+@@ -36,38 +133,9 @@ static bool bpl_cfg_get_bss_configuration(const std::string &section_name,
+     // Fill in wireless credentials from option values read from UCI configuration.
+     configuration.ssid = options["ssid"];
+ 
+-    auto starts_with = [](const std::string &prefix, const std::string &value) {
+-        return (value.compare(0, prefix.size(), prefix) == 0);
+-    };
+-
+-    auto contains = [](const std::string &substring, const std::string &value) {
+-        return (value.find(substring) != std::string::npos);
+-    };
+-
+-    auto get_authentication_type = [&](const std::string &encryption) {
+-        if ("none" == encryption || encryption.empty()) {
+-            return WSC::eWscAuth::WSC_AUTH_OPEN;
+-        } else if (starts_with("psk2", encryption)) {
+-            return WSC::eWscAuth::WSC_AUTH_WPA2PSK;
+-        } else if ("sae" == encryption) {
+-            return WSC::eWscAuth::WSC_AUTH_SAE;
+-        }
+-        return WSC::eWscAuth::WSC_AUTH_INVALID;
+-    };
+-    configuration.authentication_type = get_authentication_type(options["encryption"]);
+-
+-    auto get_encryption_type = [&](const std::string &encryption) {
+-        if ("none" == encryption || encryption.empty()) {
+-            return WSC::eWscEncr::WSC_ENCR_NONE;
+-        } else if (contains("+tkip", encryption)) {
+-            return WSC::eWscEncr::WSC_ENCR_TKIP;
+-        } else if (("psk2" == encryption) || ("sae" == encryption) ||
+-                   contains("+aes", encryption) || contains("+ccmp", encryption)) {
+-            return WSC::eWscEncr::WSC_ENCR_AES;
+-        }
+-        return WSC::eWscEncr::WSC_ENCR_INVALID;
+-    };
+-    configuration.encryption_type = get_encryption_type(options["encryption"]);
++    configuration.authentication_type =
++        wifi_cfg_utils::authentication_from_uci(options["encryption"]);
++    configuration.encryption_type = wifi_cfg_utils::encryption_from_uci(options["encryption"]);
+ 
+     configuration.network_key = options["key"];
+ 
+@@ -128,8 +196,8 @@ int cfg_get_wifi_params(const std::string &iface, struct BPL_WLAN_PARAMS *wlan_p
+     cfg_uci_get_wireless_bool(TYPE_RADIO, iface.c_str(), "disabled", &disabled);
+     wlan_params->enabled = !disabled;
+ 
+-    if (cfg_uci_get_wireless_bool(TYPE_RADIO, iface, "sub_band_dfs", &wlan_params->sub_band_dfs) ==
+-        RETURN_ERR) {
++    if (cfg_uci_get_wireless_bool(TYPE_RADIO, iface.c_str(), "sub_band_dfs",
++                                  &wlan_params->sub_band_dfs) == RETURN_ERR) {
+         // Failed to find "sub_band_dfs", set to to default value.
+         wlan_params->sub_band_dfs = false;
+     }
+@@ -143,7 +211,7 @@ int cfg_get_wifi_params(const std::string &iface, struct BPL_WLAN_PARAMS *wlan_p
+ 
+     // country code
+     char alpha_2[MAX_UCI_BUF_LEN] = {0};
+-    cfg_uci_get_wireless_from_ifname(TYPE_RADIO, iface, "country", alpha_2);
++    cfg_uci_get_wireless_from_ifname(TYPE_RADIO, iface.c_str(), "country", alpha_2);
+ 
+     wlan_params->country_code[0] = alpha_2[0];
+     wlan_params->country_code[1] = alpha_2[1];
+@@ -159,6 +227,15 @@ int cfg_get_wifi_universal_index(const std::string &iface, int &index)
+ 
+ bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf> &wireless_settings)
+ {
++    int use_explicit_profiles = 0;
++    if (cfg_get_prplmesh_param_int_default("use_explicit_bss_profiles", &use_explicit_profiles,
++                                           0) != RETURN_OK) {
++        return false;
++    }
++    if (use_explicit_profiles != 0) {
++        return bpl_cfg_get_explicit_bss_profiles(wireless_settings);
++    }
++
+     // Get all "wireless.wifi-iface" section names in UCI configuration
+     const std::string package_name = "wireless";
+     const std::string section_type = "wifi-iface";
+@@ -233,7 +310,7 @@ bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf>
+             continue;
+         }
+ 
+-        son::wireless_utils::sBssInfoConf configuration;
++        son::wireless_utils::sBssInfoConf configuration{};
+         if (!bpl_cfg_get_bss_configuration(section_name, configuration)) {
+             LOG(DEBUG) << "Failed to get SSID and WiFi credentials from section " << section_name;
+             continue;
+@@ -257,13 +334,11 @@ bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf>
+             continue;
+         }
+ 
+-        // Option "hwmode" in device section selects the wireless protocol to use, possible values
+-        // are 11b, 11g, and 11a.
++        // Modern OpenWrt uses option "band". Fall back to legacy "hwmode".
++        std::string band;
++        uci_get_option(package_name, "wifi-device", device, "band", band);
+         std::string hwmode;
+-        if (!uci_get_option(package_name, "wifi-device", device, "hwmode", hwmode)) {
+-            LOG(DEBUG) << "Failed to get 'hwmode' from section " << device;
+-            continue;
+-        }
++        uci_get_option(package_name, "wifi-device", device, "hwmode", hwmode);
+ 
+         // The mode used by upstream hostapd (11b, 11g, 11n, 11ac, 11ax) is governed by several parameters in
+         // the configuration file. However, as explained in the comment below from hostapd.conf, the
+@@ -280,17 +355,11 @@ bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf>
+         //
+         // For MaxLinear's devices, by default '11bgnax' is used for 2.4Ghz bands, and '11anacax' is
+         // used for 5Ghz bands (see 'files/scripts/lib/netifd/wireless/mac80211.sh' in the swpal package).
+-        if (hwmode.empty() || (hwmode == "11b") || (hwmode == "11g") || hwmode == "11bgnax") {
+-            configuration.operating_class.splice(
+-                configuration.operating_class.end(),
+-                son::wireless_utils::string_to_wsc_oper_class("24g"));
+-        } else if (hwmode == "11a" || hwmode == "11anacax") {
+-            configuration.operating_class.splice(
+-                configuration.operating_class.end(),
+-                son::wireless_utils::string_to_wsc_oper_class("5g"));
+-        } else {
++        const auto band_or_hwmode = band.empty() ? hwmode : band;
++        if (!wifi_cfg_utils::append_operating_classes(band_or_hwmode,
++                                                      configuration.operating_class)) {
+             LOG(DEBUG) << "Failed to get frequency band for SSID " << configuration.ssid
+-                       << " from hwmode " << hwmode;
++                       << " from band/hwmode " << band_or_hwmode;
+             continue;
+         }
+ 
+@@ -332,10 +401,10 @@ bool bpl_cfg_get_wireless_settings(std::list<son::wireless_utils::sBssInfoConf>
+             }
+         }
+ 
+-        wireless_settings.push_back(configuration);
+-
+         LOG(DEBUG) << "Configuration added for SSID " << configuration.ssid
+-                   << " (hwmode = " << hwmode << ")";
++                   << " (band/hwmode = " << band_or_hwmode << ")";
++
++        add_or_merge_bss_profile(wireless_settings, std::move(configuration));
+     }
+ 
+     return true;
+@@ -346,7 +415,7 @@ bool bpl_cfg_get_wifi_credentials(const std::string &iface,
+ {
+     // Find the "wireless.wifi-iface" section in UCI configuration for the given interface
+     std::string section_name;
+-    if (!uci_find_section_by_option("wireless", "wifi-iface", "ifname", iface, section_name)) {
++    if (!cfg_get_prplmesh_wireless_section(iface, section_name)) {
+         LOG(ERROR) << "Failed to find configuration section for interface " << iface;
+         return false;
+     }
+@@ -436,18 +505,17 @@ int cfg_get_sta_iface(const std::string &iface, std::string &sta_iface)
+ 
+ int cfg_get_hostap_iface(int32_t radio_num, std::string &hostap_iface)
+ {
+-    if (!hostap_iface) {
+-        MAPF_ERR("cfg_get_hostap_iface: invalid input: hostap_iface is NULL");
+-        return RETURN_ERR;
+-    }
+-
+     if (radio_num < 0) {
+         MAPF_ERR("cfg_get_hostap_iface: invalid input: radio_num < 0");
+         return RETURN_ERR;
+     }
+ 
+-    char iface_c_str[IFNAMSIZ];
+-    auto result  = cfg_get_prplmesh_radio_param(radio_num, "hostap_iface", c_iface, IFNAMSIZ);
++    char iface_c_str[IFNAMSIZ] = {0};
++    auto result = cfg_get_prplmesh_radio_param(radio_num, "hostap_iface", iface_c_str, IFNAMSIZ);
++    if (result != RETURN_OK) {
++        hostap_iface.clear();
++        return result;
++    }
+     hostap_iface = std::string(iface_c_str);
+     return result;
+ }
+diff --git a/framework/platform/bpl/cfg/uci/bpl_cfg_wifi_utils.h b/framework/platform/bpl/cfg/uci/bpl_cfg_wifi_utils.h
+new file mode 100644
+index 0000000..6624ab6
+--- /dev/null
++++ b/framework/platform/bpl/cfg/uci/bpl_cfg_wifi_utils.h
+@@ -0,0 +1,139 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++
++#ifndef BPL_CFG_WIFI_UTILS_H_
++#define BPL_CFG_WIFI_UTILS_H_
++
++#include <algorithm>
++#include <cctype>
++#include <chrono>
++#include <list>
++#include <string>
++#include <unordered_set>
++#include <vector>
++
++#include <bcl/son/son_wireless_utils.h>
++
++namespace beerocks {
++namespace bpl {
++namespace wifi_cfg_utils {
++
++inline bool starts_with(const std::string &value, const std::string &prefix)
++{
++    return value.compare(0, prefix.size(), prefix) == 0;
++}
++
++inline bool contains(const std::string &value, const std::string &substring)
++{
++    return value.find(substring) != std::string::npos;
++}
++
++inline WSC::eWscAuth authentication_from_uci(const std::string &encryption)
++{
++    if (encryption.empty() || encryption == "none") {
++        return WSC::eWscAuth::WSC_AUTH_OPEN;
++    }
++    if (starts_with(encryption, "sae-mixed") || starts_with(encryption, "psk2+sae")) {
++        return WSC::eWscAuth(WSC::eWscAuth::WSC_AUTH_WPA2PSK | WSC::eWscAuth::WSC_AUTH_SAE);
++    }
++    if (starts_with(encryption, "psk2")) {
++        return WSC::eWscAuth::WSC_AUTH_WPA2PSK;
++    }
++    if (starts_with(encryption, "sae")) {
++        return WSC::eWscAuth::WSC_AUTH_SAE;
++    }
++    return WSC::eWscAuth::WSC_AUTH_INVALID;
++}
++
++inline WSC::eWscEncr encryption_from_uci(const std::string &encryption)
++{
++    if (encryption.empty() || encryption == "none") {
++        return WSC::eWscEncr::WSC_ENCR_NONE;
++    }
++    if (contains(encryption, "+tkip")) {
++        return WSC::eWscEncr::WSC_ENCR_TKIP;
++    }
++    if (starts_with(encryption, "psk2") || starts_with(encryption, "sae") ||
++        contains(encryption, "+aes") || contains(encryption, "+ccmp")) {
++        return WSC::eWscEncr::WSC_ENCR_AES;
++    }
++    return WSC::eWscEncr::WSC_ENCR_INVALID;
++}
++
++inline std::string encryption_to_uci(WSC::eWscAuth authentication, WSC::eWscEncr encryption)
++{
++    const auto auth_bits = static_cast<uint16_t>(authentication);
++    if ((auth_bits & WSC::eWscAuth::WSC_AUTH_WPA2PSK) &&
++        (auth_bits & WSC::eWscAuth::WSC_AUTH_SAE)) {
++        return "sae-mixed";
++    }
++    if (authentication == WSC::eWscAuth::WSC_AUTH_SAE) {
++        return "sae";
++    }
++    if (authentication == WSC::eWscAuth::WSC_AUTH_WPA2PSK) {
++        if (encryption == WSC::eWscEncr::WSC_ENCR_TKIP) {
++            return "psk2+tkip";
++        }
++        return "psk2+aes";
++    }
++    return "none";
++}
++
++inline bool append_operating_classes(const std::string &band_or_hwmode,
++                                     std::list<uint8_t> &operating_classes)
++{
++    std::string value = band_or_hwmode;
++    std::transform(value.begin(), value.end(), value.begin(),
++                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
++
++    std::string band;
++    if (value == "2g" || value == "2.4g" || value == "24g" || value.empty() || value == "11b" ||
++        value == "11g" || value == "11bgnax") {
++        band = "24g";
++    } else if (value == "5g" || value == "5ghz" || value == "11a" || value == "11anacax") {
++        band = "5g";
++    } else if (value == "6g" || value == "6ghz") {
++        band = "6g";
++    } else {
++        return false;
++    }
++
++    auto classes = son::wireless_utils::string_to_wsc_oper_class(band);
++    operating_classes.splice(operating_classes.end(), classes);
++    operating_classes.sort();
++    operating_classes.unique();
++    return true;
++}
++
++inline bool parse_bool(const std::string &value, bool default_value)
++{
++    if (value.empty()) {
++        return default_value;
++    }
++    std::string normalized = value;
++    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
++                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
++    if (normalized == "1" || normalized == "true" || normalized == "yes" || normalized == "on") {
++        return true;
++    }
++    if (normalized == "0" || normalized == "false" || normalized == "no" || normalized == "off") {
++        return false;
++    }
++    return default_value;
++}
++
++inline bool select_unique_wireless_section(const std::vector<std::string> &candidates,
++                                           std::string &section_name)
++{
++    section_name.clear();
++    if (candidates.size() != 1 || candidates.front().empty()) {
++        return false;
++    }
++    section_name = candidates.front();
++    return true;
++}
++
++} // namespace wifi_cfg_utils
++} // namespace bpl
++} // namespace beerocks
++
++#endif // BPL_CFG_WIFI_UTILS_H_
+diff --git a/framework/platform/bpl/test/CMakeLists.txt b/framework/platform/bpl/test/CMakeLists.txt
+index d2485fd..7318d94 100644
+--- a/framework/platform/bpl/test/CMakeLists.txt
++++ b/framework/platform/bpl/test/CMakeLists.txt
+@@ -5,3 +5,11 @@ target_include_directories(bpl_test PUBLIC
+ 	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../../common/include>
+ 	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../include>
+ 	)
++
++add_executable(bpl_cfg_wifi_utils_test bpl_cfg_wifi_utils_test.cpp)
++target_link_libraries(bpl_cfg_wifi_utils_test gtest_main bcl)
++target_include_directories(bpl_cfg_wifi_utils_test PRIVATE
++    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../../common/beerocks/bcl/include>
++    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../cfg/uci>
++)
++add_test(NAME bpl_cfg_wifi_utils_test COMMAND $<TARGET_FILE:bpl_cfg_wifi_utils_test>)
+diff --git a/framework/platform/bpl/test/bpl_cfg_wifi_utils_test.cpp b/framework/platform/bpl/test/bpl_cfg_wifi_utils_test.cpp
+new file mode 100644
+index 0000000..bce1ffe
+--- /dev/null
++++ b/framework/platform/bpl/test/bpl_cfg_wifi_utils_test.cpp
+@@ -0,0 +1,66 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++
++#include "../cfg/uci/bpl_cfg_wifi_utils.h"
++
++#include <gtest/gtest.h>
++
++using namespace beerocks::bpl::wifi_cfg_utils;
++
++TEST(BplCfgWifiUtils, MapsStockOpenWrtSecurityModes)
++{
++    EXPECT_EQ(WSC::eWscAuth::WSC_AUTH_WPA2PSK, authentication_from_uci("psk2"));
++    EXPECT_EQ(WSC::eWscAuth::WSC_AUTH_SAE, authentication_from_uci("sae"));
++    const auto transition = authentication_from_uci("sae-mixed");
++    EXPECT_NE(0, static_cast<uint16_t>(transition) & WSC::eWscAuth::WSC_AUTH_WPA2PSK);
++    EXPECT_NE(0, static_cast<uint16_t>(transition) & WSC::eWscAuth::WSC_AUTH_SAE);
++    EXPECT_EQ(WSC::eWscEncr::WSC_ENCR_AES, encryption_from_uci("sae-mixed"));
++}
++
++TEST(BplCfgWifiUtils, MapsSecurityBackToUci)
++{
++    const auto transition =
++        static_cast<WSC::eWscAuth>(WSC::eWscAuth::WSC_AUTH_WPA2PSK | WSC::eWscAuth::WSC_AUTH_SAE);
++    EXPECT_EQ("psk2+aes",
++              encryption_to_uci(WSC::eWscAuth::WSC_AUTH_WPA2PSK, WSC::eWscEncr::WSC_ENCR_AES));
++    EXPECT_EQ("sae", encryption_to_uci(WSC::eWscAuth::WSC_AUTH_SAE, WSC::eWscEncr::WSC_ENCR_AES));
++    EXPECT_EQ("sae-mixed", encryption_to_uci(transition, WSC::eWscEncr::WSC_ENCR_AES));
++}
++
++TEST(BplCfgWifiUtils, MergesTwoFourFiveAndSixGhzOperatingClasses)
++{
++    std::list<uint8_t> classes;
++    EXPECT_TRUE(append_operating_classes("2g", classes));
++    EXPECT_TRUE(append_operating_classes("5g", classes));
++    EXPECT_TRUE(append_operating_classes("6g", classes));
++    EXPECT_NE(classes.end(), std::find(classes.begin(), classes.end(), 81));
++    EXPECT_NE(classes.end(), std::find(classes.begin(), classes.end(), 115));
++    EXPECT_NE(classes.end(), std::find(classes.begin(), classes.end(), 131));
++
++    const auto before = classes;
++    EXPECT_FALSE(append_operating_classes("invalid-band", classes));
++    EXPECT_EQ(before, classes);
++}
++
++TEST(BplCfgWifiUtils, ParsesExplicitBooleansWithSafeDefault)
++{
++    EXPECT_TRUE(parse_bool("yes", false));
++    EXPECT_FALSE(parse_bool("off", true));
++    EXPECT_TRUE(parse_bool("invalid", true));
++}
++
++TEST(BplCfgWifiUtils, SelectsOnlyAnUnambiguousWirelessSection)
++{
++    const std::vector<std::string> none;
++    const std::vector<std::string> one{"default_radio0"};
++    const std::vector<std::string> two{"default_radio0", "guest_radio0"};
++    std::string selected;
++
++    EXPECT_FALSE(select_unique_wireless_section(none, selected));
++    EXPECT_TRUE(selected.empty());
++
++    EXPECT_TRUE(select_unique_wireless_section(one, selected));
++    EXPECT_EQ("default_radio0", selected);
++
++    EXPECT_FALSE(select_unique_wireless_section(two, selected));
++    EXPECT_TRUE(selected.empty());
++}

@@ -1,0 +1,25 @@
+{
+    "luci-app-easymesh": {
+        "description": "Grant access to EasyMesh",
+        "read": {
+            "ubus": {
+                "luci.easymesh": [
+                    "status",
+                    "topology"
+                ]
+            }
+        },
+        "write": {
+            "ubus": {
+                "luci.easymesh": [
+                    "preview",
+                    "apply",
+                    "confirm",
+                    "rollback",
+                    "disable",
+                    "pair"
+                ]
+            }
+        }
+    }
+}

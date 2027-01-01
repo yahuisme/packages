@@ -1,0 +1,299 @@
+msgid "An operation is running. Try again shortly."
+msgstr ""
+
+msgid "Resolve pending changes, other mesh services or conflicting interfaces first."
+msgstr ""
+
+msgid "Configuration changed outside EasyMesh. Review it before restoring. No edited file will be replaced."
+msgstr ""
+
+msgid "Enter a name of 1–32 bytes and a password of 9–63 printable ASCII characters. Omit double quotes and backslashes."
+msgstr ""
+
+msgid "Select an enabled radio for each band. A guest network, multiple interfaces or a special configuration prevents takeover."
+msgstr ""
+
+msgid "Choose an Ethernet port that belongs to br-lan."
+msgstr ""
+
+msgid "The LAN must use br-lan. Check Network → Interfaces."
+msgstr ""
+
+msgid "Set up the agent as a bridged AP first. Disable its LAN DHCP and IPv6 router advertisements."
+msgstr ""
+
+msgid "Enable STP on br-lan before allowing automatic backhaul switching."
+msgstr ""
+
+msgid "Review the current access point and allow replacement first."
+msgstr ""
+
+msgid "Finish or undo the current setup first."
+msgstr ""
+
+msgid "The confirmation period ended. Refresh to check recovery."
+msgstr ""
+
+msgid "A service failed to start or stop. Check recovery status and the system log."
+msgstr ""
+
+msgid "Wait for the controller, radio and backhaul checks to pass."
+msgstr ""
+
+msgid "The controller did not return a result. Check prplMesh and wpad."
+msgstr ""
+
+msgid "Required configuration is missing. Check installed packages and refresh."
+msgstr ""
+
+msgid "Prefer Ethernet"
+msgstr ""
+
+msgid "Ethernet only"
+msgstr ""
+
+msgid "Wireless only"
+msgstr ""
+
+msgid "Controller"
+msgstr ""
+
+msgid "Agent"
+msgstr ""
+
+msgid "Device role"
+msgstr ""
+
+msgid "Wi-Fi name"
+msgstr ""
+
+msgid "Radios"
+msgstr ""
+
+msgid "Backhaul"
+msgstr ""
+
+msgid "Ethernet and wireless"
+msgstr ""
+
+msgid "EasyMesh"
+msgstr ""
+
+msgid "Operation failed. Refresh the page and check the system log."
+msgstr ""
+
+msgid "Cancel"
+msgstr ""
+
+msgid "Create a network"
+msgstr ""
+
+msgid "Join a network"
+msgstr ""
+
+msgid "None"
+msgstr ""
+
+msgid "Backhaul policy"
+msgstr ""
+
+msgid "Uplink port"
+msgstr ""
+
+msgid "Replace selected access points"
+msgstr ""
+
+msgid "Only the listed access points will be replaced. Disabling EasyMesh restores their original settings."
+msgstr ""
+
+msgid "Use the controller’s Wi-Fi name and password. Keep a local management cable connected."
+msgstr ""
+
+msgid "Set up one controller, then choose Join a network on each additional device."
+msgstr ""
+
+msgid "Will replace %s"
+msgstr ""
+
+msgid "New access points will be created on the selected radios."
+msgstr ""
+
+msgid "Review changes"
+msgstr ""
+
+msgid "Wi-Fi will restart. Reconnect and confirm within 180 seconds or the original settings will be restored."
+msgstr ""
+
+msgid "Apply and test"
+msgstr ""
+
+msgid "This device"
+msgstr ""
+
+msgid "Primary radio"
+msgstr ""
+
+msgid "Wireless backhaul uses this radio. Match its channel on both devices."
+msgstr ""
+
+msgid "Additional radio"
+msgstr ""
+
+msgid "Wi-Fi password"
+msgstr ""
+
+msgid "WPA2-Personal · 9–63 printable ASCII characters. The same credentials are used for backhaul."
+msgstr ""
+
+msgid "Roaming assistance"
+msgstr ""
+
+msgid "Enable 802.11k/v and prplMesh steering. Leave off when using another steering service."
+msgstr ""
+
+msgid "Radio availability"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "Reserved for an existing network"
+msgstr ""
+
+msgid "Available"
+msgstr ""
+
+msgid "Link checks passed"
+msgstr ""
+
+msgid "Waiting for the network"
+msgstr ""
+
+msgid "Not connected"
+msgstr ""
+
+msgid "AP configuration"
+msgstr ""
+
+msgid "Ready"
+msgstr ""
+
+msgid "Waiting"
+msgstr ""
+
+msgid "Active uplink"
+msgstr ""
+
+msgid "Ethernet"
+msgstr ""
+
+msgid "Wireless"
+msgstr ""
+
+msgid "Unknown"
+msgstr ""
+
+msgid "Bridge port"
+msgstr ""
+
+msgid "Not attached"
+msgstr ""
+
+msgid "Wireless association"
+msgstr ""
+
+msgid "Connected"
+msgstr ""
+
+msgid "Signal"
+msgstr ""
+
+msgid "Four-address mode"
+msgstr ""
+
+msgid "Enabled"
+msgstr ""
+
+msgid "Not confirmed"
+msgstr ""
+
+msgid "Automatic restore in %d seconds. Test client access and the management page before confirming."
+msgstr ""
+
+msgid "Keep settings"
+msgstr ""
+
+msgid "Undo changes"
+msgstr ""
+
+msgid "Start WPS"
+msgstr ""
+
+msgid "Pair a device"
+msgstr ""
+
+msgid "Start WPS on the primary radio only when your device is nearby. Other devices within range may join."
+msgstr ""
+
+msgid "WPS started. Check the joining device for progress."
+msgstr ""
+
+msgid "Disable and restore"
+msgstr ""
+
+msgid "Restore original settings"
+msgstr ""
+
+msgid "The mesh will stop and Wi-Fi will restart with the original settings."
+msgstr ""
+
+msgid "Verify your connection"
+msgstr ""
+
+msgid "Network overview"
+msgstr ""
+
+msgid "Refresh devices"
+msgstr ""
+
+msgid "Client"
+msgstr ""
+
+msgid "IP address"
+msgstr ""
+
+msgid "Parent bridge"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Network devices"
+msgstr ""
+
+msgid "Request the latest node and client list from the controller."
+msgstr ""
+
+msgid "Unable to reach EasyMesh. Reconnect to the router and refresh."
+msgstr ""
+
+msgid "Retry"
+msgstr ""
+
+msgid "Read-only access. Contact an administrator to change settings."
+msgstr ""
+
+msgid "Grant access to EasyMesh"
+msgstr ""
+
+msgid "Show"
+msgstr ""
+
+msgid "Hide"
+msgstr ""
+
+msgid "Network setup"
+msgstr ""
+
+msgid "Wireless settings"
+msgstr ""

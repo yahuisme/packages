@@ -1,0 +1,20 @@
+{
+    "admin/network/easymesh": {
+        "title": "EasyMesh",
+        "order": 18,
+        "action": {
+            "type": "view",
+            "path": "easymesh"
+        },
+        "depends": {
+            "acl": [
+                "luci-app-easymesh"
+            ],
+            "uci": {
+                "wireless": {
+                    "@wifi-device": true
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,385 @@
+#!/usr/bin/ucode
+// SPDX-License-Identifier: GPL-2.0-or-later
+import * as fs from 'fs';
+import { sha256 } from 'digest';
+import { cursor } from 'uci';
+
+const ROOT = '';
+const etc = ROOT + '/etc/config/', run = ROOT + '/var/run/', sys = ROOT + '/sys/class/net/';
+const store = ROOT + '/etc/easymesh/', delta = ROOT + '/tmp/.uci/';
+const files = [ 'wireless', 'prplmesh' ];
+const form = { role: '', policy: '', port: '', radio: '', second: '', ssid: '', key: '', roaming: false, take: false };
+const methods = { status: {}, topology: {}, preview: form, apply: { ...form, revision: '' }, confirm: {}, rollback: {}, disable: {}, pair: {} };
+const errors = [ 'busy', 'conflict', 'changed', 'credentials', 'role', 'radio', 'port', 'bridge', 'dhcp', 'stp',
+	'pending', 'missing', 'io', 'service', 'offline', 'unavailable', 'timeout', 'take', 'expired', 'unsupported' ];
+function check(ok, reason) {
+	if (!ok) die(reason || 'io');
+}
+function invoke(args) {
+	return system([ '/bin/sh', '-c', 'exec "$@" >/dev/null 2>&1', 'easymesh', ...args ], 12000) === 0;
+}
+function capture(cmd) {
+	let p = fs.popen(cmd + ' 2>/dev/null', 'r');
+	if (!p) return null;
+	let text = p.read(131072);
+	return p.close() == 0 ? text : null;
+}
+function active() {
+	return fs.access(store + 'active');
+}
+function record(name) {
+	let s = fs.readfile(store + name);
+	return s ? json(s) : null;
+}
+function write(path, text) {
+	let f = fs.open(path, 'w', 0600);
+	check(f && f.write(text) == length(text) && f.close());
+	check(fs.chmod(path, 0600) && fs.readfile(path) === text);
+}
+function publish(path, text) {
+	write(store + 'next', text);
+	check(fs.rename(store + 'next', path));
+}
+function snapshot() {
+	let out = {};
+	for (let file in files) {
+		let st = fs.lstat(etc + file);
+		check(st?.type == 'file' && st.size < 524288 && st.nlink == 1, 'missing');
+		out[file] = fs.readfile(etc + file);
+		check(out[file] != null);
+	}
+	return out;
+}
+function unchanged(a, b) {
+	for (let file in files) check(a[file] === b[file], 'changed');
+}
+function clean() {
+	for (let name in [ ...files, 'dhcp', 'network' ]) {
+		check(!fs.stat(delta + name)?.size, 'conflict');
+		// libuci truncates committed session deltas. Even empty snapshots still guard a pending apply.
+		for (let path in fs.glob(run + 'rpcd/uci-*/' + name) || []) {
+			let st = fs.lstat(path);
+			check(st?.type == 'file' && st.size === 0, 'conflict');
+		}
+		for (let folder in [ 'snapshot-files', 'snapshot-delta' ])
+			check(!length(fs.glob(run + 'rpcd/' + folder + '/' + name)), 'conflict');
+	}
+}
+function scan(c, skipRadios) {
+	let radios = [], ports = [], dhcp = false;
+	if (!skipRadios) c.foreach('wireless', 'wifi-device', d => {
+		if (d.type != 'mac80211' || !match(d['.name'], /^[a-zA-Z0-9_]+$/) ||
+		    (d.band != '5g' && d.band != '2g')) return;
+		let r = { id: d['.name'], band: d.band, disabled: d.disabled == '1', aps: [], blocked: false };
+		c.foreach('wireless', 'wifi-iface', w => {
+			if (w.device != r.id) return;
+			// A replacement is limited to a simple personal LAN AP. Leave VLANs,
+			// client ACLs, enterprise authentication and custom options untouched.
+			let simple = [ 'device', 'network', 'mode', 'ssid', 'key', 'encryption', 'disabled', 'ifname',
+				'ieee80211k', 'rrm_neighbor_report', 'rrm_beacon_report', 'bss_transition', 'wmm' ];
+			if (w.mode != 'ap' || w.network !== 'lan' || w['.anonymous'] || w.disabled == '1' ||
+			    index([ 'none', 'psk2', 'psk2+ccmp' ], w.encryption || 'none') < 0 ||
+			    length(filter(keys(w), k => substr(k, 0, 1) != '.' && index(simple, k) < 0))) r.blocked = true;
+			push(r.aps, { id: w['.name'], ssid: w.ssid || '' });
+		});
+		r.blocked = r.blocked || length(r.aps) > 1;
+		push(radios, r);
+	});
+	let reserved = {};
+	c.foreach('network', 'interface', n => {
+		if (n['.name'] == 'lan') return;
+		for (let dev in split(n.device || n.ifname || '', /[[:space:]]+/)) reserved[split(dev, '.')[0]] = true;
+	});
+	for (let p in fs.lsdir(sys + 'br-lan/brif') || []) {
+		if (!reserved[p] && match(p, /^(lan|eth)[0-9]{1,3}$/) && !fs.access(sys + p + '/phy80211')) push(ports, p);
+	}
+	c.foreach('dhcp', 'dhcp', d => {
+		if (d.interface == 'lan' && ((d.ignore != '1' && d.dhcpv4 != 'disabled') ||
+		    (d.ra && d.ra != 'disabled') || (d.dhcpv6 && d.dhcpv6 != 'disabled') || d.ndp == 'relay')) dhcp = true;
+	});
+	return { radios, ports: sort(ports), dhcp, bridge: c.get('network', 'lan', 'device') == 'br-lan' &&
+		fs.stat(sys + 'br-lan/bridge')?.type == 'directory',
+		stp: int(fs.readfile(sys + 'br-lan/bridge/stp_state')) > 0 };
+}
+function checkNetwork(a, c, info) {
+	check(info.bridge, 'bridge');
+	let controller = a.role == 'controller';
+	if (!controller) {
+		check(c.load('dhcp') && !info.dhcp, 'dhcp');
+		if (a.policy != 'wireless') check(index(info.ports, a.port) >= 0, 'port');
+		if (a.policy == 'auto') check(info.stp, 'stp');
+	}
+}
+function preflight(a, c, info) {
+	check(a.role == 'controller' || a.role == 'agent', 'role');
+	check(index([ 'auto', 'wired', 'wireless' ], a.policy) >= 0, 'role');
+	checkNetwork(a, c, info);
+	check(type(a.ssid) == 'string' && length(trim(a.ssid)) && length(a.ssid) <= 32 &&
+	      !match(a.ssid, /[[:cntrl:]"]/) && index(a.ssid, '\\') < 0 && index(a.ssid, '\x00') < 0 && type(a.key) == 'string' &&
+	      match(a.key, /^[ -~]{9,63}$/) && index(a.key, '"') < 0 && index(a.key, '\\') < 0 && index(a.key, '\x00') < 0, 'credentials');
+	let controller = a.role == 'controller';
+	let selected = [], used = {};
+	for (let id in (a.second ? [ a.radio, a.second ] : [ a.radio ])) {
+		let radio = filter(info.radios, r => r.id == id)[0];
+		check(radio && !radio.disabled && !radio.blocked && !used[radio.band], 'radio');
+		check(!length(radio.aps) || a.take === true, 'take');
+		used[radio.band] = true;
+		push(selected, radio);
+	}
+	check(c.get('prplmesh', 'config') == 'prplmesh' && c.get('prplmesh', 'config', 'enabled') == '0' &&
+	      length(keys(c.get_all('prplmesh'))) == 1, 'conflict');
+	let sta = !controller && a.policy != 'wired';
+	for (let name in [ 'em_ap0', 'em_ap1', 'em_sta' ]) check(!c.get('wireless', name), 'conflict');
+	c.foreach('wireless', 'wifi-iface', w => {
+		if (length(filter(selected, r => w.device == r.id))) return;
+		check(!match(w.ifname || '', /^wlan(0|1)(-sta)?$/) && !int(w.multi_ap), 'conflict');
+	});
+	if (a.roaming) for (let daemon in [ 'usteer', 'dawn' ])
+		check(!length(fs.glob(ROOT + '/etc/rc.d/S*' + daemon)), 'conflict');
+	return { role: a.role, policy: controller ? 'auto' : a.policy, port: controller || a.policy == 'wireless' ? '' : a.port,
+		radio: a.radio, second: a.second || '', station: sta ? 'wlan0-sta' : '', ssid: a.ssid,
+		roaming: a.roaming === true, selected };
+}
+function section(c, file, name, kind, attrs) {
+	if (!c.get(file, name)) check(c.set(file, name, kind));
+	for (let k, v in attrs) check(c.set(file, name, k, v));
+}
+function generate(plan, key, before) {
+	let tmp = run + 'easymesh-stage/';
+	check(fs.mkdir(tmp, 0700) || fs.lstat(tmp)?.type == 'directory');
+	check(fs.chmod(tmp, 0700));
+	check(fs.mkdir(tmp + 'delta', 0700) || fs.lstat(tmp + 'delta')?.type == 'directory');
+	let after = {};
+	try {
+		for (let name in files) write(tmp + name, before[name]);
+		let c = cursor(tmp, tmp + 'delta');
+		for (let name in files) check(c.load(name));
+		let master = plan.role == 'controller', roam = plan.roaming ? '1' : '0';
+		let names = [], bands = [];
+		for (let i, r in plan.selected) {
+			let iface = 'wlan' + i, id = r.aps[0]?.id || ('em_ap' + i);
+			push(names, iface);
+			push(bands, r.band);
+			if (length(r.aps)) check(c.delete('wireless', id));
+			section(c, 'wireless', id, 'wifi-iface', { device: r.id, ifname: iface, mode: 'ap', network: 'lan',
+				ssid: plan.ssid, encryption: 'psk2', key, multi_ap: '3', multi_ap_backhaul_ssid: plan.ssid,
+				multi_ap_backhaul_key: key, wps_pushbutton: master ? '1' : '0', ieee80211k: roam,
+				rrm_neighbor_report: roam, rrm_beacon_report: roam, bss_transition: roam });
+			let map = { hostap_iface: iface, wireless_device: r.id, wireless_section: id,
+				hostap_iface_steer_vaps: iface, dcs_enable: '0' };
+			if (!i && plan.station) map.sta_iface = plan.station;
+			section(c, 'prplmesh', 'radio' + i, 'wifi-device', map);
+		}
+		// The agent alone attaches a selected wireless link to the bridge.
+		if (plan.station) section(c, 'wireless', 'em_sta', 'wifi-iface', { device: plan.radio,
+			ifname: plan.station, mode: 'sta', ssid: plan.ssid, encryption: 'psk2', key,
+			multi_ap: '1', multi_ap_backhaul_sta: '1' });
+		section(c, 'prplmesh', 'config', 'prplmesh', { enabled: '1', enable: '1', ssid: plan.ssid,
+			key_passphrase: key, management_mode: master ? 'Multi-AP-Controller-and-Agent' : 'Multi-AP-Agent',
+			master: master ? '1' : '0', gateway: master ? '1' : '0', mandatory_interfaces: join(',', names),
+			station: plan.station, backhaul_wire_iface: plan.port || 'br-lan',
+			backhaul_wire_discovery_mode: master ? 'Auto' : (plan.port ? 'StaticList' : 'WirelessOnly'),
+			client_11k_roaming: roam, client_roaming: roam, band_steering: length(names) > 1 ? roam : '0' });
+		section(c, 'prplmesh', 'home', 'bss_profile', { ssid: plan.ssid, key, bands: join(' ', bands),
+			encryption: 'psk2', fronthaul: '1', backhaul: '1' });
+		for (let name in files) {
+			check(c.commit(name));
+			after[name] = fs.readfile(tmp + name);
+			check(length(after[name]) > 0);
+		}
+		let verify = cursor(tmp, tmp + 'delta');
+		check(verify.get('prplmesh', 'home', 'key') === key && verify.get('prplmesh', 'home', 'ssid') === plan.ssid);
+	} catch (e) {
+		for (let name in files) fs.unlink(tmp + name);
+		die('io');
+	}
+	for (let name in files) fs.unlink(tmp + name);
+	return after;
+}
+function boot() {
+	return trim(fs.readfile('/proc/sys/kernel/random/boot_id') || '');
+}
+function left(tx) {
+	return tx && tx.boot == boot() ? max(0, tx.until - clock(true)[0]) : 0;
+}
+function readiness(plan) {
+	let raw = run + 'easymesh.state';
+	let bits = split(trim(fs.readfile(raw) || ''), / +/);
+	let stamp = fs.stat(raw)?.mtime, age = time() - (stamp || 0);
+	let fresh = age >= 0 && age < 9 && match(bits[0] || '', /^[0-9]+$/) &&
+		match(fs.readlink(ROOT + '/proc/' + bits[0] + '/exe') || '', /\/beerocks_agent$/);
+	let sta = plan.station, link = fresh ? bits[3] : 'none';
+	let peer = fresh ? bits[4] : '', iface = fresh ? (bits[5] || '') : '';
+	let controller = !!(fresh && bits[1] == '1' && match(peer, /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/) && peer != '00:00:00:00:00:00');
+	let configured = !!(fresh && bits[2] == '1');
+	let wireless = link == 'wireless' && sta && iface == sta;
+	let wired = link == 'wired' && plan.port && iface == plan.port;
+	let bridged = !!((wired || wireless) && fs.access(sys + 'br-lan/brif/' + iface));
+	let stats = wireless ? (capture('iw dev wlan0-sta link') || '') : '';
+	let signal = match(stats, /signal:\s*(-?[0-9]+) dBm/);
+	let associated = !!match(stats, /^Connected to /);
+	let four = !!(associated && match(capture('iw dev wlan0-sta info') || '', /4addr: on/));
+	let ap = true;
+	for (let i, radio in plan.selected) {
+		let name = 'wlan' + i;
+		ap = ap && fs.stat(run + 'hostapd/' + name)?.type == 'socket' && fs.access(sys + 'br-lan/brif/' + name);
+	}
+	let ready = !!(controller && configured && ap && (plan.role == 'controller' ||
+		(bridged && (wired ? (!sta || !fs.access(sys + 'br-lan/brif/' + sta)) && fs.readfile(sys + iface + '/carrier') == '1\n' : associated && four))));
+	return { controller, configured, ap, peer, iface, link, associated, signal: signal ? int(signal[1]) : null,
+		four, bridged, ready };
+}
+function topology() {
+	let text = capture('PRPLMESH_DIR=/usr/libexec/prplmesh timeout 4 /usr/libexec/prplmesh/bin/beerocks_cli -c bml_nw_map_query');
+	let nodes = [], seen = {};
+	for (let line in split(text || '', '\n')) {
+		let m = match(line, /, Type: (GW|IRE|Client) \([0-9]+\), State: ([A-Za-z]+) \([0-9]+\), MAC: ([a-fA-F0-9:]{17}), IP: ([0-9.]+)/);
+		if (!m || seen[m[3]]) continue;
+		seen[m[3]] = true;
+		let parent = match(line, /, Parent Bridge: ([a-fA-F0-9:]{17})/);
+		push(nodes, { kind: m[1], connected: m[2] == 'Connected', mac: m[3], ip: m[4], parent: parent ? parent[1] : '' });
+		if (length(nodes) >= 256) break;
+	}
+	check(length(nodes), 'unavailable');
+	return { ok: true, nodes };
+}
+function health() {
+	let tx = record('pending'), current = tx || record('active');
+	let c = cursor(etc, run + 'easymesh-stage/delta');
+	let info = scan(c, !!current);
+	let issue = null;
+	try {
+		clean();
+		if (current) {
+			unchanged(snapshot(), current.after);
+			checkNetwork(current.plan, c, info);
+		}
+	} catch (e) { issue = e.message; }
+	return { ok: true, ...info, issue, blocked: !!issue, pending: !!tx, remaining: left(tx), active: active(),
+		plan: current?.plan, state: current ? readiness(current.plan) : null };
+}
+function restart(enabled) {
+	fs.unlink(run + 'easymesh.state');
+	check(invoke([ '/sbin/wifi', 'reload' ]), 'service');
+	if (enabled) check(invoke([ '/etc/init.d/prplmesh', 'start' ]), 'service');
+}
+function replaceFiles(from, to) {
+	let handles = [];
+	for (let file in files) {
+		let f = fs.open(etc + file, 'r');
+		check(f && f.lock('xn'), 'busy');
+		push(handles, f);
+	}
+	clean();
+	unchanged(snapshot(), from);
+	for (let file in files) {
+		if (to[file] === from[file]) continue;
+		check(fs.readfile(etc + file) === from[file], 'changed');
+		publish(etc + file, to[file]);
+	}
+	unchanged(snapshot(), to);
+	for (let handle in handles) handle.close();
+}
+function restore(tx, name) {
+	clean();
+	let now = snapshot();
+	for (let file in files) check(now[file] === tx.after[file] || now[file] === tx.before[file], 'changed');
+	check(invoke([ '/etc/init.d/prplmesh', 'stop' ]), 'service');
+	replaceFiles(now, tx.before);
+	restart(false);
+	check(fs.unlink(store + name));
+	return { ok: true };
+}
+function guardRunning() {
+	let reply = capture(`ubus -t 1 call service list '{"name":"easymesh"}'`);
+	if (!reply) return false;
+	try { return json(reply)?.easymesh?.instances?.recovery?.running === true; }
+	catch (e) { return false; }
+}
+function startTrial(tx) {
+	check(!active() && !record('pending'), 'pending');
+	publish(store + 'pending', sprintf('%J', tx));
+	try {
+		if (!invoke([ '/etc/init.d/easymesh', 'start' ]) || !guardRunning()) {
+			check(fs.unlink(store + 'pending'));
+			die('service');
+		}
+		replaceFiles(tx.before, tx.after);
+		restart(true);
+	} catch (e) {
+		if (fs.access(store + 'pending')) restore(tx, 'pending');
+		die(e.message);
+	}
+	return { ok: true, remaining: left(tx) };
+}
+function dispatch(method, a) {
+	if (method == 'status') return health();
+	if (method == 'topology') return topology();
+	let guard = fs.open(run + 'easymesh.lock', 'a', 0600);
+	check(guard && guard.lock('xn'), 'busy');
+	check((fs.mkdir(store, 0700) || fs.lstat(store)?.type == 'directory') && fs.chmod(store, 0700));
+	let tx = record('pending');
+	if (method == 'tick') {
+		if (!tx) return { ok: true, done: true };
+		if (left(tx) > 0) return { ok: true };
+		restore(tx, 'pending');
+		return { ok: true, done: true };
+	}
+	if (method == 'rollback') {
+		check(tx, 'missing');
+		return restore(tx, 'pending');
+	}
+	if (method == 'confirm') {
+		check(tx && left(tx) > 0, 'expired');
+		clean();
+		unchanged(snapshot(), tx.after);
+		let c = cursor(etc, run + 'easymesh-stage/delta');
+		checkNetwork(tx.plan, c, scan(c, true));
+		check(readiness(tx.plan).ready, 'offline');
+		check(fs.rename(store + 'pending', store + 'active'));
+		return { ok: true };
+	}
+	check(!tx, 'pending');
+	if (method == 'disable') {
+		let saved = record('active');
+		check(saved, 'missing');
+		return restore(saved, 'active');
+	}
+	if (method == 'pair') {
+		clean();
+		let saved = record('active');
+		check(saved?.plan.role == 'controller' && readiness(saved.plan).ready, 'offline');
+		let c = cursor(etc, run + 'easymesh-stage/delta');
+		checkNetwork(saved.plan, c, scan(c, true));
+		unchanged(snapshot(), saved.after);
+		check(trim(capture('timeout 3 hostapd_cli -i wlan0 wps_pbc') || '') == 'OK', 'unavailable');
+		return { ok: true };
+	}
+	check(!active(), 'pending');
+	clean();
+	let before = snapshot();
+	let c = cursor(etc, run + 'easymesh-stage/delta');
+	let plan = preflight(a, c, scan(c));
+	let after = generate(plan, a.key, before);
+	let revision = sha256(sprintf('%J', [ before.wireless, before.prplmesh, after.wireless, after.prplmesh,
+		fs.readfile(etc + 'network'), fs.readfile(etc + 'dhcp') ]));
+	if (method == 'preview') return { ok: true, plan, revision };
+	check(a.revision === revision, 'changed');
+	check(method == 'apply', 'unsupported');
+	check(boot());
+	return startTrial({ before, after, plan, boot: boot(), until: clock(true)[0] + 180 });
+}
+if (ARGV[0] == 'list') {
+	printf('%J\n', methods);
+} else if (ARGV[0] == 'tick') {
+	try { exit(dispatch('tick', {}).done ? 0 : 1); }
+	catch (e) { exit(2); }
+} else {
+	try {
+		check(ARGV[0] == 'call' && exists(methods, ARGV[1]), 'unsupported');
+		let input = fs.stdin.read(8192);
+		printf('%J\n', dispatch(ARGV[1], json(input || '{}')));
+	} catch (e) {
+		printf('%J\n', { ok: false, error: index(errors, e.message) >= 0 ? e.message : 'io' });
+	}
+}

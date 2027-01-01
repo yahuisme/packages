@@ -1,0 +1,809 @@
+Subject: Use the netifd Multi-AP station and verify backhaul transitions
+
+--- a/agent/src/beerocks/slave/backhaul_manager/backhaul_manager.cpp
++++ b/agent/src/beerocks/slave/backhaul_manager/backhaul_manager.cpp
+@@ -1066,6 +1066,19 @@
+                << " link_state=" << int(event.link_state)
+                << ", bridge_member=" << int(it->second.bridge_member);
+ 
++    if (FSM_IS_IN_STATE(WAIT_WIRED) && it->second.up_and_running && it->second.bridge_member) {
++        FSM_MOVE_STATE(ENABLED);
++        return;
++    }
++    if (event.link_state == wan_monitor::ELinkState::eDown &&
++        db->backhaul.connection_type == AgentDB::sBackhaul::eConnectionType::Wired &&
++        db->backhaul.selected_iface_name == event.iface_name &&
++        (FSM_IS_IN_STATE(CONNECTED) || FSM_IS_IN_STATE(OPERATIONAL))) {
++        m_preferred_wired_candidate_iface.clear();
++        m_teardown_fronthaul_on_disconnect = false;
++        FSM_MOVE_STATE(RESTART);
++        return;
++    }
+     if (event.link_state != wan_monitor::ELinkState::eUp ||
+         db->device_conf.management_mode == BPL_MGMT_MODE_MULTIAP_CONTROLLER ||
+         db->backhaul.connection_type != AgentDB::sBackhaul::eConnectionType::Wireless) {
+@@ -2067,6 +2080,7 @@
+         state_time_stamp_timeout = std::chrono::steady_clock::now() +
+                                    std::chrono::seconds(STATE_WAIT_ENABLE_TIMEOUT_SECONDS);
+         auto db                        = AgentDB::get();
++        db->backhaul.selected_iface_name.clear();
+         db->backhaul.connection_type   = AgentDB::sBackhaul::eConnectionType::Invalid;
+         db->controller_info.bridge_mac = beerocks::net::network_utils::ZERO_MAC;
+         db->backhaul.backhaul_bss_multi_ap_profile =
+@@ -2219,6 +2233,10 @@
+ 
+                 // Temporary compatibility selection. Existing code still consumes
+                 // db->ethernet.wan as the selected active wired backhaul.
++                if (!remove_wireless_backhaul_ifaces_from_bridge()) {
++                    FSM_MOVE_STATE(RESTART);
++                    return true;
++                }
+                 db->ethernet.wan = wire_iface.ethernet_port;
+ 
+                 // Initial wired selection cannot require 1905 traffic because transport depends on
+@@ -2243,6 +2261,13 @@
+         } else if (!allow_wired_backhaul_selection) {
+             LOG(DEBUG) << "Skipping wired backhaul selection after previous wired onboarding "
+                           "failure. Wired candidate monitoring remains active.";
++        }
++        if (!wired_backhaul_selected && slave_sta_ifaces.empty()) {
++            // Wired-only agents have no supplicant. Netlink wakes us on carrier return.
++            m_skip_wired_backhaul = false;
++            state_time_stamp_timeout = std::chrono::steady_clock::now() + std::chrono::seconds(10);
++            FSM_MOVE_STATE(WAIT_WIRED);
++            break;
+         }
+         if (!wired_backhaul_selected) {
+             // If no wired backhaul is configured, or it is down, we get into this else branch.
+@@ -2282,6 +2307,12 @@
+         break;
+     }
+     // Backhaul Link exists
++    case EState::WAIT_WIRED: {
++        if (std::chrono::steady_clock::now() >= state_time_stamp_timeout) {
++            FSM_MOVE_STATE(ENABLED);
++        }
++        break;
++    }
+     case EState::CONNECTED: {
+         auto db = AgentDB::get();
+ 
+@@ -2673,8 +2704,12 @@
+         state_attempts = 0;     // for next state
+         reassociation  = false; // allow one reassociate() call in WAIT_WPS
+ 
+-        state_time_stamp_timeout =
+-            std::chrono::steady_clock::now() + std::chrono::seconds(STATE_WAIT_WPS_TIMEOUT_SECONDS);
++        // Give netifd a chance to complete a pending association before scanning ourselves.
++        auto db = AgentDB::get();
++        const bool provisioned = !db->device_conf.back_radio.ssid.empty() &&
++                                 !db->device_conf.certification_mode;
++        state_time_stamp_timeout = std::chrono::steady_clock::now() +
++            std::chrono::seconds(provisioned ? 5 : STATE_WAIT_WPS_TIMEOUT_SECONDS);
+         FSM_MOVE_STATE(WAIT_WPS);
+         break;
+     }
+@@ -2686,6 +2721,10 @@
+         if (!db->device_conf.local_gw &&
+             std::chrono::steady_clock::now() > state_time_stamp_timeout &&
+             !dpp_chirp_holds_wait_wps(state_time_stamp_timeout)) {
++            if (!db->device_conf.back_radio.ssid.empty() && !db->device_conf.certification_mode) {
++                FSM_MOVE_STATE(INITIATE_SCAN);
++                break;
++            }
+             LOG(ERROR) << STATE_WAIT_WPS_TIMEOUT_SECONDS
+                        << " seconds has passed on state WAIT_WPS, move state to RESTART!";
+             FSM_MOVE_STATE(RESTART);
+@@ -2739,12 +2778,8 @@
+         selected_bssid.clear();
+ 
+         if (state_attempts > MAX_FAILED_SCAN_ATTEMPTS && !roam_flag) {
+-            LOG(DEBUG)
+-                << "exceeded maximum failed scan attempts, attempting hidden ssid connection";
+-            hidden_ssid              = true;
+-            pending_slave_sta_ifaces = slave_sta_ifaces;
+-
+-            FSM_MOVE_STATE(WIRELESS_CONFIG_4ADDR_MODE);
++            // This feed configures visible SSIDs only. Avoid a null HAL and an empty BSSID.
++            FSM_MOVE_STATE(RESTART);
+             break;
+         }
+ 
+@@ -2797,6 +2832,7 @@
+ 
+         bool success        = true;
+         bool scan_triggered = false;
++        pending_slave_sta_ifaces.clear();
+ 
+         for (const auto &radios_info : m_radios_info) {
+             if (radios_info->sta_iface.empty())
+@@ -2871,8 +2907,12 @@
+             }
+         } else {
+             auto active_hal = get_wireless_hal();
+-            active_hal->disconnect();
+-            active_hal->set_4addr_mode(true);
++            if (!active_hal || !active_hal->disconnect()) {
++                FSM_MOVE_STATE(RESTART);
++                break;
++            }
++            // wpa_supplicant negotiates Multi-AP and sets 4addr on association.
++            // Read the kernel result in Event::Connected before bridging.
+         }
+         FSM_MOVE_STATE(WIRELESS_ASSOCIATE_4ADDR);
+         skip_select = true;
+@@ -2937,9 +2977,9 @@
+             credentials    = db->device_conf.back_radio;
+             selected_iface = db->backhaul.selected_iface_name;
+         }
+-        if (active_hal->connect(credentials.ssid, credentials.pass, credentials.security_type,
+-                                credentials.mem_only_psk, selected_bssid, selected_bssid_channel,
+-                                hidden_ssid)) {
++        if (active_hal && active_hal->connect(credentials.ssid, credentials.pass,
++                                              credentials.security_type, credentials.mem_only_psk,
++                                              selected_bssid, selected_bssid_channel, hidden_ssid)) {
+             LOG(DEBUG) << "successful call to active_hal->connect(), bssid=" << selected_bssid
+                        << ", channel=" << selected_bssid_channel.first
+                        << ", freq type=" << selected_bssid_channel.second
+@@ -3747,10 +3787,20 @@
+ 
+         // Try adding wireless backhaul STA interface to the bridge in case there is no
+         // entity (hostapd) that adds it automaticaly.
+-        auto bridge        = db->bridge.iface_name;
+-        auto bridge_ifaces = beerocks::net::network_utils::linux_get_iface_list_from_bridge(bridge);
+-        if (!beerocks::net::network_utils::linux_add_iface_to_bridge(bridge, iface)) {
+-            LOG(INFO) << "The wireless interface " << iface << " is already in the bridge";
++        if (db->backhaul.connection_type != AgentDB::sBackhaul::eConnectionType::Wireless ||
++            FSM_IS_IN_STATE(RESTART) || !m_preferred_wired_candidate_iface.empty()) {
++            return true; // Late event after a wired switch.
++        }
++        using Net = beerocks::net::network_utils;
++        const auto &bridge = db->bridge.iface_name;
++        const auto owner = Net::linux_iface_get_host_bridge(iface);
++        if (!iface_hal->get_4addr_mode() || (!owner.empty() && owner != bridge) ||
++            (owner.empty() && !Net::linux_add_iface_to_bridge(bridge, iface)) ||
++            Net::linux_iface_get_host_bridge(iface) != bridge) {
++            LOG(ERROR) << "Wireless backhaul is not a four-address bridge port: " << iface;
++            iface_hal->disconnect();
++            FSM_MOVE_STATE(RESTART);
++            return true;
+         }
+ 
+         // This event may come as a result of enabling the backhaul, but also as a result
+@@ -3780,7 +3830,9 @@
+         }
+ 
+         // TODO: Need to unite WAIT_WPS and WIRELESS_ASSOCIATE_4ADDR_WAIT handling
+-        if (FSM_IS_IN_STATE(WAIT_WPS) || FSM_IS_IN_STATE(WIRELESS_ASSOCIATE_4ADDR_WAIT) ||
++        const bool onboarding = FSM_IS_IN_STATE(WAIT_WPS) || FSM_IS_IN_STATE(WAIT_FOR_SCAN_RESULTS) ||
++                                FSM_IS_IN_STATE(INITIATE_SCAN);
++        if (onboarding || FSM_IS_IN_STATE(WIRELESS_ASSOCIATE_4ADDR_WAIT) ||
+             FSM_IS_IN_STATE(WIRELESS_WAIT_FOR_RECONNECT)) {
+             auto msg = static_cast<bwl::sACTION_BACKHAUL_CONNECTED_NOTIFICATION *>(data);
+             if (!msg) {
+@@ -3816,10 +3868,10 @@
+             send_cmdu(m_agent_fd, cmdu_tx);
+         }
+ 
+-        if (FSM_IS_IN_STATE(WAIT_WPS)) {
++        if (onboarding) {
+             db->backhaul.selected_iface_name = iface;
+             db->backhaul.connection_type     = AgentDB::sBackhaul::eConnectionType::Wireless;
+-            LOG(DEBUG) << "WPS scan completed successfully on iface = " << iface
++            LOG(DEBUG) << "Backhaul associated on iface = " << iface
+                        << ", enabling all APs";
+ 
+             // Send slave enable the AP's
+--- a/agent/src/beerocks/slave/backhaul_manager/backhaul_manager.h
++++ b/agent/src/beerocks/slave/backhaul_manager/backhaul_manager.h
+@@ -832,6 +832,7 @@
+     STATE(INIT)                                                                                    \
+     STATE(WAIT_ENABLE)                                                                             \
+     STATE(ENABLED)                                                                                 \
++    STATE(WAIT_WIRED)                                                                              \
+                                                                                                    \
+     STATE(_WIRELESS_START_)                                                                        \
+     STATE(INIT_HAL)                                                                                \
+--- a/agent/src/beerocks/slave/son_slave_thread.cpp
++++ b/agent/src/beerocks/slave/son_slave_thread.cpp
+@@ -730,14 +730,14 @@
+                << " ssid=" << device_conf.front_radio.ssid
+                << " sec=" << device_conf.front_radio.security_type << " pass=***";
+ 
+-    char ssid[beerocks::message::WIFI_SSID_MAX_LENGTH];
+-    char pass[beerocks::message::WIFI_PASS_MAX_LENGTH];
++    char ssid[beerocks::message::WIFI_SSID_MAX_LENGTH] = {};
++    char pass[beerocks::message::WIFI_PASS_MAX_LENGTH] = {};
+     if (bpl::cfg_get_beerocks_credentials(BPL_RADIO_BACK, ssid, pass, security_type) < 0) {
+         LOG(ERROR) << "Failed reading Wi-Fi back credentials!";
+         return false;
+     }
+-    device_conf.back_radio.ssid = std::string(ssid, beerocks::message::WIFI_SSID_MAX_LENGTH);
+-    device_conf.back_radio.pass = std::string(pass, beerocks::message::WIFI_PASS_MAX_LENGTH);
++    device_conf.back_radio.ssid = ssid;
++    device_conf.back_radio.pass = pass;
+     device_conf.back_radio.security_type = platform_to_bwl_security(security_type);
+ 
+     int mem_only_psk = bpl::cfg_get_security_policy();
+--- a/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.cpp
++++ b/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.cpp
+@@ -161,7 +161,7 @@
+     int arg     = 0;
+ 
+     while (std::getline(ss, str_storage, ' ')) {
+-        auto idx = str_storage.find_first_of('=', idx_start);
++        auto idx = str_storage.find('=');
+         if (idx == std::string::npos) {
+             if (!opcode) {
+                 map_obj[bwl::EVENT_KEYLESS_PARAM_OPCODE] = str_storage;
+@@ -333,9 +333,10 @@
+                     return false;
+                 }
+                 if (wpa_ctrl_cmd->connect()) {
+-                    if (get_type() != HALType::Station) {
+-                        transition.change_destination(nl80211_fsm_state::GetRadioInfo);
++                    if (get_type() == HALType::Station) {
++                        return true;
+                     }
++                    transition.change_destination(nl80211_fsm_state::GetRadioInfo);
+                     // Open the global control interface.
+                     auto wpa_global_ctrl_cmd = m_wpa_ctrl_client.get_socket_cmd(global_iface);
+                     if (!wpa_global_ctrl_cmd) {
+@@ -578,12 +579,12 @@
+ 
+     if (!wpa_ctrl_cmd->request(cmd, buffer, m_wpa_ctrl_buffer_size)) {
+         LOG(ERROR) << "can't send wpa_ctrl_request";
+-        LOG(ERROR) << "failed cmd: " << cmd;
++        LOG(ERROR) << "failed command: " << cmd.substr(0, cmd.find(' '));
+         return false;
+     }
+ 
+     if ((!strncmp(buffer, "FAIL", 4)) || (!strncmp(buffer, "UNKNOWN", 7))) {
+-        LOG(DEBUG) << std::endl << "cmd failed: " << cmd;
++        LOG(DEBUG) << std::endl << "cmd failed: " << cmd.substr(0, cmd.find(' '));
+         LOG(WARNING) << std::endl << "reply: " << buffer;
+         return false;
+     }
+@@ -627,7 +628,7 @@
+ bool base_wlan_hal_nl80211::wpa_ctrl_send_msg(const std::string &cmd, char **reply,
+                                               const std::string &ifname)
+ {
+-    if (!reply || !(*reply)) {
++    if (!reply) {
+         LOG(ERROR) << "Invalid reply pointer!";
+         return false;
+     }
+@@ -1110,10 +1111,12 @@
+     //       The file descriptor can be extracted by calling the
+     //       nl_socket_get_fd() function.
+     while (err > 0) {
+-        nl_recvmsgs(m_nl80211_sock.get(), nl_callback.get());
+-    }
+-
+-    return true;
++        if (nl_recvmsgs(m_nl80211_sock.get(), nl_callback.get()) < 0) {
++            return false;
++        }
++    }
++
++    return err == 0;
+ }
+ 
+ bool base_wlan_hal_nl80211::get_channel_utilization(uint8_t &channel_utilization)
+--- a/common/beerocks/bwl/nl80211/sta_wlan_hal_nl80211.cpp
++++ b/common/beerocks/bwl/nl80211/sta_wlan_hal_nl80211.cpp
+@@ -12,30 +12,33 @@
+ #include <bcl/network/network_utils.h>
+ 
+ #include <easylogging++.h>
++#include <linux/nl80211.h>
++#include <netlink/genl/genl.h>
++#include <netlink/msg.h>
++#include <netlink/attr.h>
++#include <sstream>
+ 
+ namespace bwl {
+ namespace nl80211 {
+ 
+-// Convert BWL to NL80211 security string
+-static std::string nl80211_security_val(WiFiSec sec)
+-{
+-    switch (sec) {
+-    case WiFiSec::None:
+-        return "NONE";
+-    case WiFiSec::WEP_64:
+-        return "WEP-64";
+-    case WiFiSec::WEP_128:
+-        return "WEP-128";
+-    case WiFiSec::WPA_PSK:
+-        return "WPA-PSK";
+-    case WiFiSec::WPA2_PSK:
+-        return "WPA-PSK";
+-    case WiFiSec::WPA_WPA2_PSK:
+-        return "WPA-PSK";
+-
+-    default:
+-        return "INVALID";
+-    }
++// Match the printable SSID used by wpa_supplicant in both tab-separated replies.
++static std::string printable_ssid(const std::string &ssid)
++{
++    static constexpr char hex[] = "0123456789abcdef";
++    std::string result;
++    for (unsigned char ch : ssid) {
++        if (ch < 32 || ch > 126) {
++            result += "\\x";
++            result += hex[ch >> 4];
++            result += hex[ch & 15];
++        } else {
++            if (ch == '"' || ch == '\\') {
++                result += '\\';
++            }
++            result += ch;
++        }
++    }
++    return result;
+ }
+ 
+ static sta_wlan_hal::Event nl80211_to_bwl_event(const std::string &opcode)
+@@ -78,7 +81,7 @@
+     return true;
+ }
+ 
+-bool sta_wlan_hal_nl80211::initiate_scan() { return true; }
++bool sta_wlan_hal_nl80211::initiate_scan() { return wpa_ctrl_send_msg("SCAN TYPE=ONLY"); }
+ 
+ bool sta_wlan_hal_nl80211::scan_bss(const sMacAddr &bssid, uint8_t channel,
+                                     beerocks::eFreqType freq_type)
+@@ -102,110 +105,85 @@
+ }
+ 
+ int sta_wlan_hal_nl80211::get_scan_results(const std::string &ssid, std::vector<sScanResult> &list,
+-                                           bool parse_vsie)
+-{
+-    return 0;
+-}
+-
+-bool sta_wlan_hal_nl80211::connect(const std::string &ssid, const std::string &pass, WiFiSec sec,
+-                                   bool mem_only_psk, const std::string &bssid,
+-                                   ChannelFreqPair channel, bool hidden_ssid)
+-{
+-    LOG(DEBUG) << "Connect interface " << get_iface_name() << " to SSID = " << ssid
+-               << ", BSSID = " << bssid << ", Channel = " << int(channel.first)
+-               << ", freq type = " << channel.second << ", Sec = " << nl80211_security_val(sec)
+-               << ", mem_only_psk=" << int(mem_only_psk);
+-
+-    if (ssid.empty() || bssid.empty() || sec == WiFiSec::Invalid) {
+-        LOG(ERROR) << "Invalid params!";
+-        return false;
+-    }
+-
+-    // First disconnect (or do nothing if not connected)
+-    if (!disconnect()) {
+-        LOG(WARNING) << "Failed disconnecting before connecting to the new BSSID";
+-        return false;
+-    }
+-
+-    // Add a new network
+-    auto network_id = add_network();
+-    if (network_id < 0) {
+-        LOG(ERROR) << "Failed (" << network_id
+-                   << ") adding new network to interface: " << get_iface_name();
+-        return false;
+-    }
+-
+-    auto freq = son::wireless_utils::channel_to_freq(int(channel.first), channel.second);
+-
+-    // Update network parameters
+-    if (!set_network_params(network_id, ssid, bssid, sec, mem_only_psk, pass, hidden_ssid, freq)) {
+-        LOG(ERROR) << "Failed setting network id = " << network_id
+-                   << " on interface: " << get_iface_name();
+-        return false;
+-    }
+-
+-    // Enable the network
+-    if (!enable_network(network_id)) {
+-        LOG(ERROR) << "Failed enabling network id = " << network_id
+-                   << " on interface: " << get_iface_name();
+-        return false;
+-    }
+-
+-    LOG(DEBUG) << "Network with id " << network_id << " has been added and enabled on interface "
+-               << get_iface_name();
+-
+-    // Update active network parameters
+-    m_active_ssid.assign(ssid);
+-    m_active_bssid.assign(bssid);
+-    m_active_pass.assign(pass);
+-    m_active_channel    = channel.first;
+-    m_active_network_id = network_id;
+-
+-    return true;
++                                           bool /*parse_vsie*/)
++{
++    list.clear();
++    char *reply = nullptr;
++    if (!wpa_ctrl_send_msg("SCAN_RESULTS", &reply)) {
++        return -1;
++    }
++    const auto target = printable_ssid(ssid);
++    std::istringstream rows(reply);
++    std::string line;
++    std::getline(rows, line); // header
++    while (std::getline(rows, line)) {
++        std::istringstream row(line);
++        std::string mac, flags, name;
++        int freq, signal;
++        if (!std::getline(row, mac, '\t') || !(row >> freq >> signal) || row.get() != '\t' ||
++            !std::getline(row, flags, '\t') || !std::getline(row, name) || name != target ||
++            flags.find("PSK") == std::string::npos || signal < -127 || signal > 0 ||
++            !beerocks::net::network_utils::is_valid_mac(mac)) {
++            continue;
++        }
++        sScanResult entry;
++        entry.freq_type = son::wireless_utils::which_freq_type(freq);
++        if (entry.freq_type != beerocks::FREQ_24G && entry.freq_type != beerocks::FREQ_5G) {
++            continue;
++        }
++        const int channel = son::wireless_utils::freq_to_channel(freq);
++        if (channel <= 0 || channel > 255) {
++            continue;
++        }
++        entry.channel = channel;
++        entry.rssi    = signal;
++        entry.bssid   = tlvf::mac_from_string(mac);
++        list.push_back(entry);
++    }
++    return static_cast<int>(list.size());
++}
++
++bool sta_wlan_hal_nl80211::connect(const std::string &ssid, const std::string &, WiFiSec sec,
++                                   bool, const std::string &bssid, ChannelFreqPair, bool)
++{
++    // netifd owns this dedicated STA. Reuse its credential and Multi-AP settings.
++    char *reply = nullptr;
++    if (ssid.empty() || sec != WiFiSec::WPA2_PSK ||
++        !beerocks::net::network_utils::is_valid_mac(bssid) ||
++        !wpa_ctrl_send_msg("LIST_NETWORKS", &reply)) {
++        return false;
++    }
++    const auto target = printable_ssid(ssid);
++    std::istringstream rows(reply);
++    std::string line;
++    std::getline(rows, line);
++    while (std::getline(rows, line)) {
++        std::istringstream row(line);
++        std::string id, name;
++        if (!std::getline(row, id, '\t') || id.empty() ||
++            id.find_first_not_of("0123456789") != std::string::npos ||
++            !std::getline(row, name, '\t') || name != target) {
++            continue;
++        }
++        if (!wpa_ctrl_send_msg("GET_NETWORK " + id + " multi_ap_backhaul_sta", &reply) ||
++            (std::string(reply) != "1" && std::string(reply) != "1\n")) {
++            continue;
++        }
++        return wpa_ctrl_send_msg("BSSID " + id + " " + bssid) &&
++               wpa_ctrl_send_msg("SELECT_NETWORK " + id);
++    }
++    return false;
+ }
+ 
+ bool sta_wlan_hal_nl80211::disconnect()
+ {
+-    LOG(TRACE) << "Disconnect network id " << m_active_network_id
+-               << " on interface: " << get_iface_name();
+-
+-    ConnectionStatus connection_status;
+-    if (!read_status(connection_status)) {
+-        LOG(ERROR) << "Failed reading status for " << get_iface_name() << "! can't disconnect";
+-        return false;
+-    }
+-
+-    // Return gracefully if network state is not connected
+-    if (!is_connected(connection_status.wpa_state)) {
+-        LOG(DEBUG) << "Active network is not connected";
+-        return true;
+-    }
+-
+-    // Return gracefully if no network is connected
+-    if (m_active_network_id < 0) {
+-        LOG(DEBUG) << "Active network does not exist";
+-        return true;
+-    }
+-
+-    // Connection status id must be the same as the active network id
+-    if (m_active_network_id != connection_status.id) {
+-        LOG(ERROR) << "Network id mismatch: m_active_network_id(" << m_active_network_id << ") != "
+-                   << "connection_status.id(" << connection_status.id << ")";
+-        return false;
+-    }
+-
+-    const std::string cmd = "REMOVE_NETWORK " + std::to_string(m_active_network_id);
+-    if (!wpa_ctrl_send_msg(cmd)) {
+-        LOG(ERROR) << "WPA command '" << cmd << "' failed";
+-    }
+-
+-    // Clear state
+-    m_active_ssid       = "";
+-    m_active_bssid      = "";
+-    m_active_pass       = "";
++    if (!wpa_ctrl_send_msg("DISCONNECT")) {
++        return false;
++    }
++    m_active_ssid.clear();
++    m_active_bssid.clear();
+     m_active_channel    = 0;
+     m_active_network_id = -1;
+-
+     return true;
+ }
+ 
+@@ -221,13 +199,10 @@
+         return false;
+     }
+ 
+-    auto freq = son::wireless_utils::channel_to_freq(int(channel.first), channel.second);
+-    if (!set_network(m_active_network_id, "freq_list", std::to_string(freq))) {
+-        LOG(ERROR) << "Failed setting frequency on interface " << get_iface_name();
+-        return false;
+-    }
+-
+     auto bssid_str = tlvf::mac_to_string(bssid);
++    if (!wpa_ctrl_send_msg("BSSID " + std::to_string(m_active_network_id) + " " + bssid_str)) {
++        return false;
++    }
+ 
+     const std::string cmd = "ROAM " + bssid_str;
+     if (!wpa_ctrl_send_msg(cmd)) {
+@@ -243,9 +218,29 @@
+     return true;
+ }
+ 
+-bool sta_wlan_hal_nl80211::get_4addr_mode() { return true; }
+-
+-bool sta_wlan_hal_nl80211::set_4addr_mode(bool enable) { return true; }
++bool sta_wlan_hal_nl80211::get_4addr_mode()
++{
++    bool enabled = false;
++    return send_nl80211_msg(
++               NL80211_CMD_GET_INTERFACE, 0, [](struct nl_msg *) { return true; },
++               [&enabled](struct nl_msg *msg) {
++                   struct nlattr *attrs[NL80211_ATTR_MAX + 1] = {};
++                   if (genlmsg_parse(nlmsg_hdr(msg), 0, attrs, NL80211_ATTR_MAX, nullptr) < 0 ||
++                       !attrs[NL80211_ATTR_4ADDR]) {
++                       return false;
++                   }
++                   enabled = nla_get_u8(attrs[NL80211_ATTR_4ADDR]) != 0;
++                   return true;
++               }) && enabled;
++}
++
++bool sta_wlan_hal_nl80211::set_4addr_mode(bool enable)
++{
++    return send_nl80211_msg(
++        NL80211_CMD_SET_INTERFACE, 0,
++        [enable](struct nl_msg *msg) { return nla_put_u8(msg, NL80211_ATTR_4ADDR, enable) == 0; },
++        [](struct nl_msg *) { return true; });
++}
+ 
+ bool sta_wlan_hal_nl80211::set_3addr_mcast(bool enable) { return true; }
+ 
+@@ -302,6 +297,7 @@
+ bool sta_wlan_hal_nl80211::process_nl80211_event(parsed_obj_map_t &parsed_obj)
+ {
+     auto opcode = parsed_obj["_opcode"];
++    opcode = opcode.substr(0, opcode.find_first_of("\r\n"));
+     LOG(TRACE) << __func__ << " " << get_iface_name() << " - opcode: |" << opcode << "|";
+ 
+     auto event = nl80211_to_bwl_event(opcode);
+@@ -311,7 +307,7 @@
+     case Event::Connected: {
+ 
+         ConnectionStatus connection_status;
+-        if (!read_status(connection_status)) {
++        if (!read_status(connection_status) || !is_connected(connection_status.wpa_state)) {
+             LOG(ERROR) << "Failed reading connection status for iface: " << get_iface_name();
+             return false;
+         }
+@@ -386,99 +382,6 @@
+ }
+ 
+ bool sta_wlan_hal_nl80211::reassociate() { return wpa_ctrl_send_msg("REASSOCIATE"); }
+-
+-int sta_wlan_hal_nl80211::add_network()
+-{
+-    char *reply = nullptr;
+-
+-    std::string cmd = "ADD_NETWORK";
+-    if (!wpa_ctrl_send_msg(cmd, &reply)) {
+-        LOG(ERROR) << "WPA command '" << cmd << "' failed";
+-        ;
+-        return -1;
+-    }
+-
+-    // Return the newly added network ID
+-    return beerocks::string_utils::stoi(reply);
+-}
+-
+-bool sta_wlan_hal_nl80211::set_network(int network_id, const std::string &param,
+-                                       const std::string &value)
+-{
+-    const std::string cmd = "SET_NETWORK " + std::to_string(network_id) + " " + param + " " + value;
+-    if (!wpa_ctrl_send_msg(cmd)) {
+-        LOG(ERROR) << "WPA command '" << cmd << "' failed";
+-        ;
+-        return false;
+-    }
+-    return true;
+-}
+-
+-bool sta_wlan_hal_nl80211::set_network_params(int network_id, const std::string &ssid,
+-                                              const std::string &bssid, WiFiSec sec,
+-                                              bool mem_only_psk, const std::string &pass,
+-                                              bool hidden_ssid, int freq)
+-{
+-    // Set SSID
+-    if (!set_network(network_id, "ssid", "\"" + ssid + "\"")) {
+-        LOG(ERROR) << "Failed setting ssid on interface " << get_iface_name();
+-        return false;
+-    }
+-
+-    // Set BSSID
+-    if (!set_network(network_id, "bssid", bssid)) {
+-        LOG(ERROR) << "Failed setting bssid on interface " << get_iface_name();
+-        return false;
+-    }
+-
+-    // Optional: set frequency
+-    if ((freq > 0) && (!set_network(network_id, "freq_list", std::to_string(freq)))) {
+-        LOG(ERROR) << "Failed setting frequency on interface " << get_iface_name();
+-        return false;
+-    }
+-
+-    // Security and Password
+-    if (!set_network(network_id, "key_mgmt", nl80211_security_val(sec))) {
+-        LOG(ERROR) << "Failed setting key_mgmt on interface " << get_iface_name();
+-        return false;
+-    }
+-
+-    // Optional: set hidden-ssid
+-    if (hidden_ssid && (!set_network(network_id, "scan_ssid", "1"))) {
+-        LOG(ERROR) << "Failed setting scan_ssid on interface " << get_iface_name();
+-        return false;
+-    }
+-
+-    // mem_only_psk flag tells whether to keep PSK/passphrase only in memory.
+-    // Possible values are:
+-    // 0 = allow PSK/passphrase to be stored to the configuration file
+-    // 1 = do not store PSK/passphrase to the configuration file
+-    // If false, then set the WPA ASCII passphrase. The PSK is computed from the quoted
+-    // "passphrase" string (PSK could be used instead but passing it without quotes).
+-    if (mem_only_psk) {
+-        if (!set_network(network_id, "mem_only_psk", "1")) {
+-            LOG(ERROR) << "Failed setting mem_only_psk on interface " << get_iface_name();
+-            return false;
+-        }
+-    } else if ((!pass.empty()) && (!set_network(network_id, "psk", "\"" + pass + "\""))) {
+-        LOG(ERROR) << "Failed setting psk on interface " << get_iface_name();
+-        return false;
+-    }
+-
+-    return true;
+-}
+-
+-bool sta_wlan_hal_nl80211::enable_network(int network_id)
+-{
+-    const std::string cmd = "ENABLE_NETWORK " + std::to_string(network_id);
+-    if (!wpa_ctrl_send_msg(cmd)) {
+-        LOG(ERROR) << "WPA command '" << cmd << "' failed";
+-        ;
+-        return false;
+-    }
+-
+-    return true;
+-}
+ 
+ bool sta_wlan_hal_nl80211::is_connected(const std::string &wpa_state)
+ {
+--- a/common/beerocks/bwl/nl80211/sta_wlan_hal_nl80211.h
++++ b/common/beerocks/bwl/nl80211/sta_wlan_hal_nl80211.h
+@@ -149,61 +149,6 @@
+     };
+ 
+     /**
+-     * @brief Adds a new network.
+-     *
+-     * Executes wpa_supplicant command ADD_NETWORK to create new network with empty configuration.
+-     * The new network is disabled and once it has been configured it can be enabled with
+-     * ENABLE_NETWORK command.
+-     *
+-     * @return Network ID of the new network or -1 on failure.
+-     */
+-    int add_network();
+-
+-    /**
+-     * @brief Sets a network variable.
+-     *
+-     * Executes wpa_supplicant command SET_NETWORK to set a network variable value.
+-     *
+-     * This command uses the same variables and data formats as the wpa_supplicant configuration
+-     * file. Examples:
+-     * - ssid (network name, SSID)
+-     * - psk (WPA passphrase or pre-shared key)
+-     * - key_mgmt (key management protocol)
+-     * - identity (EAP identity)
+-     * - password (EAP password)
+-     * - ...
+-     *
+-     * @param network_id Network ID of the network whose variable to set.
+-     * @param param Name of the variable.
+-     * @param value Value to set.
+-     * @return True on success and false otherwise.
+-     */
+-    bool set_network(int network_id, const std::string &param, const std::string &value);
+-
+-    /**
+-     * @brief Configures a network.
+-     *
+-     * Configures a newly added network before it can be enabled.
+-     *
+-     * @param network_id Network ID of the network to be configured.
+-     * @param ssid Service Set Identifier (network name).
+-     * @param bssid Basic Service Set Identifier.
+-     * @param sec  WLAN Security Type (converted to a key management protocol).
+-     * @param mem_only_psk Keep PSK/passphrase only in memory.
+-     * @param pass WPA ASCII passphrase. If this is set, PSK will be generated using the SSID and
+-     * passphrase configured for the network. ASCII passphrase must be between 8 and 63 characters
+-     * (inclusive).
+-     * @param hidden_ssid Scan this SSID with Probe Requests (scan_ssid can be used to scan for
+-     * APs using hidden SSIDs).
+-     * @param freq Frequency in MHz to allow for selecting the BSS. If 0, all frequencies are
+-     * considered when selecting a BSS.
+-     * @return True on success and false otherwise.
+-     */
+-    bool set_network_params(int network_id, const std::string &ssid, const std::string &bssid,
+-                            WiFiSec sec, bool mem_only_psk, const std::string &pass,
+-                            bool hidden_ssid, int freq = 0);
+-
+-    /**
+      * @brief Reads connection status information.
+      *
+      * Executes wpa_supplicant command STATUS to read current WPA/EAPOL/EAP status information and
+@@ -225,16 +170,6 @@
+     void update_status(const ConnectionStatus &connection_status);
+ 
+     /**
+-     * @brief Enables a network.
+-     *
+-     * Executes wpa_supplicant command ENABLE_NETWORK to enable a network.
+-     *
+-     * @param network_id Network ID of the network to be enabled.
+-     * @return True on success and false otherwise.
+-     */
+-    bool enable_network(int network_id);
+-
+-    /**
+      * @brief Checks if all authentication completed.
+      *
+      * Checks if wpa_supplicant has completed its processing for the association phase and that
+@@ -248,8 +183,6 @@
+     // Active network parameters
+     std::string m_active_ssid;
+     std::string m_active_bssid;
+-    std::string m_active_pass;
+-    WiFiSec m_active_secutiry = WiFiSec::Invalid;
+     uint8_t m_active_channel  = 0;
+     int m_active_network_id   = -1;
+ 
+--- a/common/beerocks/bwl/nl80211/wpa_ctrl_client.cpp
++++ b/common/beerocks/bwl/nl80211/wpa_ctrl_client.cpp
+@@ -79,7 +79,7 @@
+     } while (result == -2 && ++try_cnt < WPA_CTRL_READ_RETRY_MAX);
+ 
+     if (result < 0) {
+-        LOG(ERROR) << "can't send wpa_ctrl_request with cmd: " << cmd;
++        LOG(ERROR) << "wpa_ctrl_request failed: " << cmd.substr(0, cmd.find(' '));
+         return false;
+     }
+ 

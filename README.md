@@ -11,11 +11,14 @@
 | `luci-app-airoha-fancontrol` | `20261231-r1` | Airoha 温控与风扇调速 |
 | `luci-app-sbe1v1k-fancontrol` | `20261231-r3` | SBE1V1K 风扇控制与温度监测 |
 | `luci-app-wifi7` | `20261231-r1` | WiFi 7 射频、MLO 与客户端管理 |
+| [luci-app-easymesh](luci-app-easymesh/README.md) | `20270101-r1` | EasyMesh 组网设置、连接检查与回滚（实验性） |
+| [prplmesh-easymesh](prplmesh-easymesh/README.md) | `6.3.0-r1` | prplMesh 控制器、代理和 IEEE 1905.1 传输服务 |
 | `luci-app-homeproxy` | `20261231-r1` | 基于 sing-box 的代理管理 |
 | `sing-box-tiny` | `1.14.13-r1` | 跟随 SagerNet 官方稳定版 |
 
 ## 兼容性
 
+- **[EasyMesh](luci-app-easymesh/README.md)** 需要 `br-lan`、mac80211、支持 Multi-AP 的 wpad 和配套后端。无线回程还需驱动支持四地址转发。请先在隔离网络完成双机验证。
 - **HomeProxy** 可在满足依赖的固件上独立构建，需要 sing-box 1.14.0 或更新版本；本 feed 提供 `sing-box-tiny`。
 - **Airoha**：FlowSense 和风扇控制限 Airoha 目标，风扇控制另需 NCT7802。FlowSense 的 VLAN、PPPoE 加速和桥接兼容模式需要 `kmod-br-netfilter` 提供相应接口；NPU 状态和 CPU 调频分别依赖 PPE 和 CPUFreq 接口。
 - **`sing-box-tiny`**：源码构建所需 Go 版本以对应上游 `go.mod` 为准。构建前请核对目标分支的软件包 feed 是否提供所需工具链。

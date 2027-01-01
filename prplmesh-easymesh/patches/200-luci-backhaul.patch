@@ -1,0 +1,117 @@
+Subject: Separate bridge and backhaul selection and publish agent state
+
+--- a/agent/src/beerocks/slave/beerocks_agent_main.cpp
++++ b/agent/src/beerocks/slave/beerocks_agent_main.cpp
+@@ -540,7 +540,12 @@
+          * StaticList: use ifaces from BackhaulWireInterface parameter.
+          * Auto: automatic wired candidate discovery. BackhaulWireInterface will be ignored
+          */
+-        if (backhaul_wire_discovery_mode == "StaticList") {
++        if (backhaul_wire_discovery_mode == "WirelessOnly") {
++            db->device_conf.backhaul_wire_discovery_mode =
++                beerocks::AgentDB::sDeviceConf::eBackhaulWireDiscoveryMode::StaticList;
++            db->ethernet.wan_candidates.clear();
++            db->ethernet.wan = {};
++        } else if (backhaul_wire_discovery_mode == "StaticList") {
+             db->device_conf.backhaul_wire_discovery_mode =
+                 beerocks::AgentDB::sDeviceConf::eBackhaulWireDiscoveryMode::StaticList;
+             auto wan_iface_names = beerocks::string_utils::str_split(backhaul_wire_iface_list, ',');
+@@ -756,18 +761,8 @@
+         }
+     }
+ 
+-    // Stock OpenWrt can move the wired EasyMesh backhaul between bridges at
+-    // runtime (for example from the management LAN to a dedicated SSID
+-    // network).  Keep every agent component on the UCI-selected bridge rather
+-    // than the static value shipped in beerocks_agent.conf.
+-    std::string configured_bridge_iface;
+-    if (beerocks::bpl::bpl_cfg_get_backhaul_wire_iface(configured_bridge_iface) &&
+-        !configured_bridge_iface.empty()) {
+-        beerocks_slave_conf.bridge_iface = configured_bridge_iface;
+-    } else {
+-        LOG(WARNING) << "Unable to read backhaul_wire_iface; using bridge_iface='"
+-                     << beerocks_slave_conf.bridge_iface << "' from agent configuration";
+-    }
++    // The selected Ethernet port is not the LAN bridge.
++    beerocks_slave_conf.bridge_iface = "br-lan";
+ 
+     // beerocks system hang tester
+     if (beerocks_slave_conf.enable_system_hang_test == "1") {
+--- a/controller/src/beerocks/master/beerocks_master_main.cpp
++++ b/controller/src/beerocks/master/beerocks_master_main.cpp
+@@ -681,17 +681,8 @@
+         }
+     }
+ 
+-    // The wired EasyMesh tree can be moved between OpenWrt bridges at runtime.
+-    // Keep the controller on the same UCI-selected bridge as the agent instead
+-    // of retaining the static bridge_iface from beerocks_agent.conf.
+-    std::string configured_bridge_iface;
+-    if (beerocks::bpl::bpl_cfg_get_backhaul_wire_iface(configured_bridge_iface) &&
+-        !configured_bridge_iface.empty()) {
+-        beerocks_slave_conf.bridge_iface = configured_bridge_iface;
+-    } else {
+-        LOG(WARNING) << "Unable to read backhaul_wire_iface; using bridge_iface='"
+-                     << beerocks_slave_conf.bridge_iface << "' from agent configuration";
+-    }
++    // The selected Ethernet port is not the LAN bridge.
++    beerocks_slave_conf.bridge_iface = "br-lan";
+ 
+     std::string base_master_name = std::string(BEEROCKS_CONTROLLER);
+ 
+--- a/framework/platform/bpl/cfg/uci/bpl_cfg.cpp
++++ b/framework/platform/bpl/cfg/uci/bpl_cfg.cpp
+@@ -1172,12 +1172,8 @@
+ 
+ bool cfg_get_private_bridge_iface(std::string &bridge_iface)
+ {
+-    if (bpl_cfg_get_backhaul_wire_iface(bridge_iface) && !bridge_iface.empty()) {
+-        return true;
+-    }
+-
+-    bridge_iface = DEFAULT_PRIVATE_BRIDGE_IFACE;
+-    return false;
++    bridge_iface = "br-lan";
++    return true;
+ }
+ 
+ bool cfg_get_guest_bridge_iface(std::string &bridge_iface)
+--- a/agent/src/beerocks/slave/son_slave_thread.cpp
++++ b/agent/src/beerocks/slave/son_slave_thread.cpp
+@@ -6,6 +6,8 @@
+  * See LICENSE file for more details.
+  */
+ #include "son_slave_thread.h"
++#include <cstdio>
++#include <unistd.h>
+ 
+ #include "agent_db.h"
+ #include "agent_dm.h"
+@@ -164,6 +166,27 @@
+     {
+         auto db              = AgentDB::get();
+         controller_connected = db->statuses.controller_connected;
++
++        // Publish a small heartbeat on tmpfs. Never expose network keys or client names.
++        static auto next = std::chrono::steady_clock::now();
++        const auto now   = std::chrono::steady_clock::now();
++        if (now >= next) {
++            next = now + std::chrono::seconds(2);
++            using Link = AgentDB::sBackhaul::eConnectionType;
++            const auto link = db->backhaul.connection_type;
++            const char *kind = link == Link::Wired ? "wired" :
++                               link == Link::Wireless ? "wireless" : "none";
++            const char *tmp = "/var/run/easymesh.state.new";
++            if (auto fd = std::fopen(tmp, "w")) {
++                const auto n = std::fprintf(fd, "%d %d %d %s %s %s\n", static_cast<int>(getpid()),
++                    int(controller_connected), int(db->statuses.ap_autoconfiguration_completed),
++                    kind, tlvf::mac_to_string(db->controller_info.bridge_mac).c_str(),
++                    db->backhaul.selected_iface_name.c_str());
++                if (std::fclose(fd) == 0 && n > 0) {
++                    std::rename(tmp, "/var/run/easymesh.state");
++                }
++            }
++        }
+     }
+ 
+     m_agent_state.publish(controller_connected);
