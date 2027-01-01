@@ -51,6 +51,7 @@ async function boot(readonly, fail = false) {
     }
     if (spec.object==='uci' && spec.method==='changes') return {changes:native.changes};
     calls.push(spec.method);
+    if (spec.method === 'topology') return {ok:true, nodes:native.nodes};
     requests.push(Object.fromEntries((spec.params || []).map((k,i) => [k,args[i]])));
     if (fail || native.offline) throw Error('offline');
     if (spec.method === 'preview' && native.wait) await native.wait;
@@ -58,7 +59,7 @@ async function boot(readonly, fail = false) {
     if (spec.method === 'status') return w.JSON.parse(JSON.stringify(status));
     if (spec.method === 'preview') {
       const selected = args.slice(3,5).filter(Boolean).map(id => status.radios.find(r => r.id === id));
-      return {ok:true, revision:'reviewed', plan: {role:args[0], selected, ssid:'Home'}};
+      return {ok:true, revision:'reviewed', plan: {role:args[0], selected, ssid:'Home', policy:args[1],port:args[2], networks:selected.map((r,i)=>i?'Home-24':'Home')}};
     }
     if (spec.method === 'apply') assert.equal(args.at(-1), 'reviewed');
     if (spec.method === 'apply') status = {...status, pending:true, remaining:160, transaction:'trial-a',
@@ -78,18 +79,39 @@ async function boot(readonly, fail = false) {
     const h = await boot(readonly), q = s => h.doc.querySelector(s);
     assert.ok(q('#em-root'));
     assert.equal(q('img'), null);
-    if (readonly) assert.equal(q('#em-preview'), null);
+    if (readonly) {
+      assert.equal(q('#em-preview'), null);
+      Object.assign(h.status,{pending:true,remaining:45,plan:{role:'controller',selected:[{band:'5g'}],networks:['Main']},state:{ready:false}});
+      await h.poll();
+      assert.equal(q('#em-trial progress').value,45);
+      assert.ok(!q('#em-trial button'));
+      assert.doesNotMatch(q('#em-trial').textContent,/before keeping/);
+    }
     else {
-      const role = q('#em-role'); role.value = 'agent'; role.dispatchEvent(new h.w.Event('change'));
+      assert.equal(h.doc.querySelectorAll('#em-role input[type=radio]').length,2);
+      assert.ok(q('#em-controller').checked);
+      assert.ok(q('#em-mode').closest('[hidden]'), 'only one configuration method');
+      assert.ok(q('#em-radio').closest('[hidden]') && q('#em-second').closest('[hidden]'));
+      assert.ok(q('#em-next').hidden && q('#em-preview').disabled);
+      q('label[for=em-agent]').click();
       q('#em-ssid').value = 'Home'; q('#em-key').value = 'a trial password';
       h.status.ports.push('lan2');
       await h.poll();
       assert.equal(q('#em-ssid').value, 'Home');
-      assert.equal(q('#em-role').value, 'agent');
+      assert.ok(q('#em-agent').checked);
       assert.equal(q('#em-key').value, 'a trial password');
       assert.deepEqual(Array.from(q('#em-port').options, o => o.value).filter(Boolean), ['lan1','lan2']);
-      const second = q('#em-second');
-      second.value = 'radio1'; second.dispatchEvent(new h.w.Event('change'));
+      assert.ok(q('#em-band-5g').checked && q('#em-band-5g').disabled);
+      assert.ok(!q('#em-band-2g').checked);
+      assert.ok(!q('#em-advanced').contains(q('#em-band-2g')));
+      q('#em-band-2g').click();
+      assert.equal(q('#em-second').value,'radio1');
+      assert.ok(!q('#em-band-5g').disabled);
+      assert.equal(q('#em-mode').closest('[hidden]'),null);
+      assert.equal(q('#em-mode').selectedOptions[0].textContent,'Use the same name and password');
+      assert.equal(q('#em-mode option[value=split]').textContent,'Set names and passwords separately');
+      assert.equal(q('#em-radio').closest('[hidden]'),null);
+      assert.ok(q('#em-second').closest('[hidden]'));
       assert.ok(q('#em-preview').disabled);
       assert.equal(q('#em-take').closest('label')?.htmlFor, 'em-take');
       q('label[for=em-take]').click();
@@ -98,16 +120,22 @@ async function boot(readonly, fail = false) {
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(h.calls.filter(x => x === 'preview').length, 1);
       assert.ok(q('#em-apply'));
+      assert.match(q('#modal').textContent,/180 seconds.*attempt to restore/i);
+      assert.match(q('#modal .em-review').textContent,/Agent.*Ethernet.*lan1.*5 GHz.*Primary.*Home.*2.4 GHz.*Home-24/i);
       assert.ok(!q('#modal').textContent.includes('a trial password'));
       q('#em-apply').click();
       await new Promise(resolve => setImmediate(resolve));
       assert.ok(q('#em-confirm').disabled);
       assert.ok(q('#em-connection').contains(q('#em-confirm')) === false);
       q('#em-connection').open = true;
-      const keep=q('#em-confirm');
+      const keep=q('#em-confirm'), progress=q('#em-trial progress');
+      assert.equal(progress.max,180);
+      assert.equal(progress.value,160);
+      assert.match(q('#em-trial').textContent,/main router/i);
       h.status.remaining--; await h.poll();
       assert.equal(keep,q('#em-confirm'));
-      assert.ok(q('#em-countdown').textContent.includes('159'));
+      assert.equal(progress.value,159);
+      assert.match(q('#em-countdown').textContent,/159 seconds left to confirm/);
       assert.ok(q('#em-connection').open);
       assert.ok(q('#em-rollback'));
       assert.equal(h.doc.querySelectorAll('#em-overview > div').length,4);
@@ -123,6 +151,9 @@ async function boot(readonly, fail = false) {
       assert.equal(q('#em-connection summary') === summary, true, 'signal update rebuilt the page');
       assert.equal(h.doc.activeElement === summary, true);
       assert.match(q('#em-overview').textContent,/-61 dBm/);
+      h.status.state.signal=null;await h.poll();
+      assert.equal(q('#em-signal').textContent,'—');
+      assert.ok(!q('#em-signal').hasAttribute('data-bars'));
       h.native.offline=true; await h.poll();
       assert.equal(q('#em-overview'),null);
       assert.ok(q('#em-retry'));
@@ -131,14 +162,63 @@ async function boot(readonly, fail = false) {
       assert.equal(h.requests.find(r=>r.transaction)?.transaction,'trial-a');
       h.status.state.ready=false;
       Object.assign(h.status.state,{bridged:true,passing:false,link:'wired'}); await h.poll();
-      assert.match(q('#em-root').textContent,/forwarding/);
+      assert.match(q('#em-connection').textContent,/forwarding/i);
+      assert.doesNotMatch(q('#em-trial').textContent,/forwarding/i);
+      assert.match(q('#em-trial').textContent,/cable/);
       assert.ok(q('#em-confirm').disabled);
       assert.equal(q('#em-key'), null);
       assert.ok(!q('#em-overview').textContent.includes('-57'));
-      h.status.pending=false; h.status.active=true; await h.poll();
+      Object.assign(h.status.state,{link:'wireless',associated:true,four:false}); await h.poll();
+      assert.doesNotMatch(q('#em-trial').textContent,/cable/);
+      assert.match(q('#em-trial').textContent,/Wi-Fi connected/);
+      assert.match(q('#em-connection').textContent,/Four-address/);
+      Object.assign(h.status.state,{ready:true,passing:true,four:true});
+      h.status.remaining=0; await h.poll();
+      assert.equal(q('#em-confirm'),null);
+      assert.equal(q('#em-trial progress'),null);
+      assert.ok(q('#em-rollback'));
+      const callsBefore=h.calls.length;
+      q('#em-refresh').click();await new Promise(resolve=>setImmediate(resolve));
+      assert.deepEqual(h.calls.slice(callsBefore),['status']);
+      assert.match(q('#em-trial').textContent,/ended/);
+      for (const [issue, detail] of [['conflict', /pending changes/], ['changed', /outside EasyMesh/]]) {
+        Object.assign(h.status, {blocked:true,issue}); await h.poll();
+        assert.match(q('#em-trial').textContent,/ended/);
+        assert.match(q('#em-trial').textContent,detail);
+        assert.match(q('#em-overview').textContent,/Check recovery/);
+        assert.equal(q('#em-confirm'),null);
+        assert.ok(q('#em-refresh') && q('#em-rollback'));
+      }
+      Object.assign(h.status,{blocked:false,issue:'',pending:false,active:true}); await h.poll();
+      assert.equal(q('#em-trial'),null);
       assert.ok(q('#em-connection').compareDocumentPosition(q('#em-disable')) & 4);
       q('#em-disable').click(); assert.ok(q('#em-stop'));
+      assert.match(q('#modal').textContent,/Wi-Fi and prplMesh.*DHCP.*STP/);
       q('#em-cancel').click(); assert.ok(!h.calls.includes('disable'));
+      h.status.plan.role='controller'; await h.poll();
+      const gw = 'AB:00:00:00:00:01';
+      h.native.nodes=[{kind:'GW',mac:gw,connected:true},
+        {kind:'IRE',mac:'02:00:00:00:00:02',parent:gw.toLowerCase(),connected:true},
+        {kind:'Client',mac:'02:00:00:00:00:03',parent:'02:00:00:00:00:04',connected:true},
+        {kind:'Client',mac:'02:00:00:00:00:04',parent:gw,connected:false}];
+      assert.ok(!h.calls.includes('topology'));
+      assert.ok(q('#em-nodes').compareDocumentPosition(q('#em-disable')) & 4);
+      assert.notEqual(q('#em-pair').closest('.cbi-section'),q('#em-disable').closest('.cbi-section'));
+      assert.equal(q('#em-count').textContent,'');
+      q('#em-nodes').click(); await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(h.doc.querySelectorAll('.em-device').length,4);
+      assert.match(q('#em-count').textContent,/4/);
+      assert.equal(h.doc.querySelectorAll('.em-path').length,1);
+      const child=q('details.em-device.em-path');
+      assert.match(child.querySelector('summary').textContent,/Agent/);
+      assert.ok(!child.open && !child.querySelector('summary').textContent.includes(gw));
+      child.querySelector('summary').click();
+      assert.ok(child.open && child.textContent.toLowerCase().includes(gw.toLowerCase()));
+      await h.poll(); assert.equal(h.calls.filter(x=>x==='topology').length,1);
+      h.native.nodes=null;
+      q('#em-nodes').click();await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(q('#em-count').textContent,'');
+      assert.equal(q('.em-device'),null);
     }
     q('#em-root').remove(); await h.poll(); assert.equal(h.hasPoll(), false);
     h.j.window.close();
@@ -163,7 +243,7 @@ async function boot(readonly, fail = false) {
   assert.ok(req.reuse && req.take && !req.key && !req.ssid && !req.key2);
   get('#em-cancel').click();
   function change(id,value) { const el = get('#em-'+id); el.value=value; el.dispatchEvent(new local.w.Event('change')); }
-  change('role','agent');
+  get('#em-agent').click();
   assert.ok(get('#em-wired').checked);
   assert.ok(get('.em-support').hidden);
   assert.match(get('#em-summary').textContent, /main router/);
@@ -180,12 +260,22 @@ async function boot(readonly, fail = false) {
   assert.ok(!get('#em-take').checked);
   change('mode','split');
   assert.doesNotMatch(get('#em-summary').textContent, /password/i);
+  const current = id=>get('#em-'+id).closest('.em-credentials').querySelector('.em-current').textContent;
+  assert.ok(get('#em-summary').hidden);
+  assert.match(current('ssid'), /Main/);
+  assert.match(current('ssid2'), /Devices/);
   assert.equal(get('#em-key2').closest('[hidden]'),null);
+  assert.equal(local.doc.querySelectorAll('#em-key-help').length,1);
   change('ssid','Main5'); change('key','first-pass');
+  get('#em-ssid2').value='Main5'; get('#em-ssid2').dispatchEvent(new local.w.Event('input',{bubbles:true}));
+  assert.equal(get('#em-ssid2').getAttribute('aria-invalid'),'true');
+  assert.match(get('#em-ssid2-error').textContent,/different names/);
   change('ssid2','Other2'); change('key2','second-pass');
   get('#em-reveal').click(); get('#em-take').click();
   change('radio','radio1');
   assert.equal(get('#em-second').value,'radio0');
+  assert.match(current('ssid'), /Devices/);
+  assert.match(current('ssid2'), /Main/);
   assert.equal(get('#em-mode').value,'split');
   assert.equal(get('#em-key').type,'password');
   assert.ok(!get('#em-take').checked);
@@ -198,6 +288,20 @@ async function boot(readonly, fail = false) {
   get('#em-cancel').click();
   change('radio','radio0');
   assert.equal(get('#em-key2').value,'second-pass');
+  change('mode','unify');
+  assert.ok(!get('#em-summary').hidden);
+  assert.match(get('#em-summary').textContent,/Main.*Devices/);
+  assert.match(get('.alert-message.warning').textContent,/Main/);
+  change('mode','split');
+  change('ssid','Five');change('key','abc12345');change('ssid2','Two');change('key2','abc54321');
+  get('#em-take').click(); get('#em-band-5g').click();
+  assert.equal(get('#em-radio').value,'radio1');
+  assert.equal(get('#em-second').value,'');
+  assert.equal(get('#em-mode').value,'manual');
+  assert.equal(get('#em-mode').selectedOptions[0].textContent,'Enter a new name and password');
+  assert.equal(get('#em-ssid').value,'Two');
+  assert.equal(get('#em-key').value,'abc54321');
+  assert.ok(!get('#em-take').checked && get('#em-band-2g').disabled);
   change('mode','reuse');
   assert.equal(get('#em-key2').value,'');
   local.j.window.close();
@@ -229,7 +333,7 @@ async function boot(readonly, fail = false) {
     if (scenario==='readonly') { assert.equal(q('#em-prepare'),null); h.j.window.close(); continue; }
     assert.ok(q('#em-prepare')?.closest('[hidden]'));
     assert.ok(!q('#em-setup').textContent.includes('radio0') || q('#em-advanced').textContent.includes('radio0'));
-    q('#em-role').value='agent';q('#em-role').dispatchEvent(new h.w.Event('change'));
+    q('#em-agent').click();
     assert.ok(!q('#em-prepare').closest('[hidden]'));
     assert.ok(q('#em-mode').closest('[hidden]'));
     assert.ok(q('#em-advanced').closest('[hidden]'));
@@ -313,6 +417,9 @@ async function boot(readonly, fail = false) {
     finish(); await flush();
     if (scenario==='edit') {
       assert.equal(!!get('apply'),false,'stale preview');
+      const notice = h.doc.querySelector('#em-root .alert-message.warning');
+      assert.match(notice.textContent,/Settings changed.*review/i);
+      assert.doesNotMatch(notice.textContent,/outside EasyMesh/);
       assert.ok(!h.calls.includes('apply'));
     } else {
       h.native.rejectApply=true;
@@ -325,15 +432,24 @@ async function boot(readonly, fail = false) {
   }
   const wizard = await boot(false), el = id => wizard.doc.querySelector('#em-'+id);
   assert.ok(el('preview').disabled);
-  assert.match(el('next').textContent,/name and password/i);
+  assert.ok(el('next').hidden);
   for (const [id,value] of [['ssid','Home'],['key','12345678']]) {
     el(id).value=value; el(id).dispatchEvent(new wizard.w.Event('input',{bubbles:true}));
+    if (id==='ssid') assert.match(el('next').textContent,/name and password/i);
   }
   assert.ok(!el('preview').disabled);
   el('ssid').value='一'.repeat(11); el('ssid').dispatchEvent(new wizard.w.Event('input',{bubbles:true}));
   assert.ok(el('preview').disabled);
+  assert.match(el('ssid-error').textContent,/32 bytes/);
+  assert.equal(el('ssid').getAttribute('aria-invalid'),'true');
+  el('key').value='short'; el('key').dispatchEvent(new wizard.w.Event('input',{bubbles:true}));
+  assert.match(el('key-error').textContent,/8–63/);
+  assert.ok(el('key-help').hidden);
+  el('key').value='12345678'; el('key').dispatchEvent(new wizard.w.Event('input',{bubbles:true}));
+  assert.ok(el('key-error').hidden);
+  assert.ok(!el('key-help').hidden);
   el('ssid').value='Home'; el('ssid').dispatchEvent(new wizard.w.Event('input',{bubbles:true}));
-  el('role').value='agent'; el('role').dispatchEvent(new wizard.w.Event('change'));
+  el('agent').click();
   wizard.status.dhcp=true; await wizard.poll();
   assert.ok(el('preview').disabled);
   assert.ok(!el('setup').textContent.includes('Connect one LAN port'));
@@ -352,6 +468,13 @@ async function boot(readonly, fail = false) {
   assert.match(field('next').textContent,/br-lan/);
   field('wireless').click(); assert.match(field('next').textContent,/name and password/i);
   ports.j.window.close();
+  const multi = await boot(false), radioField = id => multi.doc.querySelector('#em-'+id);
+  multi.status.radios.push({id:'radio2',band:'5g',aps:[]}); await multi.poll();
+  assert.equal(radioField('radio').closest('[hidden]'),null);
+  radioField('band-2g').click();
+  assert.equal(radioField('second').closest('[hidden]'),null);
+  assert.equal(multi.doc.querySelectorAll('#em-bands input').length,2);
+  multi.j.window.close();
   const restricted = await boot(false), pick = id=>restricted.doc.querySelector('#em-'+id);
   Object.assign(restricted.status,{prepared:true,stp:false,stpSection:'cfg123'});
   restricted.status.radios[0].restricted=true;
@@ -361,7 +484,7 @@ async function boot(readonly, fail = false) {
   restricted.j.window.close();
   const ready = await boot(false);
   ready.status.prepared = true; ready.status.dhcp = false;
-  await ready.poll(); assert.equal(ready.doc.querySelector('#em-role').value,'agent');
+  await ready.poll(); assert.ok(ready.doc.querySelector('#em-agent').checked);
   ready.j.window.close();
   const stock = await boot(false);
   stock.status.radios.forEach(r=>{r.disabled=true;r.stock=true;r.aps=[{id:'default_'+r.id,ssid:'OpenWrt'}];});

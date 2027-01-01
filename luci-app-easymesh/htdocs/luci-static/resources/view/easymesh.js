@@ -17,23 +17,23 @@ var api = {};
 });
 
 var errors = {
-	busy: _('An operation is running. Try again shortly.'),
-	conflict: _('Resolve pending changes, other mesh services or conflicting interfaces first.'),
-	changed: _('Configuration changed outside EasyMesh. Review it before restoring. No edited file will be replaced.'),
+	busy: _('Another operation is in progress. Try again shortly.'),
+	conflict: _('Check for pending changes, other mesh services or interface conflicts.'),
+	changed: _('Settings changed. Review the current settings and try again.'),
 	credentials: _('Enter a name of 1–32 bytes and a password of 8–63 printable ASCII characters. Omit double quotes and backslashes.'),
-	duplicate: _('Use different names for separate networks, or choose one name and password for both bands.'),
-	radio: _('Select an enabled radio for each band. A guest network, multiple interfaces or a special configuration prevents takeover.'),
-	port: _('Choose an Ethernet port that belongs to br-lan.'),
+	duplicate: _('Use different names for the two bands, or select “Use the same name and password”.'),
+	radio: _('Select an enabled radio for each band. Guest networks, multiple interfaces and custom settings can prevent setup.'),
+	port: _('Select the LAN port connected to the main router. It must belong to br-lan.'),
 	bridge: _('The LAN must use br-lan. Check Network → Interfaces.'),
-	dhcp: _('Disconnect the uplink. In Network → Interfaces → LAN, set a unique address and disable DHCPv4, DHCPv6, RA and NDP proxy before connecting.'),
+	dhcp: _('Disconnect the uplink. Under Network → Interfaces → LAN, set a unique address on the main router’s subnet. Disable DHCPv4, DHCPv6, RA and NDP proxy before reconnecting.'),
 	restricted: _('This band has a custom channel list. Choose another band or use Ethernet only.'),
-	stp: _('Enable STP on br-lan before allowing automatic backhaul switching.'),
-	take: _('Review the current access point and allow replacement first.'),
+	stp: _('Enable STP on br-lan to use “Prefer Ethernet”.'),
+	take: _('Review the selected Wi-Fi networks and allow EasyMesh to manage them.'),
 	pending: _('Finish or undo the current setup first.'),
 	expired: _('The confirmation period ended. Refresh to check recovery.'),
 	service: _('A service failed to start or stop. Check recovery status and the system log.'),
-	offline: _('Wait for the controller, radio and backhaul checks to pass.'),
-	unavailable: _('The controller did not return a result. Check prplMesh and wpad.'),
+	offline: _('Wait for the controller, access point and backhaul checks to pass.'),
+	unavailable: _('The operation is unavailable. Check prplMesh and wpad.'),
 	missing: _('Required configuration is missing. Check installed packages and refresh.')
 };
 var policies = { wired: _('Ethernet only'), wireless: _('Wireless only'), auto: _('Prefer Ethernet') };
@@ -74,9 +74,13 @@ function networkNames(p) {
 	return p.selected.map(function(r, i) { return [ band(r), p.networks ? p.networks[i] : p.ssid ]; });
 }
 function network(p) {
-	return facts([ [ _('Device role'), roleName(p) ], ...networkNames(p),
-		...(p.follow ? [ [ _('Uplink channel'), _('Automatic · %s').format(band(p.selected[0])) ] ] : []),
-		[ _('Backhaul'), p.role === 'controller' ? _('Ethernet and wireless') : policies[p.policy] + (p.port ? ' · ' + p.port : '') ] ]);
+	var items = [ [ _('Device role'), roleName(p) ],
+		[ _('Backhaul'), p.role === 'controller' ? _('Ethernet and wireless') : policies[p.policy] ] ];
+	if (p.port) items.push([ _('Uplink port'), p.port ]);
+	if (p.follow) items.push([ _('Uplink channel'), _('Auto · %s').format(band(p.selected[0])) ]);
+	var names = networkNames(p);
+	names[0][0] += ' · ' + _('Primary');
+	return E('div', { 'class': 'em-review' }, [ rows(items), E('strong', {}, text(_('Wi-Fi after applying'))), rows(names) ]);
 }
 function status() {
 	return api.status().then(function(v) { return v && v.ok && Array.isArray(v.radios) && Array.isArray(v.ports) ? v : null; }, function() { return null; });
@@ -94,9 +98,9 @@ return view.extend({
 		#em-root [hidden]{display:none!important}
 		#modal_overlay .modal.em-dialog{width:min(608px,calc(100vw - 32px));min-width:0;max-width:calc(100vw - 32px);box-sizing:border-box;overflow-wrap:anywhere}
 		#em-root .cbi-section-descr,#em-root .cbi-value-description{margin:0;line-height:1.6;color:var(--muted);text-wrap:pretty}
-		#em-root .em-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0}
-		#em-root .em-pane{min-width:0;padding:0 24px 0 0}
-		#em-root .em-pane+.em-pane{border-left:1px solid var(--edge);padding:0 0 0 24px}
+		#em-root .em-pair{display:grid;gap:16px 24px;grid-template-columns:minmax(0,1fr)}
+		#em-root .em-pair:not(:has(> :not([hidden]))){display:none}
+		#em-root .em-pane+.em-pane{border-top:1px solid var(--edge);padding-top:24px;margin-top:24px}
 		#em-root .em-pane h3{padding:0;margin:0 0 16px;border:0;display:flex;align-items:center;gap:8px}
 		@supports(mask-image:url(about:blank)){
 		[data-darkmode] #em-root .em-pane h3:before{content:'';width:20px;height:20px;mask:var(--icon-router) center/contain no-repeat;background:var(--accent)}
@@ -120,24 +124,68 @@ return view.extend({
 		#em-root .em-option input[type=checkbox]{margin:0;flex:none;width:16px;height:16px;accent-color:var(--accent)}
 		#em-root .em-option p{padding-inline-start:24px}
 		#em-root .em-footer,#em-root .em-actions,.em-dialog-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;justify-content:flex-end}
-		#em-root .em-footer{border-top:1px solid var(--edge);margin-top:24px;padding-top:16px;justify-content:space-between}
+		#em-root .em-footer{border-top:1px solid var(--edge);margin-top:16px;padding-top:8px;justify-content:space-between}
 		#em-root .em-footer>div{min-width:0;flex:1 1 240px}#em-root #em-next{color:var(--warning,inherit);margin-top:8px}
 		#em-root #em-next:first-child,#em-root [hidden]+#em-next{margin:0}
 		#em-root .em-actions:not(:empty),.em-dialog-actions{margin-top:16px}
 		#em-root .cbi-button:disabled{background:var(--surface-sunken,#8881)!important;color:var(--muted)!important;box-shadow:none;border:1px solid var(--edge)!important;opacity:1;cursor:not-allowed}
 		#em-root :is(#em-preview,#em-confirm,#em-prepare,#em-protect):enabled,#modal_overlay .em-dialog .cbi-button-positive{background:var(--brand-hover,#096a9a);border-color:transparent;color:var(--on-brand,#fff);font-weight:600}
 		#em-root :is(#em-preview,#em-confirm,#em-prepare,#em-protect):enabled:hover,#modal_overlay .em-dialog .cbi-button-positive:hover{filter:brightness(.92)}
-		#em-root #em-preview{margin-inline-start:auto;padding-inline:24px;min-height:40px}
+		#em-root #em-preview{margin-inline-start:auto;padding-inline:24px;min-height:44px}
 		#em-root summary{cursor:pointer;padding:12px 0;min-height:44px;font-weight:500;box-sizing:border-box;line-height:1.5}
 		#em-root details{border-top:1px solid var(--edge)}#em-root details[open] summary{margin-bottom:8px}
-		#em-root #em-connection{margin-top:16px}#em-root .em-device{padding:8px 0;border-top:1px solid var(--edge)}
-		#em-root .em-rows>div{display:grid;grid-template-columns:minmax(72px,26%) minmax(0,1fr);align-items:baseline;gap:8px;min-width:0;padding:8px 0}
+		#em-root #em-connection{margin-top:16px}
+		#em-root .em-rows>div,.em-review .em-rows>div{display:grid;grid-template-columns:minmax(72px,26%) minmax(0,1fr);align-items:baseline;gap:8px;min-width:0;padding:8px 0}
 		#em-root .em-rows span{color:var(--muted)}
-		#em-root .em-rows strong{unicode-bidi:plaintext;white-space:pre-wrap;font-weight:600}
-		#em-root .em-support{padding:12px 16px;background:var(--surface-sunken,#8881);border-radius:8px}
-		#em-root .em-support strong{display:block;margin-bottom:4px;font-weight:600}
-		#em-root #em-summary p{margin-top:8px}
-		#em-root .em-credentials>strong:empty{display:none}
+		.em-review .em-rows>div{grid-template-columns:minmax(0,2fr) minmax(0,3fr);line-height:1.5;overflow-wrap:anywhere}
+		.em-review .em-rows:first-child span{color:var(--text-muted,inherit)}
+		.em-review .em-rows strong{text-align:end}
+		.em-review>strong{display:block;margin-top:8px;padding-top:16px;border-top:1px solid var(--hairline,#8884)}
+		.em-review{margin-bottom:12px}
+		#em-root .em-rows strong,.em-review .em-rows strong{unicode-bidi:plaintext;white-space:pre-wrap;font-weight:600}
+		#em-root #em-role{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+		#em-root #em-role label{justify-content:flex-start;text-align:start;gap:12px;border-radius:8px;margin:0;padding:8px 16px}
+		#em-root #em-role strong,#em-root #em-role small{display:block;line-height:1.5}
+		#em-root #em-role small,#em-root #em-key-help,#em-root .em-current{color:var(--muted);font-size:inherit;font-weight:400;line-height:1.5}
+		[data-darkmode=true] #em-root{--muted:#b6c1ce}
+		#em-root #em-role label:has(:checked) strong{color:var(--accent)}
+		#em-root .em-error{display:block;color:var(--danger,#b52b29);line-height:1.5;margin-top:4px}
+		#em-root input[aria-invalid=true]{border-color:var(--danger,#b52b29)}
+		#em-root .em-pane .alert-message{margin:0}
+		#em-root .em-band{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;justify-content:space-between}
+		#em-root .em-current{white-space:pre-wrap;unicode-bidi:plaintext;min-width:0}
+		#em-root #em-summary{display:grid;gap:8px 24px;grid-template-columns:minmax(0,1fr)}
+		#em-root #em-summary p{grid-column:1/-1}
+		#em-root #em-port{min-height:44px}
+		#em-root #em-bands{grid-template-columns:repeat(2,minmax(0,1fr))}
+		#em-root #em-bands label:only-of-type{grid-column:1/-1;border-radius:8px}
+		#em-root #em-bands label:has(:disabled){cursor:default}
+		#em-root #em-mode{min-height:44px}
+		#em-root #em-key-help{text-wrap:balance}
+		#em-root .em-manage,#em-root .em-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+		#em-root .em-heading{margin-bottom:16px}
+		#em-root .em-heading h3{margin:0;padding:0;border:0}
+		#em-root .em-manage button,#em-root .em-heading button{margin:0;margin-inline-start:auto;min-height:44px}
+		#em-root #em-count{font-weight:400;font-variant-numeric:tabular-nums}
+		#em-root #em-overview>div:first-child strong:before,#em-root .em-device summary small:before{content:'';display:inline-block;width:8px;height:8px;margin-inline-end:8px;vertical-align:.1em;border-radius:50%;background:currentColor}
+		#em-root #em-signal[data-bars]:before{content:'';display:inline-block;width:19px;height:15px;margin-inline-end:8px;background:linear-gradient(to right,currentColor var(--level,100%),var(--edge) 0);clip-path:polygon(0 100%,0 80%,16% 80%,16% 100%,28% 100%,28% 55%,44% 55%,44% 100%,56% 100%,56% 28%,72% 28%,72% 100%,84% 100%,84% 0,100% 0,100% 100%)}
+		#em-root #em-signal[data-bars='1']{--level:22%}#em-root #em-signal[data-bars='2']{--level:50%}#em-root #em-signal[data-bars='3']{--level:78%}
+		#em-root #em-trial strong+p{margin-top:8px}
+		#em-root .em-device summary{display:grid;grid-template-columns:minmax(0,1fr) auto 8px;align-items:center;gap:0 12px;margin:0}
+		#em-root .em-device summary::-webkit-details-marker{display:none}
+		#em-root .em-device summary span{grid-row:2;grid-column:1;color:var(--muted);font-variant-numeric:tabular-nums}
+		#em-root .em-device summary small{grid-area:1/2/3/3;color:var(--muted);font-size:inherit}
+		#em-root .em-device summary .em-online{color:var(--success,#238463)}
+		#em-root .em-device summary:after{content:'';grid-area:1/3/3/4;width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+		#em-root .em-device[open] summary:after{transform:rotate(45deg)}
+		#em-root .em-device .em-rows{padding-bottom:8px}
+		#em-root .em-device .em-rows strong{font-weight:400}
+		#em-root .em-path summary strong,#em-root .em-path summary span,#em-root .em-path .em-rows{margin-inline-start:var(--em-indent)}
+		#em-root .em-path summary strong{position:relative}
+		#em-root .em-path summary strong:before{content:'';position:absolute;inset-inline-start:-16px;top:0;width:9px;height:.75em;border-inline-start:1px solid;border-bottom:1px solid;border-end-start-radius:3px;opacity:.5}
+		#em-root .em-credentials{gap:16px}
+		#em-root .em-band:has(>strong:empty){display:none}
+		#em-root .em-pane:has(>:not([hidden])>#em-advanced:not([open]))+.em-footer{margin-top:0}
 		#em-root .em-facts,.em-dialog .em-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px;margin:8px 0 16px}
 		#em-root .em-facts>div,.em-dialog .em-facts>div{min-width:0;overflow-wrap:anywhere;line-height:1.5;font-variant-numeric:tabular-nums}
 		#em-root .em-facts small,.em-dialog .em-facts small{display:block;color:var(--text-muted,inherit);font-size:.93em}
@@ -145,13 +193,30 @@ return view.extend({
 		#em-root #em-overview{gap:8px;margin:0 0 16px}
 		#em-root #em-overview>div{display:flex;flex-direction:column;justify-content:center;min-height:96px;gap:4px;box-sizing:border-box;padding:8px 16px;background:var(--surface,transparent);border:1px solid var(--edge);border-radius:6px}
 		#em-root #em-overview strong{font-size:1.125em}
-		#em-root #em-overview>div:first-child strong{color:var(--warning,#966812)}#em-root #em-overview.em-ready>div:first-child strong{color:var(--success,#238463)}
-		#em-root #em-countdown{display:block;margin-block:16px 4px;font-variant-numeric:tabular-nums}
-		#em-root .em-actions #em-disable{background:transparent;color:var(--muted);box-shadow:none;border-color:var(--edge)}#em-root .em-actions #em-disable:hover{color:var(--danger,#ad2323)}
+		#em-root #em-overview>div:first-child strong{color:var(--accent)}#em-root #em-overview.em-ready>div:first-child strong{color:var(--success,#238463)}
+		#em-root #em-overview.em-blocked>div:first-child strong{color:var(--danger,#b52b29)}
+		#em-root #em-trial{padding:16px;margin:16px 0;background:var(--surface-sunken,#8881);border-radius:8px}
+		#em-root #em-countdown{display:block;font-variant-numeric:tabular-nums}
+		#em-root #em-trial progress{display:block;width:100%;height:8px;margin:8px 0 12px;accent-color:var(--accent);appearance:none;border:0;border-radius:4px;overflow:hidden;background:var(--edge)}
+		#em-root #em-trial progress::-webkit-progress-bar{background:transparent}
+		#em-root #em-trial progress::-webkit-progress-value{background:var(--accent)}
+		#em-root #em-trial progress::-moz-progress-bar{background:var(--accent)}
+		#em-root .em-manage #em-disable{background:transparent;color:var(--muted);box-shadow:none;border-color:var(--edge)}#em-root .em-manage #em-disable:hover{color:var(--danger,#ad2323)}
 		@container(min-width:736px){#em-root .em-facts{grid-template-columns:repeat(4,minmax(0,1fr))}}
-		@container(max-width:799px){#em-root .em-columns{grid-template-columns:minmax(0,1fr)}#em-root .em-pane{padding:0}#em-root .em-pane+.em-pane{padding:16px 0 0;border:0;border-top:1px solid var(--edge);margin-top:16px}}
-		@container(max-width:540px){#em-root :is(button,select,input[type=text],input[type=password]){min-height:44px}#em-root #em-overview>div{padding:8px}#em-root .em-footer{margin-top:16px}#em-root .em-footer>button,#em-root #em-protect,#em-root #em-prepare{width:100%}#em-root .em-actions button{flex:auto}#em-root .em-links label{flex-direction:column;gap:4px}#em-root .em-facts{gap:12px}}
-		@container(max-width:350px){#em-root #em-overview{grid-template-columns:1fr}#em-root .em-links label{font-size:.95em}}
+		@container(min-width:656px){#em-root .em-pair,#em-root #em-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+		#em-root .em-device summary{grid-template-columns:minmax(0,1fr) 35% auto 8px}
+		#em-root .em-path summary span{margin-inline-start:0}
+		#em-root .em-device summary span,#em-root .em-device summary small,#em-root .em-device summary:after{grid-area:auto}
+		@supports(grid-template-rows:subgrid){#em-root .em-credentials:has(.em-band>strong:not(:empty)){grid-row:span 3;grid-template-rows:subgrid}}
+		#em-root .em-credentials:has(.em-band>strong:empty){grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}}
+		@container(max-width:655px){
+		#em-root #em-role{gap:8px}
+		#em-root .em-credentials+.em-credentials{border-top:1px solid var(--edge);padding-top:16px}
+		#em-root .em-pane+.em-pane{padding-top:16px;margin-top:16px}
+		#em-root .em-pane h3{margin-bottom:12px}
+		#em-root .em-stack,#em-root .em-pair{row-gap:12px}}
+		@container(max-width:540px){#em-root :is(button,select,input[type=text],input[type=password]){min-height:44px}#em-root #em-overview>div{padding:8px}#em-root .em-footer>button,#em-root #em-protect,#em-root #em-prepare{width:100%}#em-root .em-actions button{flex:auto}#em-root .em-links label{gap:4px}#em-root #em-role label{flex-direction:row;gap:8px;padding:8px}#em-root .em-facts{gap:12px}}
+		@container(max-width:350px){#em-root #em-overview{grid-template-columns:1fr}#em-root #em-policy label{flex-direction:column}}
 		@media(max-width:640px){.em-dialog-actions button{min-height:44px}}`)));
 		root.appendChild(E('h2', {}, _('EasyMesh')));
 		root.appendChild(notice);
@@ -247,7 +312,7 @@ return view.extend({
 				ui.changes.apply(true);
 			} catch (e) {
 				if (root.isConnected) {
-					message(_('Could not prepare the agent. Check network permissions and review any pending changes before retrying.'));
+					message(_('Could not complete network setup. Check permissions and pending changes in LuCI.'));
 					ui.changes.init();
 				}
 			} finally { busy = false; }
@@ -256,11 +321,11 @@ return view.extend({
 			if (!info.prepare) return E('div');
 			var ip = E('input', { id: 'em-address', type: 'text', inputmode: 'decimal', autocomplete: 'off', maxlength: '15' });
 			var prefix = info.prepare.slice(0, info.prepare.lastIndexOf('.') + 1);
-			var prepare = button('prepare', _('Prepare agent'), 'cbi-button-action', function() {
+			var prepare = button('prepare', _('Prepare additional router'), 'cbi-button-action', function() {
 				var address = ip.value;
-				dialog(_('Prepare agent'), [ facts([ [ _('Current address'), info.prepare ], [ _('New address'), address ] ]),
-					hint(_('Keep only the management cable connected. This turns off LAN address assignment and IPv6 announcements on this router. EasyMesh will not undo these changes.')),
-					hint(_('Choose the checked apply option and sign in at %s before the countdown ends. If unreachable, wait for rollback.').format(address)) ],
+				dialog(_('Prepare additional router'), [ facts([ [ _('Current management address'), info.prepare ], [ _('New management address'), address ] ]),
+					hint(_('Keep only the cable to your computer connected. This disables DHCPv4, DHCPv6, RA and NDP proxy on the LAN. Disabling EasyMesh will not undo these changes.')),
+					hint(_('If prompted, select “Apply checked”. Sign in at %s before the countdown ends. If you cannot reconnect, wait for rollback.').format(address)) ],
 					'prepare-apply', _('Continue'), function() { prepareAgent(info.prepare, address); });
 			});
 			function validateAddress() {
@@ -272,21 +337,28 @@ return view.extend({
 			ip.dataset.original = info.prepare;
 			validateAddress();
 			ip.addEventListener('input', validateAddress);
-			return E('div', { 'class': 'em-stack' }, [ hint(_('Disconnect the routers. Connect your computer to a LAN port on this router.')),
-				row(_('New address'), ip, _('Use an unused address starting with %s outside the main router’s automatic address range.').format(prefix)), E('div', {}, [ prepare ]) ]);
+			return E('div', { 'class': 'em-stack' }, [ hint(_('Disconnect the uplink. Connect your computer directly to a LAN port on this router.')),
+				row(_('New management address'), ip, _('Choose a free address starting with %s on the main router’s subnet, outside its DHCP pool.').format(prefix)), E('div', {}, [ prepare ]) ]);
 		}
 		function setup(info) {
 			var choices = info.radios.filter(function(r) { return (!r.disabled || r.stock) && !r.blocked; }).sort(function(a,b) { return b.band.localeCompare(a.band); });
 			var availability = rows(info.radios.map(function(r) {
-				return [ nameOf(r), r.disabled ? _('Disabled') : r.blocked ? _('Reserved for an existing network') : _('Available') ];
+				return [ nameOf(r), r.disabled ? _('Disabled') : r.blocked ? _('Incompatible configuration') : _('Available') ];
 			}));
 			if (!choices.length) {
-				return [ section(_('Radio availability'), [ hint(errors.radio), availability ]) ];
+				return [ section(_('Radio status'), [ hint(errors.radio), availability ]) ];
 			}
 			var options = choices.map(function(r) { return [ r.id, nameOf(r) ]; });
-			var role = select('role', [ [ 'controller', _('Main router · Create a network') ], [ 'agent', _('Additional router · Join a network') ] ]);
-			if (info.prepared) role.value = 'agent';
-			var backhaul = E('fieldset', { 'class': 'em-links', id: 'em-policy' }, [ E('legend', {}, _('Backhaul policy')) ]);
+			var role = E('fieldset', { 'class': 'em-links', id: 'em-role' }, [ E('legend', {}, _('This device')) ]);
+			function roleCard(value, label, action) {
+				var input = E('input', { id: 'em-' + value, type: 'radio', name: 'em-role', value });
+				role.appendChild(E('label', { 'for': input.id }, [ input, E('span', {}, [ E('strong', {}, label), E('small', {}, action) ]) ]));
+				return input;
+			}
+			var controller = roleCard('controller', _('Main router'), _('Create a network'));
+			var agentRole = roleCard('agent', _('Additional router'), _('Join a network'));
+			(info.prepared ? agentRole : controller).checked = true;
+			var backhaul = E('fieldset', { 'class': 'em-links', id: 'em-policy' }, [ E('legend', {}, _('Connection mode')) ]);
 			var links = Object.keys(policies).map(function(value) {
 				var input = E('input', { type: 'radio', name: 'em-link', id: 'em-' + value, value: value });
 				backhaul.appendChild(E('label', { 'for': input.id }, [ input, text(policies[value]) ]));
@@ -297,15 +369,15 @@ return view.extend({
 			try {
 				var resume = Number(sessionStorage.getItem('easymesh.stp'));
 				if (resume && info.stp && !info.dhcp && Date.now() - resume < 180000) {
-					role.value = 'agent';
+					agentRole.checked = true;
 					links[2].checked = true;
 				}
 				if (resume) sessionStorage.removeItem('easymesh.stp');
 			} catch (e) {}
 			var port = select('port', info.ports.map(function(p) { return [ p, p ]; }));
 			var radio = select('radio', options), second = select('second', [ [ '', _('None') ] ].concat(options));
-			var mode = select('mode', [ [ 'reuse', _('Keep existing Wi-Fi') ], [ 'unify', _('Use the primary Wi-Fi on both bands') ],
-				[ 'manual', _('Enter one name and password') ], [ 'split', _('Enter each band separately') ] ]);
+			var mode = select('mode', [ [ 'reuse', _('Keep local Wi-Fi names and passwords') ], [ 'unify', _('Use the primary band’s name and password') ],
+				[ 'manual', _('Enter a new name and password') ], [ 'split', _('Set names and passwords separately') ] ]);
 			var roaming = E('input', { id: 'em-roaming', type: 'checkbox' });
 			var take = E('input', { id: 'em-take', type: 'checkbox' });
 			var local = choices.filter(function(r) { return r.reusable; });
@@ -327,20 +399,35 @@ return view.extend({
 					key.type = key.type === 'password' ? 'text' : 'password';
 					toggle.textContent = key.type === 'password' ? _('Show') : _('Hide');
 				});
-				var title = E('strong'), secret = row(_('Wi-Fi password'), key, _('WPA2-Personal · 8–63 printable ASCII characters.'));
+				var title = E('strong'), current = E('small', { 'class': 'em-current' });
+				var nameRow = row(_('Wi-Fi name'), ssid), secret = row(_('Wi-Fi password'), key);
 				secret.lastChild.prepend(E('div', { 'class': 'em-secret' }, [ key, toggle ]));
-				var box = E('div', { 'class': 'em-stack em-credentials' }, [ title, row(_('Wi-Fi name'), ssid), secret ]);
-				return { box, ssid, key, show: function(visible, label) {
+				function errorFor(input, line) {
+					var error = E('small', { id: input.id + '-error', 'class': 'em-error', 'aria-live': 'polite' });
+					input.setAttribute('aria-describedby', error.id + (input === key ? ' em-key-help' : ''));
+					line.lastChild.appendChild(error);
+					return function(message) {
+						if (error.textContent === message && input.hasAttribute('aria-invalid')) return;
+						error.textContent = message;
+						error.hidden = !message;
+						input.setAttribute('aria-invalid', String(!!message));
+					};
+				}
+				var box = E('div', { 'class': 'em-stack em-credentials', role: 'group' }, [ E('div', { 'class': 'em-band' }, [ title, current ]), nameRow, secret ]);
+				return { box, ssid, key, nameError: errorFor(ssid, nameRow), keyError: errorFor(key, secret), show: function(visible, radio) {
+					var label = radio ? band(radio) : '';
 					box.hidden = !visible;
 					if (!visible) key.value = ssid.value = '';
 					if (!visible || title.textContent !== label) { key.type = 'password'; toggle.textContent = _('Show'); }
 					title.textContent = label;
+					current.textContent = radio ? currentName(radio) : '';
+					box.setAttribute('aria-label', label || _('Wi-Fi settings'));
 				} };
 			}
 			var first = credentials(''), extra = credentials('2');
 			// Preserve valid drafts across inventory changes. Require fresh consent.
 			var draft = content.querySelector('#em-setup[data-edited]');
-			[ role, ...links, port, radio, second, mode, first.ssid, first.key, extra.ssid, extra.key, roaming ].forEach(function(field) {
+			[ controller, agentRole, ...links, port, radio, second, mode, first.ssid, first.key, extra.ssid, extra.key, roaming ].forEach(function(field) {
 				if (!draft) return;
 				var old = content.querySelector('#' + field.id);
 				if (!old) return;
@@ -349,26 +436,55 @@ return view.extend({
 					field.value = old.value;
 			});
 			var enable, issue, next = hint(''), prepare = preparation(info), guide = hint(''), advice = hint(''), summary = E('div', { id: 'em-summary' });
-			var support = E('div', { 'class': 'em-support' }, [ E('strong', {}, _('Ethernet and wireless')), hint(_('Create the network here, then choose the connection on the additional router.')) ]);
+			var support = hint(_('Ethernet and wireless are supported. Choose the connection mode on the additional router.'));
+			support.classList.add('em-support');
 			next.id = 'em-next';
 			next.setAttribute('aria-live', 'polite');
 			guide.id = 'em-guide';
 			var ethernet = row(_('Uplink port'), port);
 			var protect = button('protect', _('Enable loop protection'), 'cbi-button-action', function() {
-				dialog(_('Enable loop protection'), [ hint(_('Enable STP on br-lan so the router can block network loops. The LAN may briefly disconnect.')),
-					hint(_('Use checked apply. This setting stays on after EasyMesh is disabled.')) ],
+				dialog(_('Enable loop protection'), [ hint(_('Enable STP on br-lan to reduce the risk of loops. LAN access may briefly drop.')),
+					hint(_('If prompted, select “Apply checked”. STP stays enabled when you disable EasyMesh.')) ],
 					'protect-apply', _('Continue'), function() { prepareAgent(null, null, info.stpSection); });
 			});
-			var replace = row(_('Allow EasyMesh to manage these networks (required)'), take, _('Disabling EasyMesh restores the original Wi-Fi settings.'));
-			var advanced = E('details', { id: 'em-advanced' }, [ E('summary', {}, _('Bands and roaming')), E('div', { 'class': 'em-stack' }, [
-				row(_('Primary radio'), radio, _('Use the same primary band as the main router for wireless backhaul.')),
-				row(_('Additional radio'), second),
+			var replace = row(_('Allow EasyMesh to manage these networks (required)'), take, _('Disabling EasyMesh restores the previous Wi-Fi settings.'));
+			var bands = E('fieldset', { id: 'em-bands', 'class': 'em-links' }, [ E('legend', {}, _('Wi-Fi bands')) ]);
+			var checks = new Map();
+			for (let r of choices) {
+				if (checks.has(r.band)) continue;
+				var check = E('input', { type: 'checkbox', id: 'em-band-' + r.band });
+				checks.set(r.band, check);
+				bands.appendChild(E('label', { 'for': check.id }, [ check, text(band(r)) ]));
+				check.addEventListener('change', function(event) {
+					if (event.target.checked) {
+						var candidate = choices.find(c => c.band === r.band && c.reusable) || r;
+						second.value = candidate.id;
+					} else if (second.value) {
+						if (selected(radio).band === r.band) {
+							radio.value = second.value;
+							if (mode.value === 'split') {
+								first.ssid.value = extra.ssid.value;
+								first.key.value = extra.key.value;
+							}
+						}
+						second.value = '';
+					}
+					update(event);
+				});
+			}
+			var modeRow = row(_('Name and password'), mode);
+			var primaryRow = row(_('Primary band'), radio, _('Use the same primary band as the main router for wireless backhaul.'));
+			var extraRow = row(_('Additional band'), second);
+			var multiple = choices.length > checks.size;
+			var advanced = E('details', { id: 'em-advanced' }, [ E('summary', {}, _('Advanced settings')), E('div', { 'class': 'em-stack' }, [
+				E('div', { 'class': 'em-pair' }, [ primaryRow, extraRow ]),
 				row(_('Roaming assistance'), roaming, _('Enable 802.11k/v and prplMesh steering. Leave off when using another steering service.')), availability ]) ]);
 			advanced.open = !!content.querySelector('#em-advanced[open]');
 			var previous = radio.value;
+			function currentName(r) { return _('Current: %s').format(r.aps[0]?.ssid || _('Not configured')); }
 			function selected(field) { return choices.find(function(r) { return r.id === field.value; }); }
 			function update(event) {
-				var agent = role.value === 'agent', modeLink = policy(), wired = agent && modeLink !== 'wireless';
+				var agent = agentRole.checked, modeLink = policy(), wired = agent && modeLink !== 'wireless';
 				var backup = agent && modeLink === 'auto', follow = agent && modeLink !== 'wired';
 				var preparing = agent && !!info.prepare;
 				prepare.hidden = !preparing;
@@ -386,7 +502,7 @@ return view.extend({
 				protection.hidden = !needsProtection;
 				settings.hidden = footer.hidden = preparing || needsProtection;
 				support.hidden = agent || info.blocked || !info.bridge;
-				context.textContent = preparing ? _('Prepare agent') : needsProtection ? _('Loop protection') : _('Wi-Fi settings');
+				context.textContent = preparing ? _('Prepare additional router') : needsProtection ? _('Loop protection') : _('Wi-Fi settings');
 				guide.hidden = !agent || preparing || info.blocked || !info.bridge || agent && info.dhcp;
 				backhaul.hidden = !agent || preparing;
 				ethernet.hidden = !wired || info.ports.length < 2 || preparing || needsProtection;
@@ -394,46 +510,71 @@ return view.extend({
 				Array.from(second.options).forEach(function(o, i) { o.disabled = i > 0 && choices[i-1].band === main.band; });
 				if (second.selectedOptions[0] && second.selectedOptions[0].disabled) second.value = '';
 				var aux = selected(second), radios = aux ? [ main, aux ] : [ main ];
+				for (var [ name, field ] of checks) {
+					field.checked = main.band === name || aux?.band === name;
+					field.disabled = field.checked && !aux;
+				}
 				mode.options[0].disabled = !radios.every(function(r) { return r.reusable; });
 				mode.options[1].disabled = !aux || !main.reusable;
-				mode.options[3].disabled = !aux;
-				if (mode.selectedOptions[0].disabled) mode.value = mode.options[0].disabled ? 'manual' : 'reuse';
+				mode.options[3].disabled = mode.options[3].hidden = !aux;
+				mode.options[1].hidden = !aux;
+				var manual = aux ? _('Use the same name and password') : _('Enter a new name and password');
+				if (mode.options[2].textContent !== manual) mode.options[2].textContent = manual;
+				modeRow.hidden = !aux && !main.reusable;
+				primaryRow.hidden = !aux && !multiple;
+				extraRow.hidden = !multiple || !aux;
+				if (mode.selectedOptions[0].disabled) mode.value = mode.value === 'split' || mode.options[0].disabled ? 'manual' : 'reuse';
 				var split = mode.value === 'split', reuse = mode.value === 'reuse', unify = mode.value === 'unify';
-				first.show(!reuse && !unify, split ? band(main) : '');
-				extra.show(split, split ? band(aux) : '');
+				first.show(!reuse && !unify, split && main);
+				extra.show(split, split && aux);
+				inputs.hidden = reuse || unify;
 				if (guide.hidden) guide.textContent = '';
-				else if (follow && main.restricted) guide.textContent = _('Open Bands and roaming to change the primary band.');
-				else if (backup && !info.stp) guide.hidden = true;
-				else if (backup) guide.textContent = _('Connect LAN to LAN. If Ethernet drops, try Wi-Fi on %s. The channel follows the main router.').format(band(main));
+				else if (follow && main.restricted) {
+					guide.hidden = primaryRow.hidden;
+					guide.textContent = _('Open Advanced settings to change the primary band.');
+				} else if (backup && !info.stp) guide.hidden = true;
+				else if (backup) guide.textContent = _('Connect the LAN ports with one cable. If Ethernet fails, the router will try %s Wi-Fi.').format(band(main));
 				else if (wired) guide.textContent = _('Connect the LAN ports of the two routers with one cable.');
-				else guide.textContent = _('Disconnect the cable between routers. Use the main router’s %s Wi-Fi. The channel follows automatically.').format(band(main));
-				var items = radios.map(function(r) { return [ band(r), r.aps.length ? r.aps[0].ssid : _('New Wi-Fi') ]; });
-				summary.replaceChildren(rows(items));
-				if (reuse) summary.appendChild(hint(agent ? _('Check that the Wi-Fi names and passwords match the main router.') : _('No need to re-enter passwords.')));
+				else guide.textContent = _('Disconnect the cable between routers. Use the main router’s %s Wi-Fi.').format(band(main));
 				replace.hidden = !radios.some(function(r) { return r.aps.length; });
+				summary.hidden = split || replace.hidden;
+				summary.replaceChildren();
+				if (!summary.hidden) {
+					for (var r of radios)
+						summary.appendChild(E('div', { 'class': 'em-band' }, [ E('strong', {}, text(band(r))),
+							E('small', { 'class': 'em-current' }, text(currentName(r))) ]));
+					if (reuse) summary.appendChild(hint(agent ? _('Check that the name and password for each band match the main router’s settings.') : _('No need to re-enter passwords.')));
+				}
 				if (!event || event.target !== take) take.checked = false;
 				enable = radios.some(function(r) { return r.disabled; });
-				replace.firstChild.lastChild.textContent = enable ? _('Enable and secure the selected Wi-Fi networks (required)') : _('Allow EasyMesh to manage these networks (required)');
+				replace.firstChild.lastChild.textContent = enable ? _('Enable the selected radios and let EasyMesh manage their Wi-Fi settings (required)') : _('Allow EasyMesh to manage these networks (required)');
 				advice.hidden = replace.hidden || reuse;
-				advice.className = 'alert-message warning';
+				advice.className = unify ? 'alert-message warning' : 'cbi-section-descr';
 				advice.textContent = advice.hidden ? '' : unify ?
-					_('Both bands will use the name and password of %s.').format(main.aps[0].ssid) : _('The settings you enter will replace the selected Wi-Fi networks.');
+					_('Both bands will use the name and password of “%s”.').format(main.aps[0].ssid) : _('The new names and passwords will replace the current ones on the selected bands.');
 				issue = info.blocked ? 'conflict' : !info.bridge ? 'bridge' : agent && info.dhcp ? 'dhcp' :
 					follow && main.restricted ? 'restricted' : backup && !info.stp ? 'stp' : wired && !port.value ? 'port' : '';
 				if (event) notice.replaceChildren();
 				validate();
 			}
-			function validate() {
-				var reason = errors[issue];
+			function validate(event) {
+				var reason = errors[issue], incomplete = false, nameInvalid = false, keyInvalid = false;
 				for (var entry of [ first, extra ]) {
-					if (reason || entry.box.hidden) continue;
+					if (entry.box.hidden) continue;
 					var name = entry.ssid.value, key = entry.key.value;
-					if (!name.trim() || !key) reason = _('Enter the Wi-Fi name and password.');
-					else if (new Blob([ name ]).size > 32 || /[\x00-\x1f\x7f"\\]/.test(name) ||
-						!/^[ -~]{8,63}$/.test(key) || /["\\]/.test(key)) reason = errors.credentials;
+					var badName = name && (!name.trim() || new Blob([ name ]).size > 32 || /[\x00-\x1f\x7f"\\]/.test(name));
+					var badKey = key && (!/^[ -~]{8,63}$/.test(key) || /["\\]/.test(key));
+					var duplicate = entry === extra && name && name === first.ssid.value;
+					entry.nameError(badName ? _('Use 1–32 bytes. The name cannot be blank or contain control characters, double quotes or backslashes.') : duplicate ? errors.duplicate : '');
+					entry.keyError(badKey ? _('Use 8–63 printable ASCII characters without double quotes or backslashes.') : '');
+					if (badKey) keyInvalid = true;
+					if (badName || duplicate) nameInvalid = true;
+					if (!name || !key) incomplete = true;
 				}
-				if (!reason && !extra.box.hidden && first.ssid.value === extra.ssid.value) reason = errors.duplicate;
-				preview.disabled = !!reason || !replace.hidden && !take.checked;
+				if (incomplete && !reason && !nameInvalid && !keyInvalid && (event || edits || agentRole.checked || draft))
+					reason = _('Enter the Wi-Fi name and password.');
+				keyHelp.hidden = keyInvalid;
+				preview.disabled = incomplete || nameInvalid || keyInvalid || !!reason || !replace.hidden && !take.checked;
 				if (next.textContent !== (reason || '')) next.textContent = reason || '';
 				next.hidden = !reason;
 			}
@@ -446,8 +587,8 @@ return view.extend({
 			var preview = button('preview', _('Review changes'), 'cbi-button-positive', function() {
 				var stamp = edits, reviewed = inventory([ selected(radio), selected(second) ].filter(Boolean));
 				var unify = mode.value === 'unify', reuse = mode.value === 'reuse' || unify, split = mode.value === 'split';
-				var link = policy(), uplink = role.value === 'agent' && link !== 'wireless' ? port.value : '';
-				var args = [ role.value, link, uplink, radio.value, second.value, reuse ? '' : first.ssid.value,
+				var link = policy(), uplink = agentRole.checked && link !== 'wireless' ? port.value : '';
+				var args = [ agentRole.checked ? agentRole.value : controller.value, link, uplink, radio.value, second.value, reuse ? '' : first.ssid.value,
 					reuse ? '' : first.key.value, roaming.checked, take.checked, reuse, unify, split,
 					split ? extra.ssid.value : '', split ? extra.key.value : '', enable ];
 				perform('preview', args, function(v) {
@@ -457,7 +598,7 @@ return view.extend({
 						validate();
 						return message(errors.changed);
 					}
-					dialog(_('Review changes'), [ network(v.plan), hint(_('Wi-Fi will restart. Reconnect and confirm within 180 seconds or the original settings will be restored.')) ],
+					dialog(_('Review changes'), [ network(v.plan), hint(_('Wi-Fi will restart. Reconnect and confirm within 180 seconds. Otherwise, EasyMesh will attempt to restore the previous settings.')) ],
 						'apply', _('Apply and test'), function() {
 							if (stamp !== edits) return message(errors.changed);
 							first.key.value = extra.key.value = '';
@@ -467,23 +608,25 @@ return view.extend({
 						});
 				});
 			});
-			[ role, ...links, radio, second, port, mode, take, roaming ].forEach(function(el) { el.addEventListener('change', update); });
+			[ controller, agentRole, ...links, radio, second, port, mode, take, roaming ].forEach(function(el) { el.addEventListener('change', update); });
 			var portSummary = rows([ [ _('Uplink port'), info.ports[0] ] ]);
 			var protection = E('div', { 'class': 'em-stack' }, [
-				hint(_('Enable loop protection before using Wi-Fi as a backup. Keep your computer connected by cable.')),
+				hint(_('Enable loop protection for wireless backup. Keep your computer connected by cable.')),
 				E('div', {}, [ protect ]) ]);
-			var settings = E('div', { 'class': 'em-stack' }, [ row(_('Network names and passwords'), mode),
-				summary, advice, first.box, extra.box, advanced ]);
+			var inputGrid = E('div', { 'class': 'em-pair' }, [ first.box, extra.box ]);
+			var keyHelp = E('small', { id: 'em-key-help' }, _('WPA2-Personal · 8–63 printable ASCII characters.'));
+			var inputs = E('div', { 'class': 'em-stack' }, [ inputGrid, keyHelp ]);
+			var settings = E('div', { 'class': 'em-stack' }, [
+				E('div', { 'class': 'em-pair' }, [ bands, modeRow ]), summary,
+				advice, inputs, advanced ]);
 			var footer = E('div', { 'class': 'em-footer' }, [ E('div', {}, [ replace, next ]), preview ]);
-			first.box.addEventListener('input', validate);
-			extra.box.addEventListener('input', validate);
+			inputGrid.addEventListener('input', validate);
 			var context = E('h3');
-			var columns = E('div', { 'class': 'em-columns' }, [
+			var setupBox = E('div', { 'class': 'cbi-section' }, [
 				E('div', { 'class': 'em-pane' }, [ E('h3', {}, _('Network setup')),
-					E('div', { 'class': 'em-stack' }, [ row(_('This device'), role), support, backhaul, ethernet, portSummary, guide ]) ]),
-				E('div', { 'class': 'em-pane' }, [ context, prepare, protection, settings ])
-			]);
-			var setupBox = E('div', { 'class': 'cbi-section' }, [ columns, footer ]);
+					E('div', { 'class': 'em-stack' }, [ role, support,
+						E('div', { 'class': 'em-pair' }, [ backhaul, ethernet, portSummary ]), guide ]) ]),
+				E('div', { 'class': 'em-pane' }, [ context, prepare, protection, settings ]), footer ]);
 			update();
 			setupBox.id = 'em-setup';
 			function edited() { edits++; setupBox.dataset.edited = '1'; }
@@ -492,89 +635,155 @@ return view.extend({
 			setupBox.addEventListener('change', edited, true);
 			return [ setupBox ];
 		}
-		function signal(state) {
-			return state.associated && state.signal != null ? state.signal + ' dBm' : '—';
+		function signal(el, state) {
+			var dbm = state.associated ? state.signal : null;
+			el.textContent = dbm == null ? '—' : dbm + ' dBm';
+			// Bars are an approximate RSSI guide, not a link quality test.
+			if (dbm == null || dbm >= 0) delete el.dataset.bars;
+			else el.dataset.bars = dbm >= -55 ? 4 : dbm >= -67 ? 3 : dbm >= -75 ? 2 : 1;
 		}
 		function dashboard(info, writableNow) {
 			var transaction = [ info.transaction || '' ];
 			var p = info.plan, s = info.state, owner = p.role === 'controller';
 			var ready = s.ready && !info.blocked, wireless = s.link === 'wireless';
 			var live = s.link === 'wired' ? _('Ethernet') : wireless ? _('Wireless') : _('Unknown');
-			var cards = facts([ [ _('Status'), ready ? _('Link checks passed') : _('Waiting for the network') ],
+			var expired = info.pending && info.remaining < 1;
+			var stateLabel = info.blocked ? _('Check settings') : ready ? _('Link checks passed') : _('Setting up the connection');
+			if (expired) stateLabel = info.blocked ? _('Check recovery') : _('Recovery pending');
+			var cards = facts([ [ _('Status'), stateLabel ],
 				[ _('Device role'), roleName(p) ],
 				owner ? [ _('Backhaul'), _('Ethernet and wireless') ] : [ _('Active uplink'), live ],
-				owner ? [ _('AP configuration'), s.configured && s.ap ? _('Ready') : _('Waiting') ] :
-				wireless ? [ _('Signal'), signal(s) ] :
+				owner ? [ _('Access point'), s.configured && s.ap ? _('Ready') : _('Waiting') ] :
+				wireless ? [ _('Signal'), null ] :
 				[ _('Uplink port'), s.link === 'wired' ? p.port : null ] ]);
 			cards.id = 'em-overview';
-			if (wireless && !owner) cards.lastChild.lastChild.id = 'em-signal';
-			cards.classList.toggle('em-ready', !!ready);
+			if (wireless && !owner) {
+				cards.lastChild.lastChild.id = 'em-signal';
+				signal(cards.lastChild.lastChild, s);
+			}
+			cards.classList.toggle('em-ready', ready && !expired);
+			cards.classList.toggle('em-blocked', !!info.blocked);
 			cards.firstChild.setAttribute('role', 'status');
 			var actions = E('div', { 'class': 'em-actions' });
-			var details = [ [ _('Controller'), s.controller ? s.peer : _('Not connected') ], [ _('Primary radio'), band(p.selected[0]) ] ];
+			var details = [ [ _('Controller'), s.controller ? s.peer : _('Not connected') ], [ _('Primary band'), band(p.selected[0]) ] ];
 			if (!owner) {
-				details.push([ _('Backhaul policy'), policies[p.policy] ], [ _('AP configuration'), s.configured && s.ap ? _('Ready') : _('Waiting') ],
+				details.push([ _('Connection mode'), policies[p.policy] ], [ _('Access point'), s.configured && s.ap ? _('Ready') : _('Waiting') ],
 					[ _('Bridge port'), s.bridged ? s.iface : _('Not attached') ]);
+				if (s.bridged && s.passing === false) details.push([ _('Bridge forwarding'), _('Waiting') ]);
 				if (p.station && s.link === 'wireless') details.push([ _('Wireless association'), s.associated ? _('Connected') : _('Not connected') ],
-					[ _('Frequency'), s.frequency ? s.frequency + ' MHz' : null ], [ _('Four-address mode'), s.four ? _('Enabled') : _('Not confirmed') ]);
+					[ _('Link frequency'), s.frequency ? s.frequency + ' MHz' : null ], [ _('Four-address mode'), s.four ? _('Enabled') : _('Not confirmed') ]);
 			}
 			var connection = E('details', { id: 'em-connection' }, [ E('summary', {}, _('Connection details')), facts(details) ]);
 			connection.open = !!content.querySelector('#em-connection[open]');
-			var parts = [ cards, rows(networkNames(p)) ];
-			if (!owner && s.bridged && s.passing === false && !info.blocked)
-				parts.push(hint(_('Waiting for the bridge port to start forwarding. If this persists, check for an extra cable.')));
-			if (!info.pending && s.ready && !info.blocked && owner)
-				parts.push(hint(_('To add a router, open EasyMesh on it and select Additional router.')));
+			var parts = [ cards ], waiting;
+			if (info.blocked) waiting = info.issue === 'changed' ?
+				_('Configuration changed outside EasyMesh. Review the changes before restoring.') : errors[info.issue] || errors.changed;
+			else if (!ready) {
+				if (!owner && s.link === 'wired' && s.bridged && s.passing === false)
+					waiting = _('If the connection stalls, check that only one cable links the routers.');
+				else if (wireless && !owner && !s.associated) waiting = _('Check that both routers use the same Wi-Fi name and password on the primary band.');
+				else if (wireless && !owner && (!s.four || !s.passing)) waiting = _('Wi-Fi connected. Waiting for the wireless bridge to be ready.');
+				else if (!s.controller && !owner) waiting = _('Waiting for the main router.');
+				else if (!s.ap || !s.configured) waiting = _('Waiting for Wi-Fi to start.');
+				else if (!owner) waiting = _('Check the uplink to the main router.');
+				else waiting = _('Setting up the connection');
+			}
 			if (info.pending) {
-				var countdown = E('strong', {}, text(timeLeft(info)));
-				countdown.id = 'em-countdown';
-				parts.push(countdown, hint(_('Test Wi-Fi on your phone and open the management page before keeping settings.')));
-				if (writableNow) {
-					var confirm = button('confirm', _('Keep settings'), 'cbi-button-positive', function() { perform('confirm', transaction); });
-					confirm.disabled = !s.ready || info.blocked || info.remaining < 1;
-					actions.appendChild(confirm);
-					actions.appendChild(button('rollback', _('Undo changes'), 'cbi-button-neutral', function() { perform('rollback', transaction); }));
+				var countdown = E('strong', { id: 'em-countdown' }, text(timeLeft(info)));
+				var trial = E('div', { id: 'em-trial' }, [ countdown ]);
+				if (expired) {
+					trial.appendChild(hint(info.blocked ? waiting : _('Refresh the status to check whether the previous settings were restored.')));
+					actions.appendChild(button('refresh', _('Refresh status'), 'cbi-button-action', refresh));
+				} else {
+					trial.appendChild(E('progress', { max: 180, value: String(info.remaining), 'aria-labelledby': countdown.id }));
+					if (waiting) trial.appendChild(hint(waiting));
+					else if (writableNow) trial.appendChild(hint(_('Connect to Wi-Fi and check that you can open the main router’s management page.')));
+					if (writableNow) {
+						var confirm = button('confirm', _('Keep settings'), 'cbi-button-positive', function() { perform('confirm', transaction); });
+						confirm.disabled = !ready;
+						actions.appendChild(confirm);
+					}
 				}
-			} else if (writableNow) {
-				if (owner && s.ready && !info.blocked) actions.appendChild(button('pair', _('Start WPS'), 'cbi-button-action', function() {
-					dialog(_('Pair a device'), [ hint(_('Start WPS on the primary radio only when your device is nearby. Other devices within range may join.')) ],
-						'pair-now', _('Start WPS'), function() { perform('pair', transaction, function() { message(_('WPS started. Check the joining device for progress.')); }); });
-				}));
-				actions.appendChild(button('disable', _('Disable and restore'), 'cbi-button-reset', function() {
-					dialog(_('Restore original settings'), [ hint(_('The mesh will stop and Wi-Fi will restart with the original settings.')) ],
-						'stop', _('Disable and restore'), function() { perform('disable', transaction); });
+				if (writableNow)
+					actions.appendChild(button('rollback', _('Undo changes'), 'cbi-button-neutral', function() { perform('rollback', transaction); }));
+				if (actions.childNodes.length) trial.appendChild(actions);
+				parts.push(trial);
+			} else {
+				if (waiting) parts.push(hint(waiting));
+				else if (owner && writableNow) parts.push(hint(_('On the router you want to add, open EasyMesh and select “Additional router”.')));
+				if (owner && ready && writableNow) actions.appendChild(button('pair', _('Start WPS'), 'cbi-button-action', function() {
+					dialog(_('Pair a device'), [ hint(_('WPS opens a pairing window on the primary band. Nearby devices may also join.')) ],
+						'pair-now', _('Start WPS'), function() { perform('pair', transaction, function() { message(_('WPS started. Check the device for pairing progress.')); }); });
 				}));
 			}
-			if (info.blocked) parts.push(hint(errors[info.issue] || errors.changed));
-			parts.push(connection, actions);
+			parts.push(rows(networkNames(p)), connection);
+			if (!info.pending && actions.childNodes.length) parts.push(actions);
 			var result = [ section(info.pending ? _('Verify your connection') : _('Network overview'), parts) ];
 			if (owner && info.active) {
-				var nodes = E('div', { 'aria-live': 'polite' });
-				var query = button('nodes', _('Refresh devices'), 'cbi-button-action', function() {
+				var nodes = E('div', { 'class': 'em-devices', 'aria-live': 'polite' });
+				var count = E('span', { id: 'em-count', 'aria-live': 'polite' });
+				var query = button('nodes', _('Refresh'), 'cbi-button-action', function() {
 					query.disabled = true;
 					api.topology().then(function(v) {
 						if (!nodes.isConnected) return;
-						if (!v.ok) { nodes.replaceChildren(hint(errors.unavailable)); return; }
-						nodes.replaceChildren();
-						v.nodes.forEach(function(n) {
-							nodes.appendChild(E('div', { 'class': 'em-device' }, [ facts([
-								[ n.kind === 'GW' ? _('Controller') : n.kind === 'IRE' ? _('Agent') : _('Client'), n.mac ],
-								[ _('IP address'), n.ip ], [ _('Parent bridge'), n.parent ], [ _('Status'), n.connected ? _('Connected') : _('Not connected') ] ]) ]));
-						});
-					}).catch(function() { nodes.replaceChildren(hint(errors.unavailable)); }).finally(function() { query.disabled = false; });
+						if (!v.ok || !v.nodes?.length) throw new Error();
+						var children = new Map(), shown = new Set(), list = document.createDocumentFragment();
+						for (var n of v.nodes) {
+							if (!n.connected || n.kind === 'GW' || !n.parent) continue;
+							var key = n.parent.toLowerCase();
+							if (!children.has(key)) children.set(key, []);
+							children.get(key).push(n);
+						}
+						function add(n, depth) {
+							if (shown.has(n)) return;
+							shown.add(n);
+							var kind = n.kind === 'GW' ? _('Controller') : n.kind === 'IRE' ? _('Agent') : _('Client');
+							var item = E('details', { 'class': depth ? 'em-device em-path' : 'em-device' }, [
+								E('summary', {}, [ E('strong', {}, text(kind)), E('span', {}, text(n.ip)),
+									E('small', { 'class': n.connected ? 'em-online' : '' }, text(n.connected ? _('Connected') : _('Not connected'))) ]),
+								rows([ [ _('MAC address'), n.mac ], [ _('Parent bridge'), n.parent ] ])
+							]);
+							if (depth) item.style.setProperty('--em-indent', Math.min(depth, 3) * 16 + 'px');
+							list.appendChild(item);
+							if (n.connected && n.kind !== 'Client')
+								for (var child of children.get(n.mac.toLowerCase()) || []) add(child, depth + 1);
+						}
+						for (var n of v.nodes) if (n.kind === 'GW') add(n, 0);
+						// Show nodes with no verified path to the gateway at the top level.
+						children.clear();
+						for (var n of v.nodes) add(n, 0);
+						nodes.replaceChildren(list);
+						count.textContent = ' (' + v.nodes.length + ')';
+					}).catch(function() {
+						count.textContent = '';
+						nodes.replaceChildren(hint(errors.unavailable));
+					}).finally(function() { query.disabled = false; });
 				});
-				result.push(section(_('Network devices'), [ hint(_('Request the latest node and client list from the controller.')), query, nodes ]));
+				nodes.appendChild(hint(_('Select “Refresh” to list routers and clients.')));
+				var devices = section(_('Network devices'), [ nodes ]);
+				var heading = devices.firstChild;
+				heading.appendChild(count);
+				devices.prepend(E('div', { 'class': 'em-heading' }, [ heading, query ]));
+				result.push(devices);
+			}
+			if (!info.pending && writableNow) {
+				var disable = button('disable', _('Disable and restore'), 'cbi-button-reset', function() {
+					dialog(_('Restore previous settings'), [ hint(_('EasyMesh will stop and Wi-Fi will restart. Only Wi-Fi and prplMesh settings will be restored. The management address, DHCP and STP will not change.')) ],
+						'stop', _('Disable and restore'), function() { perform('disable', transaction); });
+				});
+				result.push(E('div', { 'class': 'cbi-section em-manage' }, [
+					E('strong', {}, text(_('Manage EasyMesh'))), disable ]));
 			}
 			return result;
 		}
 		function timeLeft(info) {
-			return _('Automatic restore in %d seconds').format(info.remaining);
+			return info.remaining > 0 ? _('%d seconds left to confirm').format(info.remaining) : _('Confirmation period ended');
 		}
 		function draw(info) {
 			var allowed = !!L.hasViewPermission();
 			if (!info) {
 				stale = true; fingerprint = '';
-				message(_('Unable to reach EasyMesh. Reconnect to the router and refresh.'));
+				message(_('EasyMesh is unreachable. Reconnect to the router and refresh.'));
 				if (!model || model.plan || !allowed) content.replaceChildren(button('retry', _('Retry'), 'cbi-button-action', refresh));
 				return;
 			}
@@ -584,11 +793,13 @@ return view.extend({
 			var hash = JSON.stringify([ allowed, info.plan ? { ...info, remaining: info.remaining > 0,
 				state: { ...info.state, signal: null } } : info ]);
 			if (fingerprint === hash) {
-				if (info.pending && info.plan && model.remaining !== info.remaining)
+				if (info.pending && info.plan && info.remaining > 0 && model.remaining !== info.remaining) {
 					content.querySelector('#em-countdown').textContent = timeLeft(info);
+					content.querySelector('#em-trial progress').value = info.remaining;
+				}
 				if (info.plan && info.state.signal !== model.state.signal) {
 					var value = content.querySelector('#em-signal');
-					if (value) value.textContent = signal(info.state);
+					if (value) signal(value, info.state);
 				}
 				model = info;
 				return;
