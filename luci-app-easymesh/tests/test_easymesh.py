@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Execute the shipped RPC with real libuci and private configuration files."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -61,12 +62,64 @@ config wifi-iface visitor
             if not result['ok']:
                 return result
             args['revision'] = result.get('revision', '')
+        if method in ('confirm', 'rollback', 'disable', 'pair') and 'transaction' not in args:
+            name = 'pending' if method in ('confirm', 'rollback') else 'active'
+            journal = self.root / 'etc/easymesh' / name
+            if journal.exists():
+                args['transaction'] = json.loads(journal.read_text()).get('transaction', '')
         result = subprocess.run(['ucode', str(self.program), 'call', method],
                                 input=json.dumps(args), text=True, capture_output=True, timeout=5, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(PASSWORD, result.stdout + result.stderr)
         if result.stderr: self.fail(result.stderr)
         return json.loads(result.stdout)
+
+    def test_channel_follows_only_on_wireless_uplink(self):
+        args, text = self.homes()
+        text = text.replace('band 5g','band 5g\n option channel 36').replace('band 2g','band 2g\n option channel 11')
+        self.wifi.write_text(text)
+        for role, policy in [('agent','wireless'),('agent','auto'),('agent','wired'),('controller','auto')]:
+            params = dict(args, role=role, policy=policy)
+            result = self.rpc('preview', **params)
+            self.assertTrue(result['ok'], result)
+            follow = role == 'agent' and policy != 'wired'
+            self.assertEqual(result['plan'].get('follow'), follow)
+            self.assertEqual(self.wifi.read_text(),text)
+            self.assertTrue(self.rpc('apply', **params)['ok'])
+            applied = self.wifi.read_text()
+            self.assertIn("option channel '11'",applied)
+            self.assertIn("option channel 'auto'" if follow else "option channel '36'",applied)
+            self.assertTrue(self.rpc('rollback')['ok'])
+            self.assertEqual(self.wifi.read_text(),text)
+        limited = text.replace('band 5g', 'band 5g\n list scan_list 5180')
+        self.wifi.write_text(limited)
+        self.assertEqual(self.rpc('preview', **dict(args,role='agent',policy='wireless')).get('error'),'restricted')
+        self.assertTrue(self.rpc('preview', **dict(args,role='agent',policy='wired'))['ok'])
+        self.assertEqual(self.wifi.read_text(),limited)
+
+    def test_protection_offer(self):
+        net = self.root / 'etc/config/network'
+        state = self.root / 'sys/class/net/br-lan/bridge/stp_state'
+        state.write_text('0\n')
+        base = net.read_text()
+        bridge = "config device\n option name br-lan\n option type bridge\n list ports lan1\n"
+        for name in ['', 'lan_dev']:
+            text = base + bridge.replace('config device', 'config device '+name)
+            net.write_text(text)
+            data = self.rpc('status')
+            self.assertTrue(data.get('stpSection'), data)
+            if name: self.assertEqual(data['stpSection'],name)
+            self.assertEqual(self.rpc('preview',**self.args)['error'],'stp')
+            self.assertEqual(net.read_text(),text)
+        for extra in ['',bridge+bridge,bridge+' option stp 1\n',bridge+' option vlan_filtering 1\n',
+                      bridge+'config bridge-vlan\n option device br-lan\n',bridge.replace('type bridge','type 8021q')]:
+            net.write_text(base + extra)
+            self.assertFalse(self.rpc('status').get('stpSection'),extra)
+        net.write_text(base+bridge)
+        state.unlink()
+        self.assertFalse(self.rpc('status').get('stpSection'))
+        state.write_text('1\n')
+        self.assertFalse(self.rpc('status').get('stpSection'))
 
     def test_roles_and_undo(self):
         for role, policy in [('controller', 'auto'), ('agent', 'wired'),
@@ -97,6 +150,48 @@ config wifi-iface visitor
         self.wifi.write_text(self.wifi.read_text().replace('Home', 'Edited'))
         self.assertFalse(self.rpc('rollback')['ok'])
         self.assertIn('Edited', self.wifi.read_text())
+
+    def test_stale_browser_action(self):
+        self.assertTrue(self.rpc('apply', **self.args)['ok'])
+        old = self.rpc('status').get('transaction', '')
+        self.assertTrue(self.rpc('rollback')['ok'])
+        self.assertTrue(self.rpc('apply', **self.args)['ok'])
+        for action in ['rollback', 'confirm']:
+            self.assertEqual(self.rpc(action, transaction=old).get('error'), 'changed')
+        current = self.rpc('status')['transaction']
+        self.assertTrue(current and current != old)
+        self.assertEqual(self.rpc('rollback', transaction='').get('error'), 'changed')
+        pending = self.root / 'etc/easymesh/pending'
+        pending.rename(pending.with_name('active'))
+        for action in ['pair', 'disable']:
+            self.assertEqual(self.rpc(action, transaction=old).get('error'), 'changed')
+        self.assertTrue(self.rpc('disable', transaction=current)['ok'])
+        self.assertEqual(self.wifi.read_text(), self.orig)
+
+    def test_legacy_restore(self):
+        self.assertTrue(self.rpc('apply', **self.args)['ok'])
+        journal = self.root / 'etc/easymesh/pending'
+        saved = json.loads(journal.read_text())
+        saved.pop('transaction', None)
+        journal.write_text(json.dumps(saved))
+        self.assertTrue(self.rpc('rollback', transaction='')['ok'])
+        self.assertEqual(self.wifi.read_text(), self.orig)
+
+    def test_recovery_lock_contention(self):
+        with (self.root / 'var/run/easymesh.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(self.rpc('preview', **self.args).get('error'), 'busy')
+            result = subprocess.run(['ucode', str(self.program), 'tick'], timeout=3)
+            self.assertEqual(result.returncode, 1)
+
+    def test_active_controller_skips_unused_inventory(self):
+        self.assertTrue(self.rpc('apply', **dict(self.args, role='controller'))['ok'])
+        self.program.write_text(self.program.read_text().replace(
+            "fs.lsdir(sys + 'br-lan/brif')", "die('unexpected port scan')"))
+        status = self.rpc('status')
+        self.assertTrue(status['ok'], status)
+        self.assertEqual(status['ports'], [])
+        self.assertTrue(status['bridge'])
 
     def test_deadline_and_reboot(self):
         for reason in ['until', 'boot']:
@@ -146,14 +241,20 @@ config wifi-iface visitor
         (self.root / 'proc/123/exe').symlink_to('/usr/libexec/prplmesh/bin/beerocks_agent')
         for name in ['wlan0', 'wlan0-sta']:
             (self.root / ('sys/class/net/br-lan/brif/' + name)).mkdir()
+            (self.root / ('sys/class/net/br-lan/brif/' + name + '/state')).write_text('3\n')
         code = self.program.read_text().replace("fs.stat(run + 'hostapd/' + name)?.type == 'socket'", 'true')
         code = code.replace('return null; let p = fs.popen(',
-            r"return 'Connected to xx\nsignal: -55 dBm\n'; let p = fs.popen(")
+            r"return 'Connected to xx\nfreq: 5745\nsignal: -55 dBm\n'; let p = fs.popen(")
         self.program.write_text(code)
         info = self.rpc('status')['state']
+        self.assertEqual(info.get('frequency'),5745)
         self.assertTrue(info['controller'] and info['associated'] and info['bridged'], info)
         self.assertFalse(info['ready'])
         self.program.write_text(code.replace('signal: -55', r'4addr: on\nsignal: -55'))
+        path = self.root / 'sys/class/net/br-lan/brif/wlan0-sta/state'
+        path.write_text('4\n')
+        self.assertEqual(self.rpc('confirm').get('error'),'offline')
+        path.write_text('3\n')
         session = self.root / 'var/run/rpcd/uci-admin'
         session.mkdir(parents=True)
         (session / 'dhcp').touch()
@@ -229,6 +330,187 @@ if (ARGV[2] == 'commit' && !c.commit('dhcp')) exit(2);"""
         self.assertEqual(nodes[1]['parent'], nodes[0]['mac'])
         self.assertNotIn('<tag>', str(nodes))
 
+    def test_prepare_only_simple_secondary(self):
+        lan = self.root / 'etc/config/network'
+        dhcp = self.root / 'etc/config/dhcp'
+        net = ('config interface lan\n option device br-lan\n option proto static\n'
+               ' option ipaddr 192.168.1.1\n option netmask 255.255.255.0\n')
+        pool = 'config dhcp lan\n option interface lan\n option ra server\n option dhcpv6 server\n'
+        lan.write_text(net)
+        dhcp.write_text(pool)
+        self.assertEqual(self.rpc('status').get('prepare'), '192.168.1.1')
+        self.assertEqual(self.rpc('preview', **self.args)['error'], 'dhcp')
+        for bad in [net.replace('static','dhcp'),net.replace('255.255.255.0','255.255.0.0'),
+                    net.replace('192.168.1.1','203.0.113.1'), net+' option gateway 192.168.1.9\n',
+                    net+'config bridge-vlan\n option device br-lan\n']:
+            lan.write_text(bad)
+            self.assertFalse(self.rpc('status').get('prepare'))
+        lan.write_text(net)
+        for bad in [pool.replace('ra server','ra relay'),pool.replace('dhcp lan','dhcp home'),
+                    pool+'config dhcp guest\n option interface lan\n',pool+' option master 1\n']:
+            dhcp.write_text(bad)
+            self.assertFalse(self.rpc('status').get('prepare'))
+        self.assertEqual(lan.read_text(),net)
+        self.assertEqual(dhcp.read_text(),bad)
+        dhcp.write_text(pool.replace('server','disabled') + ' option ignore 1\n option dhcpv4 disabled\n option ndp disabled\n')
+        self.assertTrue(self.rpc('status').get('prepared'))
+
+    def test_skip_guidance_for_filtered_bridge(self):
+        (self.root / 'etc/config/dhcp').write_text('config dhcp lan\n option interface lan\n')
+        lan = self.root / 'etc/config/network'
+        lan.write_text(lan.read_text() + ' option proto static\n option ipaddr 192.168.1.1/24\n'
+                       'config device\n option type bridge\n option name br-lan\n option vlan_filtering 1\n')
+        self.assertFalse(self.rpc('status').get('prepare'))
+
+    def test_stock_single_cidr(self):
+        net = self.root / 'etc/config/network'
+        (self.root / 'etc/config/dhcp').write_text('config dhcp lan\n option interface lan\n')
+        prefix = 'config interface lan\n option device br-lan\n option proto static\n'
+        for kind in ['list', 'option']:
+            net.write_text(prefix + f' {kind} ipaddr 192.168.1.1/24\n')
+            self.assertEqual(self.rpc('status').get('prepare'), '192.168.1.1')
+        for item in ['list ipaddr 192.168.1.1/24\n list ipaddr 192.168.3.1/24', 'list ipaddr 192.168.1.1/16',
+                     'option ipaddr 192.168.1.1/24\n option netmask 255.255.0.0']:
+            net.write_text(prefix + ' ' + item + '\n')
+            self.assertFalse(self.rpc('status').get('prepare'))
+
+    def test_setup_reads_wifi_interfaces_once(self):
+        self.homes()
+        self.program.write_text(self.program.read_text().replace("let radios = [], ports = []", "let count = 0, radios = [], ports = []").replace(
+            "c.foreach('wireless', 'wifi-iface', w => {", "c.foreach('wireless', 'wifi-iface', w => { if (++count > 2) die('io');", 1))
+        data = self.rpc('status')
+        self.assertTrue(data['ok'], data)
+        self.assertEqual(len(data['radios']), 2)
+
+    def test_reuse_skips_guest_and_custom(self):
+        args, original = self.homes()
+        for extra in [' option disabled 1', ' option ifname custom0', ' option isolate 1',
+                      ' option macfilter allow', ' option network guest', ' option encryption sae']:
+            self.wifi.write_text(original + extra + '\n')
+            self.assertFalse(self.rpc('status')['radios'][1]['reusable'], extra)
+            self.assertFalse(self.rpc('preview', **args)['ok'], extra)
+
+    def test_immortalwrt_stock(self):
+        text = self.orig.split('config wifi-iface visitor')[0].replace(' option band 5g', ' option band 5g\n option disabled 1')
+        text += 'config wifi-iface default_radio0\n option device radio0\n option mode ap\n option network lan\n option encryption none\n option ssid ImmortalWrt\n'
+        self.wifi.write_text(text)
+        self.assertFalse(self.rpc('preview', **dict(self.args, take=True))['ok'])
+        self.assertTrue(self.rpc('preview', **dict(self.args, take=True, enable=True))['ok'])
+
+    def test_stock_radios_require_consent(self):
+        original = self.orig.split('config wifi-iface visitor')[0].replace(' option band 5g', ' option band 5g\n option disabled 1')
+        original += 'config wifi-iface default_radio0\n option device radio0\n option mode ap\n option network lan\n option encryption none\n option ssid OpenWrt\n'
+        self.wifi.write_text(original)
+        self.assertFalse(self.rpc('preview', **dict(self.args, take=True))['ok'])
+        args = dict(self.args, enable=True, take=True)
+        self.assertTrue(self.rpc('apply', **args)['ok'])
+        self.assertIn("option disabled '0'", self.wifi.read_text())
+        self.assertNotIn("option encryption 'none'", self.wifi.read_text())
+        self.assertTrue(self.rpc('rollback')['ok'])
+        self.assertEqual(self.wifi.read_text(), original)
+        for bad in [original.replace('default_radio0','custom'),original.replace('OpenWrt','MyWiFi'),
+                    original.replace('network lan','network guest'),original+' option isolate 1\n']:
+            self.wifi.write_text(bad)
+            self.assertFalse(self.rpc('preview', **args)['ok'])
+
+    def homes(self, same=False):
+        config = self.orig.split('config wifi-iface visitor')[0]
+        for i, name in enumerate(['Main', 'Main' if same else 'Devices']):
+            key = 'firstKey' if same or not i else 'secondKey'
+            config += (f'config wifi-iface home{i}\n option mode ap\n option network lan\n'
+                       f' option device radio{i}\n option ssid {name}\n option key {key}\n'
+                       ' option encryption psk2+ccmp\n option wmm 1\n')
+        self.wifi.write_text(config)
+        return dict(self.args, role='controller', second='radio1', take=True, reuse=True,
+                    ssid='', key=''), config
+
+    def test_reuse_local_aps(self):
+        args, original = self.homes()
+        status = self.rpc('status')
+        self.assertTrue(all(r.get('reusable') for r in status['radios']))
+        self.assertEqual(self.rpc('preview', **dict(args, take=False)).get('error'), 'take')
+        preview = self.rpc('preview', **args)
+        self.assertTrue(preview['ok'], preview)
+        self.assertEqual(preview['plan']['networks'], ['Main', 'Devices'])
+        self.assertEqual(self.wifi.read_text(), original)
+        self.assertTrue(self.rpc('apply', **args, revision=preview['revision'])['ok'])
+        for private in ['firstKey', 'secondKey']:
+            self.assertNotIn(private, json.dumps([status, preview, self.rpc('status')]))
+        wifi, engine = self.wifi.read_text(), self.engine.read_text()
+        self.assertEqual(wifi.count("option encryption 'psk2+ccmp'"), 2)
+        self.assertEqual(wifi.count("option wmm '1'"), 2)
+        self.assertEqual(engine.count('config bss_profile'), 2)
+        self.assertIn("option band_steering '0'", engine)
+        for i, (name, key, band) in enumerate([('Main', 'firstKey', '5g'), ('Devices', 'secondKey', '2g')]):
+            block = wifi.split(f"config wifi-iface 'home{i}'")[1].split('config ')[0]
+            self.assertIn(f"option ssid '{name}'", block)
+            self.assertIn(f"option key '{key}'", block)
+            profile = engine.split('config bss_profile')[i+1]
+            for option, value in [('ssid',name), ('key',key), ('bands',band)]:
+                self.assertIn(f"option {option} '{value}'", profile)
+        self.assertTrue(self.rpc('rollback')['ok'])
+        self.assertEqual(self.wifi.read_text(), original)
+
+    def test_same_and_single_network(self):
+        args, original = self.homes(True)
+        self.assertTrue(self.rpc('apply', **args)['ok'])
+        self.assertIn("option bands '5g 2g'", self.engine.read_text())
+        self.assertEqual(self.engine.read_text().count('config bss_profile'), 1)
+        self.assertTrue(self.rpc('rollback')['ok'])
+        self.assertTrue(self.rpc('apply', **dict(args, second=''))['ok'])
+        self.assertEqual(self.wifi.read_text().count("option multi_ap '3'"), 1)
+        self.assertTrue(self.rpc('rollback')['ok'])
+        self.assertEqual(self.wifi.read_text(), original)
+
+    def test_reuse_rejects_ambiguous_and_stale(self):
+        args, original = self.homes()
+        prior = self.rpc('preview', **args)
+        self.assertTrue(prior['ok'], prior)
+        self.wifi.write_text(original.replace('secondKey', 'otherKey'))
+        self.assertEqual(self.rpc('apply', **args, revision=prior['revision']).get('error'), 'changed')
+        for bad in [original.replace('psk2+ccmp', 'none'), original.replace('secondKey', 'short'),
+                    original.replace('Devices', 'Main'), original.split('config wifi-iface home1')[0]]:
+            self.wifi.write_text(bad)
+            self.assertFalse(self.rpc('apply', **args)['ok'])
+            self.assertEqual(self.wifi.read_text(), bad)
+        self.wifi.write_text(original)
+        for extra in [dict(ssid='Injected'),dict(key='unexpected'),dict(split=True),dict(key2='unexpected')]:
+            self.assertFalse(self.rpc('preview', **dict(args, **extra))['ok'])
+
+    def test_explicit_profiles_even_with_older_defaults(self):
+        old = self.engine.read_text().replace("option use_explicit_bss_profiles '1'", "option use_explicit_bss_profiles '0'")
+        self.engine.write_text(old)
+        self.assertTrue(self.rpc('apply', **dict(self.args, role='controller'))['ok'])
+        self.assertIn("option use_explicit_bss_profiles '1'", self.engine.read_text())
+        self.assertNotIn('Visitors', self.engine.read_text())
+        self.assertTrue(self.rpc('rollback')['ok'])
+        self.assertEqual(self.engine.read_text(), old)
+
+    def test_share_primary_without_export(self):
+        args, original = self.homes()
+        args.update(unify=True)
+        self.assertTrue(self.rpc('apply', **args)['ok'])
+        self.assertEqual(self.wifi.read_text().count("option ssid 'Main'"), 2)
+        self.assertNotIn('secondKey', self.engine.read_text())
+        self.assertTrue(self.rpc('rollback')['ok'])
+        self.assertEqual(self.wifi.read_text(), original)
+        for bad in [dict(reuse=False), dict(second='')]:
+            self.assertFalse(self.rpc('preview', **dict(args, **bad))['ok'])
+
+    def test_split_agent(self):
+        self.wifi.write_text(self.orig.split('config wifi-iface visitor')[0])
+        args = dict(self.args, second='radio1', split=True, ssid2='Other', key2='otherPass')
+        for bad in [dict(second=''),dict(ssid2='Home'),dict(key2='bad'),dict(split=False)]:
+            self.assertFalse(self.rpc('preview', **dict(args, **bad))['ok'])
+        self.assertTrue(self.rpc('apply', **args)['ok'])
+        wifi = self.wifi.read_text()
+        self.assertIn("option ssid 'Other'", wifi)
+        sta = wifi.split("config wifi-iface 'em_sta'")[1]
+        self.assertIn("option ssid 'Home'", sta)
+        self.assertNotIn('otherPass', sta)
+        self.assertNotIn('otherPass', json.dumps(self.rpc('status')))
+        self.assertTrue(self.rpc('rollback')['ok'])
+
     def test_two_radios(self):
         self.wifi.write_text(self.orig.split('config wifi-iface visitor')[0])
         self.assertTrue(self.rpc('apply', **self.args, second='radio1')['ok'])
@@ -259,11 +541,19 @@ if (ARGV[2] == 'commit' && !c.commit('dhcp')) exit(2);"""
         net = self.root / 'sys/class/net'
         (net / 'br-lan/brif/wlan0').mkdir()
         (net / 'lan1').mkdir()
+        (net / 'br-lan/brif/wlan0/state').write_text('3\n')
+        port = net / 'br-lan/brif/lan1/state'
+        port.write_text('3\n')
         (net / 'lan1/carrier').write_text('1\n')
         code = self.program.read_text().replace("fs.stat(run + 'hostapd/' + name)?.type == 'socket'", 'true')
         code = code.replace('function capture(cmd) {', "function capture(cmd) { if (index(cmd, 'iw ') == 0) die('io');")
         self.program.write_text(code)
         self.assertTrue(self.rpc('status')['state']['ready'])
+        for state in ['0','1','2','4','bad']:
+            port.write_text(state+'\n')
+            self.assertFalse(self.rpc('status')['state']['ready'],state)
+            self.assertEqual(self.rpc('confirm').get('error'),'offline')
+        port.write_text('3\n')
         (net / 'br-lan/brif/wlan0-sta').mkdir()
         self.assertFalse(self.rpc('status')['state']['ready'])
         self.assertEqual(self.rpc('confirm').get('error'), 'offline')

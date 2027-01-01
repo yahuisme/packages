@@ -15,20 +15,26 @@ msgstr "请先处理未应用的更改、其他组网服务或冲突的接口。
 msgid "Configuration changed outside EasyMesh. Review it before restoring. No edited file will be replaced."
 msgstr "检测到外部修改。请先核对配置，已编辑的文件会保留。"
 
-msgid "Enter a name of 1–32 bytes and a password of 9–63 printable ASCII characters. Omit double quotes and backslashes."
-msgstr "名称需为 1–32 字节，密码需为 9–63 个可打印的 ASCII 字符。请勿使用双引号或反斜杠。"
+msgid "Enter a name of 1–32 bytes and a password of 8–63 printable ASCII characters. Omit double quotes and backslashes."
+msgstr "名称需为 1–32 字节，密码需为 8–63 个可打印的 ASCII 字符。请勿使用双引号或反斜杠。"
+
+msgid "Use different names for separate networks, or choose one name and password for both bands."
+msgstr "分开设置时请使用不同的无线名称。如需同名，请让两个频段共用一套名称和密码。"
 
 msgid "Select an enabled radio for each band. A guest network, multiple interfaces or a special configuration prevents takeover."
 msgstr "每个频段请选择一个已启用的射频。含访客网络、多个接口或特殊设置的射频无法接管。"
 
 msgid "Choose an Ethernet port that belongs to br-lan."
-msgstr "请选择 br-lan 的以太网端口。"
+msgstr "请选择子路由上连接主路由的 LAN 口。如果没有可选端口，请检查 LAN 网桥。"
 
 msgid "The LAN must use br-lan. Check Network → Interfaces."
 msgstr "LAN 需使用 br-lan，请检查「网络 → 接口」。"
 
-msgid "Set up the agent as a bridged AP first. Disable its LAN DHCP and IPv6 router advertisements."
-msgstr "请先将子节点设为桥接 AP，并关闭其 LAN 的 DHCP 服务和 IPv6 路由通告。"
+msgid "Disconnect the uplink. In Network → Interfaces → LAN, set a unique address and disable DHCPv4, DHCPv6, RA and NDP proxy before connecting."
+msgstr "先断开子路由的上联网线。到「网络 → 接口 → LAN」设置独立管理地址，关闭 DHCPv4、DHCPv6、RA 服务和 NDP 代理，再接线。"
+
+msgid "This band has a custom channel list. Choose another band or use Ethernet only."
+msgstr "这个频段限制了可用信道，请换一个主频段或选择「仅有线」。"
 
 msgid "Enable STP on br-lan before allowing automatic backhaul switching."
 msgstr "自动切换回程前，请先为 br-lan 启用生成树协议（STP）。"
@@ -54,29 +60,29 @@ msgstr "控制器未返回结果，请检查 prplMesh 和 wpad。"
 msgid "Required configuration is missing. Check installed packages and refresh."
 msgstr "缺少必要配置，请检查软件包后刷新。"
 
-msgid "Prefer Ethernet"
-msgstr "有线优先"
-
 msgid "Ethernet only"
 msgstr "仅有线"
 
 msgid "Wireless only"
 msgstr "仅无线"
 
+msgid "Prefer Ethernet"
+msgstr "有线优先"
+
 msgid "Controller"
-msgstr "主节点"
+msgstr "主路由"
 
 msgid "Agent"
-msgstr "子节点"
+msgstr "子路由"
 
 msgid "Device role"
 msgstr "设备角色"
 
-msgid "Wi-Fi name"
-msgstr "无线名称"
+msgid "Uplink channel"
+msgstr "回程信道"
 
-msgid "Radios"
-msgstr "射频"
+msgid "Automatic · %s"
+msgstr "自动跟随 · %s"
 
 msgid "Backhaul"
 msgstr "回程"
@@ -93,74 +99,32 @@ msgstr "操作失败，请刷新页面并查看系统日志。"
 msgid "Cancel"
 msgstr "取消"
 
-msgid "Create a network"
-msgstr "创建网络"
+msgid "Could not prepare the agent. Check network permissions and review any pending changes before retrying."
+msgstr "子路由设置未完成，请检查网络管理权限和待应用的更改。"
 
-msgid "Join a network"
-msgstr "加入网络"
+msgid "Prepare agent"
+msgstr "准备子路由"
 
-msgid "None"
-msgstr "无"
+msgid "Current address"
+msgstr "当前管理地址"
 
-msgid "Backhaul policy"
-msgstr "回程策略"
+msgid "New address"
+msgstr "新管理地址"
 
-msgid "Uplink port"
-msgstr "上联端口"
+msgid "Keep only the management cable connected. This turns off LAN address assignment and IPv6 announcements on this router. EasyMesh will not undo these changes."
+msgstr "只保留电脑直连的网线。此操作会关闭本机的地址分配和 IPv6 通告。停用 EasyMesh 不会撤销这一步。"
 
-msgid "Replace selected access points"
-msgstr "允许替换所选接入点"
+msgid "Choose the checked apply option and sign in at %s before the countdown ends. If unreachable, wait for rollback."
+msgstr "若 LuCI 询问，请选「尝试应用」。倒计时内用新地址 %s 登录，无法连接时等待回退。"
 
-msgid "Only the listed access points will be replaced. Disabling EasyMesh restores their original settings."
-msgstr "仅替换列出的接入点。停用 EasyMesh 后会恢复原配置。"
+msgid "Continue"
+msgstr "继续"
 
-msgid "Use the controller’s Wi-Fi name and password. Keep a local management cable connected."
-msgstr "填写主节点的无线名称和密码，保留管理网线。"
+msgid "Disconnect the routers. Connect your computer to a LAN port on this router."
+msgstr "断开两台路由器，用电脑直连子路由 LAN 口。"
 
-msgid "Set up one controller, then choose Join a network on each additional device."
-msgstr "先设置一台主节点，再在其他设备上选择「加入网络」。"
-
-msgid "Will replace %s"
-msgstr "将替换现有接入点 %s"
-
-msgid "New access points will be created on the selected radios."
-msgstr "将在所选射频上创建接入点。"
-
-msgid "Review changes"
-msgstr "预览更改"
-
-msgid "Wi-Fi will restart. Reconnect and confirm within 180 seconds or the original settings will be restored."
-msgstr "无线网络将重启。请重新连接并在 180 秒内确认，超时后将恢复原配置。"
-
-msgid "Apply and test"
-msgstr "应用并测试"
-
-msgid "This device"
-msgstr "本机角色"
-
-msgid "Primary radio"
-msgstr "主射频"
-
-msgid "Wireless backhaul uses this radio. Match its channel on both devices."
-msgstr "无线回程使用此射频。请将两端设为相同信道。"
-
-msgid "Additional radio"
-msgstr "附加射频"
-
-msgid "Wi-Fi password"
-msgstr "无线密码"
-
-msgid "WPA2-Personal · 9–63 printable ASCII characters. The same credentials are used for backhaul."
-msgstr "采用 WPA2 个人版，密码为 9–63 个可打印的 ASCII 字符。回程使用相同的名称和密码。"
-
-msgid "Roaming assistance"
-msgstr "辅助漫游"
-
-msgid "Enable 802.11k/v and prplMesh steering. Leave off when using another steering service."
-msgstr "启用 802.11k/v 和 prplMesh 终端引导。使用其他漫游服务时请关闭此项。"
-
-msgid "Radio availability"
-msgstr "射频状态"
+msgid "Use an unused address starting with %s outside the main router’s automatic address range."
+msgstr "与主路由同以 %s 开头。请用自动分配范围外的空闲地址。"
 
 msgid "Disabled"
 msgstr "已禁用"
@@ -171,14 +135,167 @@ msgstr "已有网络占用"
 msgid "Available"
 msgstr "可用"
 
+msgid "Radio availability"
+msgstr "频段状态"
+
+msgid "Main router · Create a network"
+msgstr "主路由 · 创建网络"
+
+msgid "Additional router · Join a network"
+msgstr "子路由 · 加入网络"
+
+msgid "Backhaul policy"
+msgstr "连接方式"
+
+msgid "None"
+msgstr "无"
+
+msgid "Keep existing Wi-Fi"
+msgstr "沿用已有 Wi-Fi"
+
+msgid "Use the primary Wi-Fi on both bands"
+msgstr "双频合一，沿用主频段"
+
+msgid "Enter one name and password"
+msgstr "填写一套名称和密码"
+
+msgid "Enter each band separately"
+msgstr "分别填写两个频段"
+
+msgid "Show"
+msgstr "显示"
+
+msgid "Hide"
+msgstr "隐藏"
+
+msgid "Wi-Fi password"
+msgstr "无线密码"
+
+msgid "WPA2-Personal · 8–63 printable ASCII characters."
+msgstr "使用 WPA2 个人版，密码为 8–63 个英文字符、数字或符号。"
+
+msgid "Wi-Fi name"
+msgstr "无线名称"
+
+msgid "Create the network here, then choose the connection on the additional router."
+msgstr "先在这里创建网络，再到子路由选择连接方式。"
+
+msgid "Uplink port"
+msgstr "连接主路由的端口"
+
+msgid "Enable loop protection"
+msgstr "启用环路保护"
+
+msgid "Enable STP on br-lan so the router can block network loops. The LAN may briefly disconnect."
+msgstr "将在子路由的 br-lan 上启用生成树协议（STP），降低网络环路风险。局域网可能短暂断开。"
+
+msgid "Use checked apply. This setting stays on after EasyMesh is disabled."
+msgstr "若 LuCI 询问，请选「尝试应用」。停用 EasyMesh 后仍会保留环路保护。"
+
+msgid "Allow EasyMesh to manage these networks (required)"
+msgstr "允许 EasyMesh 管理所选 Wi-Fi（必选）"
+
+msgid "Disabling EasyMesh restores the original Wi-Fi settings."
+msgstr "停用后会恢复原有 Wi-Fi 设置。"
+
+msgid "Bands and roaming"
+msgstr "频段与漫游"
+
+msgid "Primary radio"
+msgstr "主频段"
+
+msgid "Use the same primary band as the main router for wireless backhaul."
+msgstr "使用无线回程时，主频段要与主路由一致。"
+
+msgid "Additional radio"
+msgstr "附加频段"
+
+msgid "Roaming assistance"
+msgstr "辅助漫游"
+
+msgid "Enable 802.11k/v and prplMesh steering. Leave off when using another steering service."
+msgstr "启用 802.11k/v 和 prplMesh 终端引导。使用其他漫游服务时请关闭此项。"
+
+msgid "Loop protection"
+msgstr "环路保护"
+
+msgid "Wi-Fi settings"
+msgstr "Wi-Fi 设置"
+
+msgid "Open Bands and roaming to change the primary band."
+msgstr "展开「频段与漫游」可切换主频段。"
+
+msgid "Connect LAN to LAN. If Ethernet drops, try Wi-Fi on %s. The channel follows the main router."
+msgstr "用网线连接两台路由器的 LAN 口。断线时尝试切换到 %s Wi-Fi，信道自动跟随。"
+
+msgid "Connect the LAN ports of the two routers with one cable."
+msgstr "用一根网线连接两台路由器的 LAN 口。"
+
+msgid "Disconnect the cable between routers. Use the main router’s %s Wi-Fi. The channel follows automatically."
+msgstr "断开两台路由器之间的网线。使用主路由的 %s Wi-Fi，信道自动跟随。"
+
+msgid "New Wi-Fi"
+msgstr "新建 Wi-Fi"
+
+msgid "Check that the Wi-Fi names and passwords match the main router."
+msgstr "请核对名称和密码是否与主路由一致。"
+
+msgid "No need to re-enter passwords."
+msgstr "沿用原密码，无需重新输入。"
+
+msgid "Enable and secure the selected Wi-Fi networks (required)"
+msgstr "启用所选频段并设置 Wi-Fi 密码（必选）"
+
+msgid "Both bands will use the name and password of %s."
+msgstr "两个频段都将改用 %s 的名称和密码。"
+
+msgid "The settings you enter will replace the selected Wi-Fi networks."
+msgstr "所选 Wi-Fi 将改用你填写的名称和密码。"
+
+msgid "Enter the Wi-Fi name and password."
+msgstr "请填写 Wi-Fi 名称和密码。"
+
+msgid "Review changes"
+msgstr "预览更改"
+
+msgid "Wi-Fi will restart. Reconnect and confirm within 180 seconds or the original settings will be restored."
+msgstr "无线网络将重启。请重新连接并在 180 秒内确认，超时后将恢复原配置。"
+
+msgid "Apply and test"
+msgstr "应用并测试"
+
+msgid "Enable loop protection before using Wi-Fi as a backup. Keep your computer connected by cable."
+msgstr "使用无线备用连接前，请先启用环路保护。保持电脑网线连接。"
+
+msgid "Network names and passwords"
+msgstr "名称与密码"
+
+msgid "Network setup"
+msgstr "组网设置"
+
+msgid "This device"
+msgstr "本机角色"
+
+msgid "Ethernet"
+msgstr "有线"
+
+msgid "Wireless"
+msgstr "无线"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Status"
+msgstr "状态"
+
 msgid "Link checks passed"
-msgstr "链路检查已通过"
+msgstr "连接检查已通过"
 
 msgid "Waiting for the network"
 msgstr "等待网络就绪"
 
-msgid "Not connected"
-msgstr "未连接"
+msgid "Active uplink"
+msgstr "当前上联"
 
 msgid "AP configuration"
 msgstr "接入点配置"
@@ -189,17 +306,11 @@ msgstr "已就绪"
 msgid "Waiting"
 msgstr "等待中"
 
-msgid "Active uplink"
-msgstr "当前上联"
+msgid "Signal"
+msgstr "信号强度"
 
-msgid "Ethernet"
-msgstr "有线"
-
-msgid "Wireless"
-msgstr "无线"
-
-msgid "Unknown"
-msgstr "未知"
+msgid "Not connected"
+msgstr "未连接"
 
 msgid "Bridge port"
 msgstr "网桥端口"
@@ -213,8 +324,8 @@ msgstr "无线关联"
 msgid "Connected"
 msgstr "已连接"
 
-msgid "Signal"
-msgstr "信号强度"
+msgid "Frequency"
+msgstr "连接频率"
 
 msgid "Four-address mode"
 msgstr "四地址模式"
@@ -225,8 +336,17 @@ msgstr "已启用"
 msgid "Not confirmed"
 msgstr "未确认"
 
-msgid "Automatic restore in %d seconds. Test client access and the management page before confirming."
-msgstr "将在 %d 秒后自动恢复。确认前请测试终端联网和管理页面访问。"
+msgid "Connection details"
+msgstr "连接详情"
+
+msgid "Waiting for the bridge port to start forwarding. If this persists, check for an extra cable."
+msgstr "正在等待网桥端口开始转发。若长时间无响应，请检查两台路由器之间是否接了多根网线。"
+
+msgid "To add a router, open EasyMesh on it and select Additional router."
+msgstr "添加子路由时，请在另一台路由器上打开 EasyMesh，选择「子路由 · 加入网络」。"
+
+msgid "Test Wi-Fi on your phone and open the management page before keeping settings."
+msgstr "用手机连上 Wi-Fi，确认能打开管理页后再保留设置。"
 
 msgid "Keep settings"
 msgstr "保留设置"
@@ -273,14 +393,14 @@ msgstr "IP 地址"
 msgid "Parent bridge"
 msgstr "上级网桥"
 
-msgid "Status"
-msgstr "状态"
-
 msgid "Network devices"
 msgstr "网络设备"
 
 msgid "Request the latest node and client list from the controller."
 msgstr "从主节点获取最新节点和终端列表。"
+
+msgid "Automatic restore in %d seconds"
+msgstr "%d 秒后自动恢复"
 
 msgid "Unable to reach EasyMesh. Reconnect to the router and refresh."
 msgstr "暂时无法连接 EasyMesh，请重新连接路由器后刷新。"
@@ -293,15 +413,3 @@ msgstr "当前为只读模式。请联系管理员更改设置。"
 
 msgid "Grant access to EasyMesh"
 msgstr "授予访问 EasyMesh 的权限"
-
-msgid "Show"
-msgstr "显示"
-
-msgid "Hide"
-msgstr "隐藏"
-
-msgid "Network setup"
-msgstr "组网设置"
-
-msgid "Wireless settings"
-msgstr "无线设置"

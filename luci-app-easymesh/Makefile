@@ -4,7 +4,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-easymesh
-PKG_VERSION:=20270101
+PKG_VERSION:=20270102
 PKG_RELEASE:=1
 
 LUCI_PKGNAME:=luci-app-easymesh

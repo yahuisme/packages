@@ -7,7 +7,10 @@ msgstr ""
 msgid "Configuration changed outside EasyMesh. Review it before restoring. No edited file will be replaced."
 msgstr ""
 
-msgid "Enter a name of 1–32 bytes and a password of 9–63 printable ASCII characters. Omit double quotes and backslashes."
+msgid "Enter a name of 1–32 bytes and a password of 8–63 printable ASCII characters. Omit double quotes and backslashes."
+msgstr ""
+
+msgid "Use different names for separate networks, or choose one name and password for both bands."
 msgstr ""
 
 msgid "Select an enabled radio for each band. A guest network, multiple interfaces or a special configuration prevents takeover."
@@ -19,7 +22,10 @@ msgstr ""
 msgid "The LAN must use br-lan. Check Network → Interfaces."
 msgstr ""
 
-msgid "Set up the agent as a bridged AP first. Disable its LAN DHCP and IPv6 router advertisements."
+msgid "Disconnect the uplink. In Network → Interfaces → LAN, set a unique address and disable DHCPv4, DHCPv6, RA and NDP proxy before connecting."
+msgstr ""
+
+msgid "This band has a custom channel list. Choose another band or use Ethernet only."
 msgstr ""
 
 msgid "Enable STP on br-lan before allowing automatic backhaul switching."
@@ -46,13 +52,13 @@ msgstr ""
 msgid "Required configuration is missing. Check installed packages and refresh."
 msgstr ""
 
-msgid "Prefer Ethernet"
-msgstr ""
-
 msgid "Ethernet only"
 msgstr ""
 
 msgid "Wireless only"
+msgstr ""
+
+msgid "Prefer Ethernet"
 msgstr ""
 
 msgid "Controller"
@@ -64,10 +70,10 @@ msgstr ""
 msgid "Device role"
 msgstr ""
 
-msgid "Wi-Fi name"
+msgid "Uplink channel"
 msgstr ""
 
-msgid "Radios"
+msgid "Automatic · %s"
 msgstr ""
 
 msgid "Backhaul"
@@ -85,73 +91,31 @@ msgstr ""
 msgid "Cancel"
 msgstr ""
 
-msgid "Create a network"
+msgid "Could not prepare the agent. Check network permissions and review any pending changes before retrying."
 msgstr ""
 
-msgid "Join a network"
+msgid "Prepare agent"
 msgstr ""
 
-msgid "None"
+msgid "Current address"
 msgstr ""
 
-msgid "Backhaul policy"
+msgid "New address"
 msgstr ""
 
-msgid "Uplink port"
+msgid "Keep only the management cable connected. This turns off LAN address assignment and IPv6 announcements on this router. EasyMesh will not undo these changes."
 msgstr ""
 
-msgid "Replace selected access points"
+msgid "Choose the checked apply option and sign in at %s before the countdown ends. If unreachable, wait for rollback."
 msgstr ""
 
-msgid "Only the listed access points will be replaced. Disabling EasyMesh restores their original settings."
+msgid "Continue"
 msgstr ""
 
-msgid "Use the controller’s Wi-Fi name and password. Keep a local management cable connected."
+msgid "Disconnect the routers. Connect your computer to a LAN port on this router."
 msgstr ""
 
-msgid "Set up one controller, then choose Join a network on each additional device."
-msgstr ""
-
-msgid "Will replace %s"
-msgstr ""
-
-msgid "New access points will be created on the selected radios."
-msgstr ""
-
-msgid "Review changes"
-msgstr ""
-
-msgid "Wi-Fi will restart. Reconnect and confirm within 180 seconds or the original settings will be restored."
-msgstr ""
-
-msgid "Apply and test"
-msgstr ""
-
-msgid "This device"
-msgstr ""
-
-msgid "Primary radio"
-msgstr ""
-
-msgid "Wireless backhaul uses this radio. Match its channel on both devices."
-msgstr ""
-
-msgid "Additional radio"
-msgstr ""
-
-msgid "Wi-Fi password"
-msgstr ""
-
-msgid "WPA2-Personal · 9–63 printable ASCII characters. The same credentials are used for backhaul."
-msgstr ""
-
-msgid "Roaming assistance"
-msgstr ""
-
-msgid "Enable 802.11k/v and prplMesh steering. Leave off when using another steering service."
-msgstr ""
-
-msgid "Radio availability"
+msgid "Use an unused address starting with %s outside the main router’s automatic address range."
 msgstr ""
 
 msgid "Disabled"
@@ -163,13 +127,166 @@ msgstr ""
 msgid "Available"
 msgstr ""
 
+msgid "Radio availability"
+msgstr ""
+
+msgid "Main router · Create a network"
+msgstr ""
+
+msgid "Additional router · Join a network"
+msgstr ""
+
+msgid "Backhaul policy"
+msgstr ""
+
+msgid "None"
+msgstr ""
+
+msgid "Keep existing Wi-Fi"
+msgstr ""
+
+msgid "Use the primary Wi-Fi on both bands"
+msgstr ""
+
+msgid "Enter one name and password"
+msgstr ""
+
+msgid "Enter each band separately"
+msgstr ""
+
+msgid "Show"
+msgstr ""
+
+msgid "Hide"
+msgstr ""
+
+msgid "Wi-Fi password"
+msgstr ""
+
+msgid "WPA2-Personal · 8–63 printable ASCII characters."
+msgstr ""
+
+msgid "Wi-Fi name"
+msgstr ""
+
+msgid "Create the network here, then choose the connection on the additional router."
+msgstr ""
+
+msgid "Uplink port"
+msgstr ""
+
+msgid "Enable loop protection"
+msgstr ""
+
+msgid "Enable STP on br-lan so the router can block network loops. The LAN may briefly disconnect."
+msgstr ""
+
+msgid "Use checked apply. This setting stays on after EasyMesh is disabled."
+msgstr ""
+
+msgid "Allow EasyMesh to manage these networks (required)"
+msgstr ""
+
+msgid "Disabling EasyMesh restores the original Wi-Fi settings."
+msgstr ""
+
+msgid "Bands and roaming"
+msgstr ""
+
+msgid "Primary radio"
+msgstr ""
+
+msgid "Use the same primary band as the main router for wireless backhaul."
+msgstr ""
+
+msgid "Additional radio"
+msgstr ""
+
+msgid "Roaming assistance"
+msgstr ""
+
+msgid "Enable 802.11k/v and prplMesh steering. Leave off when using another steering service."
+msgstr ""
+
+msgid "Loop protection"
+msgstr ""
+
+msgid "Wi-Fi settings"
+msgstr ""
+
+msgid "Open Bands and roaming to change the primary band."
+msgstr ""
+
+msgid "Connect LAN to LAN. If Ethernet drops, try Wi-Fi on %s. The channel follows the main router."
+msgstr ""
+
+msgid "Connect the LAN ports of the two routers with one cable."
+msgstr ""
+
+msgid "Disconnect the cable between routers. Use the main router’s %s Wi-Fi. The channel follows automatically."
+msgstr ""
+
+msgid "New Wi-Fi"
+msgstr ""
+
+msgid "Check that the Wi-Fi names and passwords match the main router."
+msgstr ""
+
+msgid "No need to re-enter passwords."
+msgstr ""
+
+msgid "Enable and secure the selected Wi-Fi networks (required)"
+msgstr ""
+
+msgid "Both bands will use the name and password of %s."
+msgstr ""
+
+msgid "The settings you enter will replace the selected Wi-Fi networks."
+msgstr ""
+
+msgid "Enter the Wi-Fi name and password."
+msgstr ""
+
+msgid "Review changes"
+msgstr ""
+
+msgid "Wi-Fi will restart. Reconnect and confirm within 180 seconds or the original settings will be restored."
+msgstr ""
+
+msgid "Apply and test"
+msgstr ""
+
+msgid "Enable loop protection before using Wi-Fi as a backup. Keep your computer connected by cable."
+msgstr ""
+
+msgid "Network names and passwords"
+msgstr ""
+
+msgid "Network setup"
+msgstr ""
+
+msgid "This device"
+msgstr ""
+
+msgid "Ethernet"
+msgstr ""
+
+msgid "Wireless"
+msgstr ""
+
+msgid "Unknown"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
 msgid "Link checks passed"
 msgstr ""
 
 msgid "Waiting for the network"
 msgstr ""
 
-msgid "Not connected"
+msgid "Active uplink"
 msgstr ""
 
 msgid "AP configuration"
@@ -181,16 +298,10 @@ msgstr ""
 msgid "Waiting"
 msgstr ""
 
-msgid "Active uplink"
+msgid "Signal"
 msgstr ""
 
-msgid "Ethernet"
-msgstr ""
-
-msgid "Wireless"
-msgstr ""
-
-msgid "Unknown"
+msgid "Not connected"
 msgstr ""
 
 msgid "Bridge port"
@@ -205,7 +316,7 @@ msgstr ""
 msgid "Connected"
 msgstr ""
 
-msgid "Signal"
+msgid "Frequency"
 msgstr ""
 
 msgid "Four-address mode"
@@ -217,7 +328,16 @@ msgstr ""
 msgid "Not confirmed"
 msgstr ""
 
-msgid "Automatic restore in %d seconds. Test client access and the management page before confirming."
+msgid "Connection details"
+msgstr ""
+
+msgid "Waiting for the bridge port to start forwarding. If this persists, check for an extra cable."
+msgstr ""
+
+msgid "To add a router, open EasyMesh on it and select Additional router."
+msgstr ""
+
+msgid "Test Wi-Fi on your phone and open the management page before keeping settings."
 msgstr ""
 
 msgid "Keep settings"
@@ -265,13 +385,13 @@ msgstr ""
 msgid "Parent bridge"
 msgstr ""
 
-msgid "Status"
-msgstr ""
-
 msgid "Network devices"
 msgstr ""
 
 msgid "Request the latest node and client list from the controller."
+msgstr ""
+
+msgid "Automatic restore in %d seconds"
 msgstr ""
 
 msgid "Unable to reach EasyMesh. Reconnect to the router and refresh."
@@ -284,16 +404,4 @@ msgid "Read-only access. Contact an administrator to change settings."
 msgstr ""
 
 msgid "Grant access to EasyMesh"
-msgstr ""
-
-msgid "Show"
-msgstr ""
-
-msgid "Hide"
-msgstr ""
-
-msgid "Network setup"
-msgstr ""
-
-msgid "Wireless settings"
 msgstr ""
