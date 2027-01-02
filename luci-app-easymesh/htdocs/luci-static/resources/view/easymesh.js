@@ -6,7 +6,7 @@
 'require uci';
 'require poll';
 
-var fields = [ 'role', 'policy', 'port', 'radio', 'second', 'ssid', 'key', 'roaming', 'take', 'reuse', 'unify', 'split', 'ssid2', 'key2', 'enable' ];
+var fields = [ 'role', 'policy', 'port', 'radio', 'second', 'ssid', 'key', 'roaming', 'take', 'reuse', 'unify', 'split', 'ssid2', 'key2', 'enable', 'third', 'ssid3', 'key3' ];
 var readSection = rpc.declare({ object: 'uci', method: 'get', params: [ 'config', 'section' ], reject: true });
 var pendingChanges = rpc.declare({ object: 'uci', method: 'changes', reject: true });
 var api = {};
@@ -21,7 +21,7 @@ var errors = {
 	conflict: _('Check for pending changes, other mesh services or interface conflicts.'),
 	changed: _('Settings changed. Review the current settings and try again.'),
 	credentials: _('Enter a name of 1–32 bytes and a password of 8–63 printable ASCII characters. Omit double quotes and backslashes.'),
-	duplicate: _('Use different names for the two bands, or select “Use the same name and password”.'),
+	duplicate: _('Use different names for each band, or select “Use the same name and password”.'),
 	radio: _('Select an enabled radio for each band. Guest networks, multiple interfaces and custom settings can prevent setup.'),
 	port: _('Select the LAN port connected to the main router. It must belong to br-lan.'),
 	bridge: _('The LAN must use br-lan. Check Network → Interfaces.'),
@@ -67,11 +67,11 @@ function rows(items) {
 		return E('div', {}, [ E('span', {}, text(item[0])), E('strong', {}, text(item[1])) ]);
 	}));
 }
-function band(r) { return r.band === '5g' ? '5 GHz' : '2.4 GHz'; }
+function band(r) { return r.band === '6g' ? '6 GHz' : r.band === '5g' ? '5 GHz' : '2.4 GHz'; }
 function nameOf(r) { return band(r) + ' · ' + r.id; }
 function roleName(p) { return p.role === 'controller' ? _('Controller') : _('Agent'); }
 function networkNames(p) {
-	return p.selected.map(function(r, i) { return [ band(r), p.networks ? p.networks[i] : p.ssid ]; });
+	return p.selected.map(function(r, i) { return [ band(r) + (r.band === '6g' ? ' · WPA3' : ''), p.networks ? p.networks[i] : p.ssid ]; });
 }
 function network(p) {
 	var items = [ [ _('Device role'), roleName(p) ],
@@ -92,7 +92,7 @@ return view.extend({
 	render: function(initial) {
 		var root = E('div', { id: 'em-root', 'class': 'cbi-map' });
 		var content = E('div'), notice = E('div', { 'aria-live': 'polite' });
-		var model, busy = false, refreshing = false, modal = false, serial = 0, fingerprint = '', stale = false;
+		var channels, model, busy = false, refreshing = false, modal = false, serial = 0, fingerprint = '', stale = false;
 		root.appendChild(E('style', {}, text(`
 		#em-root{container-type:inline-size;min-width:0;overflow-wrap:anywhere;--edge:var(--hairline,#8884);--muted:var(--text-muted,inherit);--accent:var(--brand,#096a9a)}
 		#em-root [hidden]{display:none!important}
@@ -100,12 +100,31 @@ return view.extend({
 		#em-root .cbi-section-descr,#em-root .cbi-value-description{margin:0;line-height:1.6;color:var(--muted);text-wrap:pretty}
 		#em-root .em-pair{display:grid;gap:16px 24px;grid-template-columns:minmax(0,1fr)}
 		#em-root .em-pair:not(:has(> :not([hidden]))){display:none}
-		#em-root .em-pane+.em-pane{border-top:1px solid var(--edge);padding-top:24px;margin-top:24px}
-		#em-root .em-pane h3{padding:0;margin:0 0 16px;border:0;display:flex;align-items:center;gap:8px}
-		@supports(mask-image:url(about:blank)){
-		[data-darkmode] #em-root .em-pane h3:before{content:'';width:20px;height:20px;mask:var(--icon-router) center/contain no-repeat;background:var(--accent)}
-		#em-root .em-pane+.em-pane h3:before{mask-image:var(--icon-adjustments)}
-		}
+		#em-root>h2{margin-bottom:6px}
+		#em-root>p.cbi-section-descr{margin:0 0 20px}
+		[data-darkmode] #em-root>h2,[data-darkmode] #em-root>p.cbi-section-descr{padding-inline:20px}
+		@media(max-width:640px){[data-darkmode] #em-root>h2,[data-darkmode] #em-root>p.cbi-section-descr{padding-inline:16px}}
+		[data-darkmode] #em-root .em-links input:not(:checked):before{border-color:var(--muted)}
+		#em-root .em-pane{display:grid;gap:16px;grid-template-columns:minmax(0,1fr);padding-block:24px;border-bottom:1px solid var(--edge)}
+		#em-root .em-pane:first-child{padding-top:8px}
+		#em-root .em-lead h3,#em-root #em-advanced summary{margin:0;border:0;font-size:1.1em;line-height:1.5;font-weight:600;padding:0}
+		#em-root .em-lead p{margin-top:8px;text-wrap:balance}
+		#em-root #em-advanced{border:0}
+		#em-root #em-advanced summary{display:flex;align-items:center;gap:12px;min-height:64px;list-style:none}
+		#em-root #em-advanced summary::-webkit-details-marker{display:none}
+		#em-root #em-advanced summary:after{content:'';width:7px;height:7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-4px 4px 0 auto}
+		#em-root #em-advanced[open] summary:after{transform:rotate(225deg);margin-top:4px}
+		#em-root #em-advanced>.em-stack{padding-bottom:24px}
+		#em-root .em-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;min-height:44px;line-height:1.5;margin:0}
+		#em-root #em-roaming{appearance:none;flex:none;box-sizing:border-box;width:36px;height:20px;border:none;background:var(--muted);border-radius:12px;margin:0;padding:3px;cursor:pointer;display:flex;align-items:center}
+		#em-root #em-roaming:checked{background:var(--accent);justify-content:flex-end}
+		#em-root #em-roaming:before{content:'';display:block;position:static;transform:none;mask:none;background:#fff;border:0;width:14px;height:14px;border-radius:50%}
+		#em-root #em-roaming:after{display:none}
+		#em-root #em-roaming:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+		#em-root .em-status,#em-root .em-status span{display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px;color:var(--muted);line-height:1.6}
+		#em-root .em-status span{column-gap:8px}
+		#em-root .em-status strong{font-weight:500;color:var(--text,inherit)}
+		#em-root .em-available:before{content:'';width:6px;height:6px;border-radius:50%;background:var(--success,#238463)}
 		#em-root .cbi-value{display:block;padding:0;margin:0;min-width:0}
 		#em-root .cbi-value-title,#em-root .cbi-value-field,#em-root .em-links legend{display:block;width:100%;max-width:none;min-width:0;margin:0;padding:0;float:none;text-align:start;box-sizing:border-box;font-size:inherit;line-height:1.5;color:inherit;border:0}
 		#em-root .cbi-value-title,#em-root .em-links legend{font-weight:500;margin-bottom:8px}
@@ -125,7 +144,7 @@ return view.extend({
 		[data-darkmode] #em-root .em-option input:not(:checked)::before{border-color:var(--muted)}
 		#em-root .em-option p{padding-inline-start:24px}
 		#em-root .em-footer,#em-root .em-actions,.em-dialog-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;justify-content:flex-end}
-		#em-root .em-footer{border-top:1px solid var(--edge);margin-top:16px;padding-top:8px;justify-content:space-between}
+		#em-root .em-footer{border-top:1px solid var(--edge);padding-top:16px;justify-content:space-between}
 		#em-root .em-footer>div{min-width:0;flex:1 1 240px}#em-root #em-next{color:var(--warning,inherit);margin-top:8px}
 		#em-root #em-next:first-child,#em-root [hidden]+#em-next{margin:0}
 		#em-root .em-actions:not(:empty),.em-dialog-actions{margin-top:16px}
@@ -145,23 +164,44 @@ return view.extend({
 		.em-review{margin-bottom:12px}
 		#em-root .em-rows strong,.em-review .em-rows strong{unicode-bidi:plaintext;white-space:pre-wrap;font-weight:600}
 		#em-root #em-role{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
-		#em-root #em-role label{justify-content:flex-start;text-align:start;gap:12px;border-radius:8px;margin:0;padding:8px 16px}
-		#em-root #em-role strong,#em-root #em-role small{display:block;line-height:1.5}
+		#em-root #em-role label{justify-content:flex-start;text-align:start;gap:16px;border-radius:12px;margin:0;padding:16px 20px;min-height:96px}
+		#em-root #em-role input{margin-inline-start:auto}
+		#em-root #em-role strong,#em-root #em-role small{display:block;line-height:1.6}
+		#em-root #em-role strong{font-size:1.1em}
+		@supports(mask-image:url(about:blank)){
+		#em-root .em-controller{--device:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 68 54'%3E%3Cpath stroke='black' fill='none' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round' d='M8 31 29 21Q32 20 35 21L59 30Q63 32 59 34L38 44Q35 45 32 44L8 35Q4 33 8 31ZM6 33V39Q6 41 9 42L32 51Q35 52 38 51L60 41Q62 40 62 38V32M35 45V51M13 32V13M55 31V12M12 38l3 1M19 41l1 .4M24 43l1 .4M24 12q10-10 20 0M28 16q6-6 12 0M33 20q1-1 2 0'/%3E%3C/svg%3E")}
+		#em-root .em-agent{--device:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 68 54'%3E%3Cpath stroke='black' fill='none' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round' d='M14 15Q14 10 33 6Q36 5 39 6L52 11Q55 12 55 15V40Q55 42 52 44L37 51Q34 52 31 51L16 45Q14 44 14 41ZM14 15L31 21Q34 22 37 21L54 14M34 22V51M20 39l5 2M24 13l10-4M29 15l10-4M34 17l10-4M51 4q11 1 13 12M52 8q6 1 8 7'/%3E%3C/svg%3E")}
+		#em-root #em-role label:before{content:'';width:60px;height:48px;flex:none;mask:var(--device) center/contain no-repeat;background:var(--muted)}
+		#em-root #em-role label:has(:checked):before{background:var(--accent)}}
 		#em-root #em-role small,#em-root #em-key-help,#em-root .em-current{color:var(--muted);font-size:inherit;font-weight:400;line-height:1.5}
 		[data-darkmode=true] #em-root{--muted:#b6c1ce}
-		#em-root #em-role label:has(:checked) strong{color:color-mix(in srgb,var(--accent) 75%,currentColor)}
+		#em-root #em-role label:has(:checked){background:color-mix(in srgb,var(--accent) 7%,transparent);border-color:color-mix(in srgb,var(--accent) 82%,var(--edge))}
 		#em-root .em-error{display:block;color:var(--danger,#b52b29);line-height:1.5;margin-top:4px}
 		#em-root input[aria-invalid=true]{border-color:var(--danger,#b52b29)}
 		#em-root .em-pane .alert-message{margin:0}
 		#em-root .em-band{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;justify-content:space-between}
 		#em-root .em-current{white-space:pre-wrap;unicode-bidi:plaintext;min-width:0}
 		#em-root #em-summary{display:grid;gap:8px 24px;grid-template-columns:minmax(0,1fr)}
-		#em-root #em-summary p{grid-column:1/-1}
+		#em-root #em-summary p,#em-root #em-summary>.em-current,#em-root #em-summary .em-band:only-of-type{grid-column:1/-1}
+		#em-root #em-summary .em-band{justify-content:flex-start}
+		#em-root #em-summary .em-band strong{min-width:4em}
+		#em-root .em-channel span:first-child{min-width:4.5em}
+		#em-root .em-channel{display:inline-flex;gap:4px 16px;flex-wrap:wrap;line-height:1.5;color:var(--muted);font-variant-numeric:tabular-nums}
+		#em-root .em-channel span{white-space:nowrap}
+		#em-root .em-channel b,#em-root .em-current b{color:var(--text,inherit);font-weight:600}
+		#em-root #em-summary .em-band .em-current{flex-basis:100%}
+		#em-root #em-setup select,#em-root #em-setup input:is([type=text],[type=password]){border-radius:8px}
 		#em-root #em-port{min-height:44px}
-		#em-root #em-bands{grid-template-columns:repeat(2,minmax(0,1fr))}
-		#em-root #em-bands label:only-of-type{grid-column:1/-1;border-radius:8px}
+		#em-root #em-bands{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+		#em-root #em-bands:has(label:nth-of-type(3)){grid-template-columns:repeat(3,minmax(0,1fr));column-gap:8px}
+		@container(max-width:360px){#em-root #em-bands:has(label:nth-of-type(3)){column-gap:4px;font-size:13px}#em-root #em-bands:has(label:nth-of-type(3)) label{padding-inline:2px}}
+		@container(min-width:768px){#em-root #em-summary:has(.em-band:nth-of-type(3)),#em-root .em-pair:has(.em-credentials:nth-of-type(3):not([hidden])){grid-template-columns:repeat(3,minmax(0,1fr))}}
+		@container(max-width:767px){#em-root #em-summary:has(.em-band:nth-of-type(3)),#em-root .em-pair:has(.em-credentials:nth-of-type(3):not([hidden])){grid-template-columns:minmax(0,1fr)}}
+		#em-root #em-bands label{border-radius:8px;margin:0;font-weight:500;border-color:var(--edge);background:transparent}
+		#em-root #em-bands label:hover{background:var(--hover-faint,#8881)}
+		#em-root #em-bands label:only-of-type{grid-column:1/-1}
 		#em-root #em-bands label:has(:disabled){cursor:default}
-		#em-root #em-mode{min-height:44px}
+		#em-root #em-mode,#em-root #em-radio,#em-root #em-second,#em-root #em-third{min-height:44px}
 		#em-root #em-key-help{text-wrap:balance}
 		#em-root .em-manage,#em-root .em-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 		#em-root .em-heading{margin-bottom:16px}
@@ -186,7 +226,14 @@ return view.extend({
 		#em-root .em-path summary strong:before{content:'';position:absolute;inset-inline-start:-16px;top:0;width:9px;height:.75em;border-inline-start:1px solid;border-bottom:1px solid;border-end-start-radius:3px;opacity:.5}
 		#em-root .em-credentials{gap:16px}
 		#em-root .em-band:has(>strong:empty){display:none}
-		#em-root .em-pane:has(>:not([hidden])>#em-advanced:not([open]))+.em-footer{margin-top:0}
+		@container(min-width:960px){
+		#em-root #em-setup{padding:24px 32px;--lead:23%;--gutter:32px}
+		#em-root .em-pane{grid-template-columns:var(--lead) minmax(0,1fr);gap:var(--gutter);padding-bottom:32px}
+		#em-root .em-pane+.em-pane{padding-top:32px}
+		#em-root #em-advanced[open]{display:grid;grid-template-columns:var(--lead) minmax(0,1fr);gap:var(--gutter);align-items:start;padding-top:16px}
+		#em-root #em-advanced[open] summary{min-height:44px}
+		#em-root #em-advanced[open] summary:after{margin-inline-start:0}
+		#em-root #em-advanced>.em-stack{padding-top:8px}}
 		#em-root .em-facts,.em-dialog .em-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px;margin:8px 0 16px}
 		#em-root .em-facts>div,.em-dialog .em-facts>div{min-width:0;overflow-wrap:anywhere;line-height:1.5;font-variant-numeric:tabular-nums}
 		#em-root .em-facts small,.em-dialog .em-facts small{display:block;color:var(--text-muted,inherit);font-size:.93em}
@@ -213,13 +260,14 @@ return view.extend({
 		@container(max-width:655px){
 		#em-root #em-role{gap:8px}
 		#em-root .em-credentials+.em-credentials{border-top:1px solid var(--edge);padding-top:16px}
-		#em-root .em-pane+.em-pane{padding-top:16px;margin-top:16px}
-		#em-root .em-pane h3{margin-bottom:12px}
+		#em-root .em-pane{padding-block:16px;gap:12px}
+		#em-root #em-role label{gap:8px;padding:12px;min-height:80px}
 		#em-root .em-stack,#em-root .em-pair{row-gap:12px}}
-		@container(max-width:540px){#em-root :is(button,select,input[type=text],input[type=password]){min-height:44px}#em-root #em-overview>div{padding:8px}#em-root .em-footer>button,#em-root #em-protect,#em-root #em-prepare{width:100%}#em-root .em-actions button{flex:auto}#em-root .em-links label{gap:4px}#em-root #em-role label{flex-direction:row;gap:8px;padding:8px}#em-root .em-facts{gap:12px}}
+		@container(max-width:540px){#em-root :is(button,select,input[type=text],input[type=password]){min-height:44px}#em-root #em-overview>div{padding:8px}#em-root .em-footer>button,#em-root #em-protect,#em-root #em-prepare{width:100%}#em-root .em-actions button{flex:auto}#em-root .em-links label{gap:4px}#em-root #em-role label{position:relative;flex-direction:column;align-items:flex-start;gap:4px}#em-root #em-role input{position:absolute;inset-inline-end:12px;top:12px}#em-root #em-role label:before{width:44px;height:36px}#em-root .em-facts{gap:12px}}
 		@container(max-width:350px){#em-root #em-overview{grid-template-columns:1fr}#em-root #em-policy label{flex-direction:column}}
 		@media(max-width:640px){.em-dialog-actions button{min-height:44px}}`)));
 		root.appendChild(E('h2', {}, _('EasyMesh')));
+		root.appendChild(hint(_('Connect routers over Ethernet or Wi-Fi to create a Mesh network and extend Wi-Fi coverage.')));
 		root.appendChild(notice);
 		root.appendChild(content);
 		function writable() { return root.isConnected && L.hasViewPermission() && !stale; }
@@ -347,19 +395,30 @@ return view.extend({
 			return E('div', { 'class': 'em-stack' }, [ hint(_('Disconnect the uplink. Connect your computer directly to a LAN port on this router.')),
 				row(_('New management address'), ip, _('Choose a free address starting with %s on the main router’s subnet, outside its DHCP pool.').format(prefix)), E('div', {}, [ prepare ]) ]);
 		}
+		function channelInfo(el) {
+			var reading = channels?.[el.dataset.radio];
+			var ch = reading?.channel || '—', width = reading?.width ? reading.width + ' MHz' : '—';
+			if (el.dataset.reading === ch + '/' + width) return;
+			el.dataset.reading = ch + '/' + width;
+			el.replaceChildren(E('span', {}, [ text(_('Channel') + ' '), E('b', {}, text(ch)) ]),
+				E('span', {}, [ text(_('Channel width') + ' '), E('b', {}, text(width)) ]));
+		}
 		function setup(info) {
-			var choices = info.radios.filter(function(r) { return (!r.disabled || r.stock) && !r.blocked; }).sort(function(a,b) { return b.band.localeCompare(a.band); });
-			var availability = rows(info.radios.map(function(r) {
-				return [ nameOf(r), r.disabled ? _('Disabled') : r.blocked ? _('Incompatible configuration') : _('Available') ];
+			var bandOrder = [ '5g', '2g', '6g' ];
+			var choices = info.radios.filter(function(r) { return (!r.disabled || r.stock) && !r.blocked; }).sort(function(a,b) { return bandOrder.indexOf(a.band) - bandOrder.indexOf(b.band); });
+			var availability = E('div', { 'class': 'em-status' }, info.radios.map(function(r) {
+				var state = r.disabled ? _('Disabled') : r.blocked ? _('Incompatible configuration') : _('Available');
+				return E('span', { 'class': !r.disabled && !r.blocked ? 'em-available' : '' }, [ text(nameOf(r)), E('strong', {}, text(state)) ]);
 			}));
 			if (!choices.length) {
 				return [ section(_('Radio status'), [ hint(errors.radio), availability ]) ];
 			}
 			var options = choices.map(function(r) { return [ r.id, nameOf(r) ]; });
-			var role = E('fieldset', { 'class': 'em-links', id: 'em-role' }, [ E('legend', {}, _('This device')) ]);
+			var role = E('fieldset', { 'class': 'em-links', id: 'em-role', 'aria-labelledby': 'em-role-title' });
 			function roleCard(value, label, action) {
 				var input = E('input', { id: 'em-' + value, type: 'radio', name: 'em-role', value });
-				role.appendChild(E('label', { 'for': input.id }, [ input, E('span', {}, [ E('strong', {}, label), E('small', {}, action) ]) ]));
+				role.appendChild(E('label', { 'for': input.id, 'class': 'em-' + value }, [
+					E('span', {}, [ E('strong', {}, label), E('small', {}, action) ]), input ]));
 				return input;
 			}
 			var controller = roleCard('controller', _('Main router'), _('Create a network'));
@@ -382,17 +441,21 @@ return view.extend({
 				if (resume) sessionStorage.removeItem('easymesh.stp');
 			} catch (e) {}
 			var port = select('port', info.ports.map(function(p) { return [ p, p ]; }));
-			var radio = select('radio', options), second = select('second', [ [ '', _('None') ] ].concat(options));
+			var radio = select('radio', options), second = select('second', options), third = select('third', options);
+			var slots = [ radio, second, third ];
 			var mode = select('mode', [ [ 'reuse', _('Keep local Wi-Fi names and passwords') ], [ 'unify', _('Use the primary band’s name and password') ],
 				[ 'manual', _('Enter a new name and password') ], [ 'split', _('Set names and passwords separately') ] ]);
-			var roaming = E('input', { id: 'em-roaming', type: 'checkbox' });
+			var roaming = E('input', { id: 'em-roaming', type: 'checkbox', role: 'switch', 'aria-labelledby': 'em-roam-title em-steering', 'aria-describedby': 'em-roam-help' });
 			var take = E('input', { id: 'em-take', type: 'checkbox' });
 			var local = choices.filter(function(r) { return r.reusable; });
 			var primary = local[0] || choices[0];
 			radio.value = primary.id;
-			var other = (local.length ? local : choices.filter(function(r) { return !r.aps.length || r.stock; }))
-				.find(function(r) { return r.band !== primary.band; });
-			if (other) second.value = other.id;
+			var defaults = local.length ? local : choices.filter(r => !r.aps.length || r.stock);
+			var initial = [ primary ];
+			for (var candidate of defaults)
+				if (!initial.some(r => r.band === candidate.band)) initial.push(candidate);
+			second.value = initial[1]?.id || '';
+			third.value = initial[2]?.id || '';
 			if (info.ports.length > 1) {
 				port.prepend(E('option', { value: '', disabled: true }, _('Choose an uplink port')));
 				port.value = '';
@@ -406,7 +469,7 @@ return view.extend({
 					key.type = key.type === 'password' ? 'text' : 'password';
 					toggle.textContent = key.type === 'password' ? _('Show') : _('Hide');
 				});
-				var title = E('strong'), current = E('small', { 'class': 'em-current' });
+				var title = E('strong'), current = E('small', { 'class': 'em-current' }), reading = E('span', { 'class': 'em-channel' });
 				var nameRow = row(_('Wi-Fi name'), ssid), secret = row(_('Wi-Fi password'), key);
 				secret.lastChild.prepend(E('div', { 'class': 'em-secret' }, [ key, toggle ]));
 				function errorFor(input, line) {
@@ -420,7 +483,7 @@ return view.extend({
 						input.setAttribute('aria-invalid', String(!!message));
 					};
 				}
-				var box = E('div', { 'class': 'em-stack em-credentials', role: 'group' }, [ E('div', { 'class': 'em-band' }, [ title, current ]), nameRow, secret ]);
+				var box = E('div', { 'class': 'em-stack em-credentials', role: 'group' }, [ E('div', { 'class': 'em-band' }, [ title, current, reading ]), nameRow, secret ]);
 				return { box, ssid, key, nameError: errorFor(ssid, nameRow), keyError: errorFor(key, secret), show: function(visible, radio) {
 					var label = radio ? band(radio) : '';
 					box.hidden = !visible;
@@ -428,10 +491,31 @@ return view.extend({
 					if (!visible || title.textContent !== label) { key.type = 'password'; toggle.textContent = _('Show'); }
 					title.textContent = label;
 					current.textContent = radio ? currentName(radio) : '';
+					reading.hidden = !radio;
+					if (radio) { reading.dataset.radio = radio.id; channelInfo(reading); }
+					else delete reading.dataset.radio;
 					box.setAttribute('aria-label', label || _('Wi-Fi settings'));
 				} };
 			}
-			var first = credentials(''), extra = credentials('2');
+			var first = credentials(''), extra = credentials('2'), last = credentials('3');
+			var entries = [ first, extra, last ], displayed = entries;
+			// Move split credentials only with their original radio and band.
+			function arrange(radios, old, form) {
+				var shared = radios.some(n => old.some(o => o && o.id === n.id && o.band === n.band));
+				var values = old.map(function(r, i) {
+					var suffix = i ? String(i + 1) : '';
+					return { ssid: form ? form.querySelector('#em-ssid' + suffix).value : entries[i].ssid.value,
+						key: form ? form.querySelector('#em-key' + suffix).value : entries[i].key.value };
+				});
+				slots.forEach(function(field, i) {
+					var r = radios[i];
+					field.value = r?.id || '';
+					var value = mode.value === 'split' ? values[old.findIndex(o => o && o.id === r?.id && o.band === r.band)] :
+						(i === 0 && shared ? values[0] : null);
+					entries[i].ssid.value = value?.ssid || '';
+					entries[i].key.value = value?.key || '';
+				});
+			}
 			// Preserve valid drafts across inventory changes. Require fresh consent.
 			var draft = content.querySelector('#em-setup[data-edited]');
 			if (draft) {
@@ -440,26 +524,13 @@ return view.extend({
 					if (!field.options) field.checked = old.checked;
 					else if (Array.from(field.options).some(o => o.value === old.value)) field.value = old.value;
 				}
-				// Keep split credentials with their radio, even if the primary disappears.
-				var mainId = draft.querySelector('#em-radio').value;
-				var extraId = draft.querySelector('#em-second').value;
-				var remaining = [ mainId, extraId ].filter(function(id) {
-					var old = model.radios.find(r => r.id === id);
-					return old && choices.some(r => r.id === id && r.band === old.band);
-				});
-				radio.value = remaining[0] || primary.id;
-				second.value = remaining[1] || '';
-				function restore(entry, suffix) {
-					entry.ssid.value = draft.querySelector('#em-ssid' + suffix).value;
-					entry.key.value = draft.querySelector('#em-key' + suffix).value;
-				}
-				if (remaining.length) {
-					restore(first, mode.value === 'split' && remaining[0] === extraId ? '2' : '');
-					if (mode.value === 'split' && second.value) restore(extra, '2');
-				}
+				var before = slots.map(field => model.radios.find(r => r.id === draft.querySelector('#' + field.id).value));
+				var remaining = before.filter(old => old && choices.some(r => r.id === old.id && r.band === old.band));
+				arrange(remaining.length ? remaining : [ primary ], before, draft);
 			}
 			var enable, issue, next = hint(''), prepare = preparation(info), guide = hint(''), advice = hint(''), summary = E('div', { id: 'em-summary' });
-			var support = hint(_('Ethernet and wireless are supported. Choose the connection mode on the additional router.'));
+			var support = hint(_('Choose the connection mode on the additional router.'));
+			var wifiHint = hint(_('Use local Wi-Fi settings or set a name and password for each band.'));
 			support.classList.add('em-support');
 			next.id = 'em-next';
 			next.setAttribute('aria-live', 'polite');
@@ -479,31 +550,27 @@ return view.extend({
 				checks.set(r.band, check);
 				bands.appendChild(E('label', { 'for': check.id }, [ check, text(band(r)) ]));
 				check.addEventListener('change', function(event) {
-					if (event.target.checked) {
-						var candidate = choices.find(c => c.band === r.band && c.reusable) || r;
-						second.value = candidate.id;
-					} else if (second.value) {
-						if (selected(radio).band === r.band) {
-							radio.value = second.value;
-							if (mode.value === 'split') {
-								first.ssid.value = extra.ssid.value;
-								first.key.value = extra.key.value;
-							}
-						}
-						second.value = '';
-					}
+					var radios = slots.map(selected).filter(Boolean);
+					var next = radios.filter(c => c.band !== r.band);
+					if (event.target.checked) next.push(choices.find(c => c.band === r.band && c.reusable) || r);
+					arrange(next, radios);
 					update(event);
 				});
 			}
 			var modeRow = row(_('Name and password'), mode);
 			var primaryRow = row(_('Primary band'), radio, _('Use the same primary band as the main router for wireless backhaul.'));
-			var extraRow = row(_('Additional band'), second);
+			var extraRow = row(_('Additional band'), second), thirdRow = row(_('Third band'), third);
 			var multiple = choices.length > checks.size;
-			var advanced = E('details', { id: 'em-advanced' }, [ E('summary', {}, _('Advanced settings')), E('div', { 'class': 'em-stack' }, [
-				E('div', { 'class': 'em-pair' }, [ primaryRow, extraRow ]),
-				row(_('Roaming assistance'), roaming, _('Enable 802.11k/v and prplMesh steering. Leave off when using another steering service.')), availability ]) ]);
+			if (!multiple) choices.forEach(function(r, i) { radio.options[i].textContent = band(r); });
+			var assist = E('div', { 'class': 'cbi-value' }, [
+				E('span', { 'class': 'cbi-value-title', id: 'em-roam-title' }, _('Roaming assistance')),
+				E('label', { 'class': 'em-toggle', 'for': roaming.id }, [
+					E('span', { id: 'em-steering' }, _('802.11k/v and prplMesh steering')), roaming ]),
+				E('div', { 'class': 'cbi-value-description', id: 'em-roam-help' }, _('Leave off when using another steering service.')) ]);
+			var advanced = E('details', { id: 'em-advanced' }, [ E('summary', {}, _('Advanced settings')),
+				E('div', { 'class': 'em-stack' }, [ E('div', { 'class': 'em-pair' }, [ primaryRow, extraRow, thirdRow, assist ]), availability ]) ]);
 			advanced.open = !!content.querySelector('#em-advanced[open]');
-			var previous = radio.value;
+			var previous = slots.map(selected).filter(Boolean);
 			function currentName(r) { return _('Current: %s').format(r.aps[0]?.ssid || _('Not configured')); }
 			function selected(field) { return choices.find(function(r) { return r.id === field.value; }); }
 			function update(event) {
@@ -512,32 +579,33 @@ return view.extend({
 				var preparing = agent && !!info.prepare;
 				prepare.hidden = !preparing;
 				var main = selected(radio);
-				// Switching the primary band keeps each network on its original band.
-				if (event?.target === radio && main.band === selected(second)?.band) {
-					second.value = previous;
-					if (mode.value === 'split') {
-						[ first.ssid.value, extra.ssid.value ] = [ extra.ssid.value, first.ssid.value ];
-						[ first.key.value, extra.key.value ] = [ extra.key.value, first.key.value ];
-					}
+				if (slots.includes(event?.target)) {
+					var index = slots.indexOf(event.target), target = selected(event.target);
+					var nextRadios = previous.slice(), from = previous.findIndex(r => r.band === target.band);
+					if (from >= 0) nextRadios[from] = previous[index];
+					nextRadios[index] = target;
+					arrange(nextRadios, previous);
 				}
-				previous = radio.value;
+				var radios = slots.map(selected).filter(Boolean), aux = radios[1];
+				previous = radios;
 				var needsProtection = backup && !main.restricted && !info.stp && !!info.stpSection && !info.dhcp && !info.blocked && info.bridge;
 				protection.hidden = !needsProtection;
-				settings.hidden = footer.hidden = preparing || needsProtection;
+				settings.hidden = advanced.hidden = footer.hidden = preparing || needsProtection;
 				support.hidden = agent || info.blocked || !info.bridge;
 				context.textContent = preparing ? _('Prepare additional router') : needsProtection ? _('Loop protection') : _('Wi-Fi settings');
 				guide.hidden = !agent || preparing || info.blocked || !info.bridge || agent && info.dhcp;
 				backhaul.hidden = !agent || preparing;
 				ethernet.hidden = !wired || info.ports.length < 2 || preparing || needsProtection;
 				portSummary.hidden = !wired || preparing || needsProtection || info.ports.length !== 1;
-				Array.from(second.options).forEach(function(o, i) { o.disabled = i > 0 && choices[i-1].band === main.band; });
-				if (second.selectedOptions[0] && second.selectedOptions[0].disabled) second.value = '';
-				var aux = selected(second), radios = aux ? [ main, aux ] : [ main ];
+				[ second, third ].forEach(function(slot, i) {
+					Array.from(slot.options).forEach(function(option, j) { option.disabled = choices[j].band !== radios[i+1]?.band; });
+				});
 				for (var [ name, field ] of checks) {
-					field.checked = main.band === name || aux?.band === name;
+					field.checked = radios.some(r => r.band === name);
 					field.disabled = field.checked && !aux;
 				}
 				mode.options[0].disabled = !radios.every(function(r) { return r.reusable; });
+				wifiHint.hidden = settings.hidden || !aux || mode.options[0].disabled;
 				mode.options[1].disabled = !aux || !main.reusable;
 				mode.options[3].disabled = mode.options[3].hidden = !aux;
 				mode.options[1].hidden = !aux;
@@ -545,11 +613,18 @@ return view.extend({
 				if (mode.options[2].textContent !== manual) mode.options[2].textContent = manual;
 				modeRow.hidden = !aux && !main.reusable;
 				primaryRow.hidden = !aux && !multiple;
-				extraRow.hidden = !multiple || !aux;
+				extraRow.hidden = !multiple || !aux || (checks.size > 2 && choices.filter(r => r.band === aux.band).length < 2);
+				thirdRow.hidden = !radios[2] || choices.filter(r => r.band === radios[2].band).length < 2;
+				security.hidden = !radios.some(r => r.band === '6g');
 				if (mode.selectedOptions[0].disabled) mode.value = mode.value === 'split' || mode.options[0].disabled ? 'manual' : 'reuse';
 				var split = mode.value === 'split', reuse = mode.value === 'reuse', unify = mode.value === 'unify';
 				first.show(!reuse && !unify, split && main);
 				extra.show(split, split && aux);
+				last.show(split && !!radios[2], split && radios[2]);
+				// Keep the form and tab order aligned with the band buttons. RPC slots stay primary-first.
+				var ordered = choices.filter(r => radios.includes(r));
+				displayed = split ? ordered.map(r => entries[radios.indexOf(r)]).concat(entries.slice(radios.length)) : entries;
+				inputGrid.replaceChildren(...displayed.map(entry => entry.box));
 				inputs.hidden = reuse || unify;
 				if (guide.hidden) guide.textContent = '';
 				else if (follow && main.restricted) {
@@ -563,10 +638,20 @@ return view.extend({
 				summary.hidden = split || replace.hidden;
 				summary.replaceChildren();
 				if (!summary.hidden) {
-					for (var r of radios)
-						summary.appendChild(E('div', { 'class': 'em-band' }, [ E('strong', {}, text(band(r))),
-							E('small', { 'class': 'em-current' }, text(currentName(r))) ]));
-					if (reuse) summary.appendChild(hint(agent ? _('Check that the name and password for each band match the main router’s settings.') : _('No need to re-enter passwords.')));
+					var same = aux && main.aps[0]?.ssid && radios.every(r => r.aps[0]?.ssid === main.aps[0].ssid);
+					function networkName(radio) {
+						return E('small', { 'class': 'em-current' }, [ text(_('Current network') + '  '),
+							E('b', {}, text(radio.aps[0]?.ssid || _('Not configured'))) ]);
+					}
+					if (same) summary.appendChild(networkName(main));
+					for (var r of ordered) {
+						var reading = E('span', { 'class': 'em-channel', 'data-radio': r.id });
+						channelInfo(reading);
+						var item = E('div', { 'class': 'em-band' }, [ E('strong', {}, text(band(r))), reading ]);
+						if (!same) item.prepend(networkName(r));
+						summary.appendChild(item);
+					}
+					if (reuse && agent) summary.appendChild(hint(_('Check that the name and password for each band match the main router’s settings.')));
 				}
 				take.checked = false;
 				enable = radios.some(function(r) { return r.disabled; });
@@ -574,7 +659,7 @@ return view.extend({
 				advice.hidden = replace.hidden || reuse;
 				advice.className = unify ? 'alert-message warning' : 'cbi-section-descr';
 				advice.textContent = advice.hidden ? '' : unify ?
-					_('Both bands will use the name and password of “%s”.').format(main.aps[0].ssid) : _('The new names and passwords will replace the current ones on the selected bands.');
+					_('All selected bands will use the name and password of “%s”.').format(main.aps[0].ssid) : _('The new names and passwords will replace the current ones on the selected bands.');
 				issue = info.blocked ? 'conflict' : !info.bridge ? 'bridge' : agent && info.dhcp ? 'dhcp' :
 					follow && main.restricted ? 'restricted' : backup && !info.stp ? 'stp' : wired && !port.value ? 'port' : '';
 				validate(event);
@@ -582,12 +667,14 @@ return view.extend({
 			function validate(event) {
 				if (event && !stale && notice.firstChild) notice.replaceChildren();
 				var reason = errors[issue], incomplete = false, nameInvalid = false, keyInvalid = false;
-				for (var entry of [ first, extra ]) {
+				var names = new Set();
+				for (var entry of displayed) {
 					if (entry.box.hidden) continue;
 					var name = entry.ssid.value, key = entry.key.value;
 					var badName = name && (!name.trim() || new Blob([ name ]).size > 32 || /[\x00-\x1f\x7f"\\]/.test(name));
 					var badKey = key && (!/^[ -~]{8,63}$/.test(key) || /["\\]/.test(key));
-					var duplicate = entry === extra && name && name === first.ssid.value;
+					var duplicate = name && names.has(name);
+					names.add(name);
 					entry.nameError(badName ? _('Use 1–32 bytes. The name cannot be blank or contain control characters, double quotes or backslashes.') : duplicate ? errors.duplicate : '');
 					entry.keyError(badKey ? _('Use 8–63 printable ASCII characters without double quotes or backslashes.') : '');
 					if (badKey) keyInvalid = true;
@@ -608,12 +695,13 @@ return view.extend({
 			}
 			var edits = 0;
 			var preview = button('preview', _('Review changes'), 'cbi-button-positive', function() {
-				var stamp = edits, reviewed = inventory([ selected(radio), selected(second) ].filter(Boolean));
+				var stamp = edits, reviewed = inventory(slots.map(selected).filter(Boolean));
 				var unify = mode.value === 'unify', reuse = mode.value === 'reuse' || unify, split = mode.value === 'split';
 				var link = policy(), uplink = agentRole.checked && link !== 'wireless' ? port.value : '';
 				var args = [ agentRole.checked ? agentRole.value : controller.value, link, uplink, radio.value, second.value, reuse ? '' : first.ssid.value,
 					reuse ? '' : first.key.value, roaming.checked, take.checked, reuse, unify, split,
-					split ? extra.ssid.value : '', split ? extra.key.value : '', enable ];
+					split ? extra.ssid.value : '', split ? extra.key.value : '', enable, third.value,
+					split ? last.ssid.value : '', split ? last.key.value : '' ];
 				perform('preview', args, function(v) {
 					// Consent covers only the access points shown before the preview request.
 					if (stamp !== edits || inventory(v.plan.selected) !== reviewed) {
@@ -624,7 +712,7 @@ return view.extend({
 					dialog(_('Review changes'), [ network(v.plan), hint(_('Wi-Fi will restart. Reconnect and confirm within 180 seconds. Otherwise, EasyMesh will attempt to restore the previous settings.')) ],
 						'apply', _('Apply and test'), function() {
 							if (stamp !== edits) return message(errors.changed);
-							first.key.value = extra.key.value = '';
+							entries.forEach(entry => { entry.key.value = ''; });
 							take.checked = false;
 							validate();
 							perform('apply', args.concat(v.revision));
@@ -632,25 +720,27 @@ return view.extend({
 				});
 			});
 			take.addEventListener('change', validate);
-			[ controller, agentRole, ...links, radio, second, port, mode, roaming ].forEach(function(el) { el.addEventListener('change', update); });
+			[ controller, agentRole, ...links, ...slots, port, mode, roaming ].forEach(function(el) { el.addEventListener('change', update); });
 			var portSummary = rows([ [ _('Uplink port'), info.ports[0] ] ]);
 			var protection = E('div', { 'class': 'em-stack' }, [
 				hint(_('Enable loop protection for wireless backup. Keep your computer connected by cable.')),
 				E('div', {}, [ protect ]) ]);
-			var inputGrid = E('div', { 'class': 'em-pair' }, [ first.box, extra.box ]);
-			var keyHelp = E('small', { id: 'em-key-help' }, _('WPA2-Personal password: 8–63 printable ASCII characters.'));
+			var inputGrid = E('div', { 'class': 'em-pair' }, entries.map(entry => entry.box));
+			var security = hint(_('6 GHz uses WPA3. WPS is unavailable on this band.'));
+			var keyHelp = E('small', { id: 'em-key-help' }, _('Wi-Fi password: 8–63 printable ASCII characters.'));
 			var inputs = E('div', { 'class': 'em-stack' }, [ inputGrid, keyHelp ]);
 			var settings = E('div', { 'class': 'em-stack' }, [
-				E('div', { 'class': 'em-pair' }, [ bands, modeRow ]), summary,
-				advice, inputs, advanced ]);
+				E('div', { 'class': 'em-pair' }, [ bands, modeRow ]), security, summary,
+				advice, inputs ]);
 			var footer = E('div', { 'class': 'em-footer' }, [ E('div', {}, [ replace, next ]), preview ]);
 			inputGrid.addEventListener('input', validate);
 			var context = E('h3');
 			var setupBox = E('div', { 'class': 'cbi-section' }, [
-				E('div', { 'class': 'em-pane' }, [ E('h3', {}, _('Network setup')),
-					E('div', { 'class': 'em-stack' }, [ role, support,
+				E('div', { 'class': 'em-pane' }, [ E('div', { 'class': 'em-lead' }, [ E('h3', { id: 'em-role-title' }, _('This device')), support ]),
+					E('div', { 'class': 'em-stack' }, [ role,
 						E('div', { 'class': 'em-pair' }, [ backhaul, ethernet, portSummary ]), guide ]) ]),
-				E('div', { 'class': 'em-pane' }, [ context, prepare, protection, settings ]), footer ]);
+				E('div', { 'class': 'em-pane' }, [ E('div', { 'class': 'em-lead' }, [ context, wifiHint ]), prepare, protection, settings ]),
+				advanced, footer ]);
 			update();
 			setupBox.id = 'em-setup';
 			function edited() { edits++; setupBox.dataset.edited = '1'; }
@@ -735,7 +825,7 @@ return view.extend({
 			} else {
 				if (waiting) parts.push(hint(waiting));
 				else if (owner && writableNow) parts.push(hint(_('On the router you want to add, open EasyMesh and select “Additional router”.')));
-				if (owner && ready && writableNow) actions.appendChild(button('pair', _('Start WPS'), 'cbi-button-action', function() {
+				if (owner && ready && writableNow && p.selected[0].band !== '6g') actions.appendChild(button('pair', _('Start WPS'), 'cbi-button-action', function() {
 					dialog(_('Pair a device'), [ hint(_('WPS opens a pairing window on the primary band. Nearby devices may also join.')) ],
 						'pair-now', _('Start WPS'), function() { perform('pair', transaction, function() { message(_('WPS started. Check the device for pairing progress.')); }); });
 				}));
@@ -807,7 +897,9 @@ return view.extend({
 		}
 		function draw(info) {
 			var allowed = !!L.hasViewPermission();
+			channels = info?.channels;
 			if (!info) {
+				content.querySelectorAll('.em-channel[data-radio]').forEach(channelInfo);
 				stale = true; fingerprint = '';
 				message(_('EasyMesh is unreachable. Reconnect to the router and refresh.'));
 				notice.appendChild(button('retry', _('Retry'), 'cbi-button-action', refresh));
@@ -819,8 +911,9 @@ return view.extend({
 			stale = false;
 			// A fluctuating RSSI or countdown should not replace controls or move focus.
 			var hash = JSON.stringify([ allowed, info.plan ? { ...info, remaining: info.remaining > 0,
-				state: { ...info.state, signal: null } } : info ]);
+				state: { ...info.state, signal: null } } : { ...info, channels: null } ]);
 			if (fingerprint === hash) {
+				if (!info.plan) content.querySelectorAll('.em-channel[data-radio]').forEach(channelInfo);
 				if (info.pending && info.plan && info.remaining > 0 && model.remaining !== info.remaining) {
 					content.querySelector('#em-countdown').textContent = timeLeft(info);
 					content.querySelector('#em-trial progress').value = info.remaining;

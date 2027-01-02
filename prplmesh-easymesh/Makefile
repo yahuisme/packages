@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=prplmesh-easymesh
 PKG_VERSION:=6.3.0
-PKG_RELEASE:=6
+PKG_RELEASE:=7
 
 PKG_SOURCE:=prplMesh-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://gitlab.com/prpl-foundation/prplmesh/prplMesh/-/archive/$(PKG_VERSION)/
@@ -91,6 +91,8 @@ define Package/prplmesh-easymesh/install
 	$(LN) ../../share/prplmesh $(1)/usr/libexec/prplmesh/share
 	$(LN) ../../share/prplmesh/config $(1)/usr/libexec/prplmesh/config
 	$(CP) $(PKG_INSTALL_DIR)/usr/libexec/prplmesh/lib/*.so* $(1)/usr/lib/
+	# Expose 6 GHz only with the matching AP and station backend.
+	touch $(1)/usr/share/prplmesh/easymesh-6g
 	$(INSTALL_BIN) ./files/prplmesh.init $(1)/etc/init.d/prplmesh
 	$(INSTALL_CONF) ./files/prplmesh.config $(1)/etc/config/prplmesh
 endef

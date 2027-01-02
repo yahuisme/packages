@@ -38,6 +38,8 @@ config wifi-iface visitor
  option ssid Visitors
 """
         self.wifi.write_text(self.orig)
+        (p / 'usr/share/prplmesh').mkdir(parents=True)
+        (p / 'usr/share/prplmesh/easymesh-6g').touch()
         self.engine = p / 'etc/config/prplmesh'
         self.engine.write_text((ENGINE / 'files/prplmesh.config').read_text())
         (p / 'etc/config/network').write_text('config interface lan\n option device br-lan\n')
@@ -277,6 +279,10 @@ config wifi-iface visitor
         path.write_text('4\n')
         self.assertEqual(self.rpc('confirm').get('error'),'offline')
         path.write_text('3\n')
+        good = self.program.read_text()
+        self.program.write_text(good.replace('5745', '6135'))
+        self.assertEqual(self.rpc('confirm').get('error'), 'offline')
+        self.program.write_text(good)
         session = self.root / 'var/run/rpcd/uci-admin'
         session.mkdir(parents=True)
         (session / 'dhcp').touch()
@@ -473,6 +479,180 @@ if (ARGV[2] == 'commit' && !c.commit('dhcp')) exit(2);"""
         self.wifi.write_text(config)
         return dict(self.args, role='controller', second='radio1', take=True, reuse=True,
                     ssid='', key=''), config
+
+    def six(self, ssid='Main'):
+        args, original = self.homes(True)
+        original += ("config wifi-device radio6\n option type mac80211\n option band 6g\n option channel 37\n"
+                     "config wifi-iface home6\n option device radio6\n option network lan\n option mode ap\n"
+                     f" option ssid {ssid}\n option key firstKey\n option encryption sae\n option ieee80211w 2\n")
+        self.wifi.write_text(original)
+        return dict(args, third='radio6'), original
+
+    def test_old_backend(self):
+        args, _ = self.six()
+        (self.root / 'usr/share/prplmesh/easymesh-6g').unlink()
+        self.assertEqual(self.rpc('preview', **args).get('error'), 'radio')
+        self.assertTrue(self.rpc('preview', **dict(args, third=''))['ok'])
+
+    def test_tri_band(self):
+        args, original = self.six()
+        radios = self.rpc('status')['radios']
+        self.assertEqual([r['band'] for r in radios], ['5g', '2g', '6g'])
+        self.assertTrue(radios[2]['reusable'])
+        v = self.rpc('preview', **args)
+        self.assertEqual(v['plan']['networks'], ['Main'] * 3)
+        self.assertNotIn('firstKey', json.dumps(v))
+        self.assertTrue(self.rpc('apply', **args)['ok'])
+        mesh = self.engine.read_text()
+        self.assertIn("option mandatory_interfaces 'wlan0,wlan1,wlan2'", mesh)
+        self.assertEqual(mesh.count('config bss_profile'), 2)
+        self.assertIn("option bands '5g 2g'", mesh)
+        self.assertIn("option bands '6g'", mesh)
+        self.assertIn("option encryption 'sae'", mesh)
+        six = self.wifi.read_text().split("config wifi-iface 'home6'")[1]
+        for setting in ["encryption 'sae'", "ieee80211w '2'", "sae_pwe '1'", "multi_ap '3'", "wps_pushbutton '0'"]:
+            self.assertIn(setting, six)
+        self.assertNotIn('multi_ap_backhaul_key', six)
+        self.assertIn("option channel '37'", self.wifi.read_text())
+        self.assertTrue(self.rpc('rollback')['ok'])
+        self.assertEqual(self.wifi.read_text(), original)
+
+    def test_six_backhaul(self):
+        args, original = self.six()
+        for policy in ['wireless', 'auto', 'wired']:
+            request = dict(args, role='agent', policy=policy, radio='radio6', third='radio0')
+            self.assertTrue(self.rpc('apply', **request)['ok'])
+            mesh, wifi = self.engine.read_text(), self.wifi.read_text()
+            self.assertIn("option mode_enabled 'WPA3-Personal'", mesh)
+            self.assertIn("option backhaul_band '6GHz'", mesh)
+            if policy == 'wired':
+                self.assertNotIn('wlan0-sta', wifi)
+                self.assertIn("option channel '37'", wifi)
+            else:
+                self.assertIn("option channel 'auto'", wifi)
+                sta = wifi.split("config wifi-iface 'em_sta'")[1]
+                for setting in ["device 'radio6'", "encryption 'sae'", "ieee80211w '2'", "sae_pwe '1'", "multi_ap_backhaul_sta '1'"]:
+                    self.assertIn(setting, sta)
+            self.assertTrue(self.rpc('rollback')['ok'])
+            self.assertEqual(self.wifi.read_text(), original)
+        self.assertTrue(self.rpc('apply', **dict(args, radio='radio6', second='', third=''))['ok'])
+        (self.root / 'etc/easymesh/pending').rename(self.root / 'etc/easymesh/active')
+        self.assertEqual(self.rpc('pair').get('error'), 'unsupported')
+
+    def test_six_roaming_backhaul(self):
+        args, original = self.six()
+        for role in ['controller', 'agent']:
+            request = dict(args, role=role, policy='wireless', radio='radio6', third='radio0', roaming=True)
+            self.assertTrue(self.rpc('apply', **request)['ok'])
+            mesh, wifi = self.engine.read_text(), self.wifi.read_text()
+            for flag in ['ieee80211k', 'rrm_neighbor_report', 'rrm_beacon_report', 'bss_transition']:
+                self.assertEqual(wifi.count(f"option {flag} '1'"), 3)
+            for flag in ['client_11k_roaming', 'client_roaming', 'band_steering']:
+                self.assertIn(f"option {flag} '1'", mesh)
+            self.assertEqual(wifi.count("option mode 'ap'"), 3)
+            self.assertEqual(mesh.count('option sta_iface'), int(role == 'agent'))
+            self.assertIn("option backhaul_band '6GHz'", mesh)
+            self.assertIn("option mode_enabled 'WPA3-Personal'", mesh)
+            if role == 'agent':
+                self.assertIn("option sta_iface 'wlan0-sta'", mesh.split("config wifi-device 'radio1'")[0])
+                self.assertIn("option device 'radio6'", wifi.split("config wifi-iface 'em_sta'")[1])
+            self.assertTrue(self.rpc('rollback')['ok'])
+            self.assertEqual(self.wifi.read_text(), original)
+
+    def test_backhaul_recovery(self):
+        patch = (ENGINE / 'patches/600-6ghz.patch').read_text()
+        recovery = patch.partition('+++ b/agent/src/beerocks/slave/tasks/controller_connectivity_task.cpp')[2].split('\n--- a/')[0]
+        self.assertIn('-                db->device_conf.back_radio.ssid = it->credentials.front().ssid;', recovery)
+        self.assertIn('-                    wsc_to_bwl_authentication(it->credentials.front().auth_type);', recovery)
+        self.assertIn('radio->back.iface_name.empty()', recovery)
+        self.assertIn('selected_iface_name = radio->back.iface_name;', recovery)
+
+    def test_six_confirm(self):
+        args, original = self.six()
+        args.update(role='agent', radio='radio6', third='radio0', policy='wireless')
+        self.assertTrue(self.rpc('apply', **args)['ok'])
+        (self.root / 'var/run/easymesh.state').write_text('123 1 1 wireless 02:01:02:03:04:05 wlan0-sta\n')
+        (self.root / 'proc/123').mkdir(parents=True)
+        (self.root / 'proc/123/exe').symlink_to('/usr/libexec/prplmesh/bin/beerocks_agent')
+        for name in ['wlan0','wlan1','wlan2','wlan0-sta']:
+            port = self.root / 'sys/class/net/br-lan/brif' / name
+            port.mkdir()
+            (port / 'state').write_text('3\n')
+        code = self.program.read_text().replace("fs.stat(run + 'hostapd/' + name)?.type == 'socket'", 'true')
+        code = code.replace('return null; let p = fs.popen(',
+            r"return 'Connected to xx\nfreq: 6135\n4addr: on\n'; let p = fs.popen(")
+        for freq in ['5745','2412','6130','']:
+            self.program.write_text(code.replace('6135', freq))
+            self.assertEqual(self.rpc('confirm').get('error'), 'offline')
+        self.program.write_text(code)
+        third = self.root / 'sys/class/net/br-lan/brif/wlan2/state'
+        third.write_text('4\n')
+        self.assertEqual(self.rpc('confirm').get('error'), 'offline')
+        third.write_text('3\n')
+        self.assertTrue(self.rpc('confirm')['ok'])
+        self.assertTrue(self.rpc('disable')['ok'])
+        self.assertEqual(self.wifi.read_text(), original)
+
+    def test_tri_split(self):
+        args, original = self.six('Six')
+        args.update(reuse=False, split=True, ssid='Five', key='firstKey', ssid2='Two', key2='secondKey',
+                    ssid3='Six', key3='thirdKey')
+        for bad, reason in [({'third':'radio1'}, 'radio'), ({'second':''}, 'credentials'),
+                            ({'ssid3':'Two'}, 'duplicate'), ({'key3':''}, 'credentials'), ({'third':''}, 'credentials')]:
+            self.assertEqual(self.rpc('preview', **dict(args, **bad)).get('error'), reason)
+        self.assertTrue(self.rpc('apply', **args)['ok'])
+        self.assertEqual(self.engine.read_text().count('config bss_profile'), 3)
+        self.assertEqual(self.rpc('status')['plan']['networks'], ['Five','Two','Six'])
+        self.assertNotIn('thirdKey', json.dumps(self.rpc('status')))
+        self.assertTrue(self.rpc('rollback')['ok'])
+        for bad in [original.replace('encryption sae', 'encryption psk2'), original.replace('home6', 'em_ap2').replace('mode ap','mode sta'),
+                    original + ' option network guest\n', original + ' option ieee80211w 0\n']:
+            self.wifi.write_text(bad)
+            self.assertEqual(self.rpc('preview', **args).get('error'), 'radio')
+        self.wifi.write_text(original.split('config wifi-iface home6')[0])
+        self.assertTrue(self.rpc('apply', **dict(self.args, role='controller', radio='radio6'))['ok'])
+        self.assertIn("option encryption 'sae'", self.wifi.read_text())
+
+    def test_live_channels(self):
+        self.homes(True)
+        # Join by named AP, not by order, SSID or phy number. Never return netifd config.
+        devices = {f'radio{i}': {'up': True, 'interfaces': [
+            {'section': f'home{i}', 'ifname': f'phy3-ap{i}', 'config': {'key': 'private-key'}}]} for i in (0, 1)}
+        dump = ('phy#3\n\tInterface phy3-ap1\n\t\ttype AP\n\t\tchannel 11 (2462 MHz), width: 20 MHz, center1: 2462 MHz\n'
+                '\tInterface phy3-ap0\n\t\ttype AP\n\t\tchannel 149 (5745 MHz), width: 80 MHz, center1: 5775 MHz\n')
+        code = self.program.read_text().replace('function capture(cmd) {', """function capture(cmd) {
+            if (cmd == 'ubus -t 1 call network.wireless status') return fs.readfile(ROOT + '/net');
+            if (cmd == 'timeout 1 iw dev') return fs.readfile(ROOT + '/iw');""")
+        self.program.write_text(code)
+
+        def readings(output=dump, net=None):
+            (self.root / 'net').write_text(json.dumps(devices) if net is None else net)
+            (self.root / 'iw').write_text(output)
+            result = self.rpc('status')
+            self.assertTrue(result['ok'])
+            self.assertNotIn('private-key', json.dumps(result))
+            return result.get('channels', {})
+
+        both = {'radio0': {'channel': 149, 'width': '80'}, 'radio1': {'channel': 11, 'width': '20'}}
+        self.assertEqual(readings(), both)
+        self.six()
+        devices['radio6'] = {'up': True, 'interfaces': [{'section':'home6','ifname':'phy3-ap6'}]}
+        six = dump+'\tInterface phy3-ap6\n\t\ttype AP\n\t\tchannel 37 (6135 MHz), width: 320 MHz\n'
+        self.assertEqual(readings(six), {**both, 'radio6':{'channel':37, 'width':'320'}})
+        self.assertNotIn('radio6', readings(six.replace('6135', '5185')))
+        self.assertNotIn('radio6', readings(six.replace('37 (6135', '36 (6130')))
+        self.assertEqual(readings(six.replace('37 (6135', '2 (5935'))['radio6']['channel'], 2)
+        del devices['radio6']
+        self.assertEqual(readings(dump.replace('80 MHz', '80+80 MHz'))['radio0']['width'], '80+80')
+        self.assertEqual(readings(dump.replace('20 MHz', '20 MHz (no HT)'))['radio1'], both['radio1'])
+        self.assertEqual(readings(dump.replace('80 MHz', 'unknown'))['radio0'], {'channel': 149})
+        self.assertNotIn('radio0', readings(dump.replace('5745', '6695')))
+        self.assertNotIn('radio0', readings(dump.replace('type AP', 'type managed')))
+        self.assertEqual(readings(net='{'), {})
+        self.assertEqual(readings(''), {})
+        devices['radio0']['interfaces'][0]['section'] = 'guest'
+        devices['radio1']['up'] = False
+        self.assertEqual(readings(), {})
 
     def test_reuse_local_aps(self):
         args, original = self.homes()
@@ -794,7 +974,13 @@ prepare_instances
                       'wan_monitor::ELinkState::eDown', 'get_4addr_mode()', 'SELECT_NETWORK',
                       'sta_wlan_hal->attach(false)', 'wpa_ctrl_event->connect_step()',
                       '"ATTACH", 6, MSG_DONTWAIT', 'if (attach_expired())',
-                      'std::free(err_buf)', 'uci_free_context(ctx)']:
+                      'std::free(err_buf)', 'uci_free_context(ctx)', 'WiFiSec::WPA3_PSK',
+                      'requested_band == eFreqType::FREQ_6G', 'WSC_AUTH_SAE', '"sae_pwe", "1"',
+                      '"GET_NETWORK " + id + " ieee80211w"', 'NL80211_CHAN_WIDTH_320',
+                      'channels_table[2] = {{beerocks::BANDWIDTH_20, {2, {2, 2}}}}',
+                      'beerocks::BANDWIDTH_320_1', 'beerocks::BANDWIDTH_320_2',
+                      'resolve_320mhz(if_info.channel, if_info.frequency_center1)',
+                      'resolve_320mhz(channel, center_freq)']:
             with self.subTest(contract=value):
                 self.assertTrue(value in additions, value)
 

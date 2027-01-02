@@ -18,8 +18,8 @@ msgstr "设置已更改，请核对后重试。"
 msgid "Enter a name of 1–32 bytes and a password of 8–63 printable ASCII characters. Omit double quotes and backslashes."
 msgstr "Wi-Fi 名称为 1–32 字节，密码为 8–63 个可打印 ASCII 字符。均不能含双引号或反斜杠。"
 
-msgid "Use different names for the two bands, or select “Use the same name and password”."
-msgstr "分别设置时，两个频段的名称不能相同。如需同名，请选「使用相同名称和密码」。"
+msgid "Use different names for each band, or select “Use the same name and password”."
+msgstr "分别设置时，各频段的名称不能相同。如需同名，请选「使用相同名称和密码」。"
 
 msgid "Select an enabled radio for each band. Guest networks, multiple interfaces and custom settings can prevent setup."
 msgstr "每个频段请选择一个已启用的无线设备。访客网络、多接口或特殊配置可能影响组网。"
@@ -141,9 +141,6 @@ msgstr "无线设备状态"
 msgid "Connection mode"
 msgstr "连接方式"
 
-msgid "None"
-msgstr "无"
-
 msgid "Keep local Wi-Fi names and passwords"
 msgstr "沿用本机的名称和密码"
 
@@ -159,8 +156,11 @@ msgstr "隐藏"
 msgid "Wi-Fi password"
 msgstr "Wi-Fi 密码"
 
-msgid "WPA2-Personal password: 8–63 printable ASCII characters."
-msgstr "WPA2 个人版密码：8–63 个可打印 ASCII 字符。"
+msgid "Wi-Fi password: 8–63 printable ASCII characters."
+msgstr "Wi-Fi 密码：8–63 个可打印 ASCII 字符。"
+
+msgid "6 GHz uses WPA3. WPS is unavailable on this band."
+msgstr "6 GHz 使用 WPA3，不支持 WPS 配对。"
 
 msgid "Wi-Fi name"
 msgstr "Wi-Fi 名称"
@@ -195,11 +195,17 @@ msgstr "使用无线回程时，两台路由器的主频段须一致。"
 msgid "Additional band"
 msgstr "附加频段"
 
+msgid "Third band"
+msgstr "第三频段"
+
 msgid "Roaming assistance"
 msgstr "辅助漫游"
 
-msgid "Enable 802.11k/v and prplMesh steering. Leave off when using another steering service."
-msgstr "启用 802.11k/v 和 prplMesh 终端引导。若已使用其他引导服务，请保持关闭。"
+msgid "802.11k/v and prplMesh steering"
+msgstr "802.11k/v 与 prplMesh 终端引导"
+
+msgid "Leave off when using another steering service."
+msgstr "若已使用其他终端引导服务，请保持关闭。"
 
 msgid "Loop protection"
 msgstr "环路保护"
@@ -222,14 +228,14 @@ msgstr "未配置"
 msgid "Check that the name and password for each band match the main router’s settings."
 msgstr "请核对各频段的 Wi-Fi 名称和密码，确保与主路由一致。"
 
-msgid "No need to re-enter passwords."
-msgstr "无需重新输入密码。"
+msgid "Use local Wi-Fi settings or set a name and password for each band."
+msgstr "可沿用本机设置，也可分频段设置。"
 
 msgid "Enable the selected radios and let EasyMesh manage their Wi-Fi settings (required)"
 msgstr "启用所选频段并授权 EasyMesh 管理 Wi-Fi（必选）"
 
-msgid "Both bands will use the name and password of “%s”."
-msgstr "两个频段将共用「%s」的名称和密码。"
+msgid "All selected bands will use the name and password of “%s”."
+msgstr "所选频段将共用「%s」的名称和密码。"
 
 msgid "The new names and passwords will replace the current ones on the selected bands."
 msgstr "所选频段原有的 Wi-Fi 名称和密码将被替换。"
@@ -252,8 +258,8 @@ msgstr "无线备用回程需要环路保护。请保持电脑与子路由的有
 msgid "Name and password"
 msgstr "配置方式"
 
-msgid "Network setup"
-msgstr "组网设置"
+msgid "Connect routers over Ethernet or Wi-Fi to create a Mesh network and extend Wi-Fi coverage."
+msgstr "多台路由器通过有线或无线方式组成 Mesh 网络，扩展 Wi-Fi 覆盖范围。"
 
 msgid "This device"
 msgstr "本机角色"
@@ -393,6 +399,15 @@ msgstr "子路由"
 msgid "Join a network"
 msgstr "加入网络"
 
+msgid "Current network"
+msgstr "当前网络"
+
+msgid "Channel"
+msgstr "信道"
+
+msgid "Channel width"
+msgstr "频宽"
+
 msgid "Current: %s"
 msgstr "当前：%s"
 
@@ -462,8 +477,8 @@ msgstr "等待恢复结果"
 msgid "Enter a new name and password"
 msgstr "设置新的名称和密码"
 
-msgid "Ethernet and wireless are supported. Choose the connection mode on the additional router."
-msgstr "支持有线和无线组网，连接方式由子路由选择。"
+msgid "Choose the connection mode on the additional router."
+msgstr "连接方式由子路由选择。"
 
 msgid "Manage EasyMesh"
 msgstr "组网管理"

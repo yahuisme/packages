@@ -68,7 +68,7 @@ async function boot(readonly, fail = false, nativePoll = false) {
     if (spec.method === 'preview' && native.wait) await native.wait;
     if (spec.method === 'apply' && native.rejectApply) return {ok:false,error:'changed'};
     if (spec.method === 'preview') {
-      const selected = args.slice(3,5).filter(Boolean).map(id => status.radios.find(r => r.id === id));
+      const selected = [args[3],args[4],args[15]].filter(Boolean).map(id => status.radios.find(r => r.id === id));
       return {ok:true, revision:'reviewed', plan: {role:args[0], selected, ssid:'Home', policy:args[1],port:args[2], networks:selected.map((r,i)=>i?'Home-24':'Home')}};
     }
     if (spec.method === 'apply') assert.equal(args.at(-1), 'reviewed');
@@ -270,14 +270,80 @@ async function boot(readonly, fail = false, nativePoll = false) {
     q('#em-root').remove(); await h.poll(); assert.equal(h.hasPoll(), false);
     h.j.window.close();
   }
+  {
+    const tri = await boot(false), el = id => tri.doc.querySelector('#em-'+id);
+    tri.status.radios.unshift({id:'radio6',band:'6g',aps:[]});
+    tri.status.radios.forEach((r,i)=>{r.aps=[{id:'ap'+i,ssid:i===0?'Six':'Home'}];r.reusable=true;});
+    await tri.poll();
+    const pick = (id,v) => { el(id).value=v; el(id).dispatchEvent(new tri.w.Event('change',{bubbles:true})); };
+    assert.equal(el('radio').value,'radio0');
+    assert.ok(el('band-6g').checked);
+    assert.match(el('setup').textContent,/6 GHz.*WPA3/);
+    assert.match(el('summary').textContent,/Home.*Six/);
+    pick('radio','radio6');assert.match(el('summary').textContent,/5 GHz.*2\.4 GHz.*6 GHz/);
+    pick('radio','radio0');
+    pick('mode','split');
+    for (const [suffix,name] of [['','Five'],['2','Two'],['3','Six']]) {
+      el('ssid'+suffix).value=name; el('key'+suffix).value=name+'-password';
+    }
+    const shown = () => Array.from(tri.doc.querySelectorAll('.em-credentials:not([hidden])'), box =>
+      [box.getAttribute('aria-label'), box.querySelector('input').value]);
+    const order = [['5 GHz','Five'],['2.4 GHz','Two'],['6 GHz','Six']];
+    assert.deepEqual(shown(),order);
+    pick('radio','radio6');
+    assert.deepEqual(shown(),order);
+    assert.deepEqual(['','2','3'].map(x=>el('ssid'+x).value),['Six','Two','Five']);
+    el('agent').click();el('wireless').click();assert.match(el('guide').textContent,/6 GHz/);
+    el('take').click();el('preview').click();await new Promise(r=>setImmediate(r));
+    const request=tri.requests.at(-1);
+    assert.deepEqual([request.radio,request.third,request.key3],['radio6','radio0','Five-password']);
+    assert.match(el('apply').closest('#modal').textContent,/6 GHz.*WPA3/);
+    el('cancel').click();
+    tri.status.ports.push('lan2');await tri.poll();assert.equal(el('key3').value,'Five-password');
+    assert.deepEqual(shown(),order);
+    el('band-2g').click();assert.equal(el('key2').value,'Five-password');assert.equal(el('key3').value,'');
+    el('band-6g').click();assert.equal(el('key').value,'Five-password');assert.equal(el('mode').value,'manual');
+    el('band-6g').click();pick('mode','split');assert.equal(el('key2').value,'');
+    tri.status.radios.shift();await tri.poll();assert.equal(el('band-6g'),null);
+    tri.status.plan={role:'controller',selected:[{band:'6g'}],networks:['Six']};
+    tri.status.state={ready:true};tri.status.active=true;await tri.poll();
+    assert.ok(el('disable'));assert.equal(el('pair'),null);
+    tri.j.window.close();
+  }
+  const same = await boot(false), find = s => same.doc.querySelector(s);
+  same.status.radios.forEach((r, i) => { r.reusable = true; r.aps = [{id:'home'+i, ssid:'<ZHU>'}]; });
+  await same.poll();
+  assert.match(find('#em-root h2 + p')?.textContent || '', /Mesh network.*Wi-Fi coverage/);
+  assert.equal(find('#em-summary').textContent.split('<ZHU>').length, 2);
+  assert.match(find('#em-summary').textContent, /5 GHz.*2\.4 GHz/);
+  assert.ok(!find('#em-summary zhu'));
+  assert.equal(find('#em-roaming').getAttribute('role'), 'switch');
+  same.status.channels = {radio0:{channel:149,width:'80'},radio1:{channel:11,width:'20'}};
+  await same.poll();
+  const metrics = () => [...same.doc.querySelectorAll('#em-summary .em-channel')].map(el=>el.textContent);
+  assert.match(metrics().join(' '), /149.*80 MHz.*11.*20 MHz/);
+  const focus = find('#em-mode');
+  find('#em-take').click(); focus.focus();
+  same.status.channels = {radio0:{channel:44,width:'40'}};
+  await same.poll();
+  assert.equal(same.doc.activeElement, focus);
+  assert.ok(find('#em-take').checked);
+  assert.match(metrics()[0], /44.*40 MHz/);
+  assert.doesNotMatch(metrics().join(' '), /149|11|20 MHz/);
+  assert.match(metrics()[1], /—/);
+  find('#em-agent').click();
+  assert.match(find('#em-summary').textContent, /main router/);
+  find('#em-band-5g').click();
+  assert.doesNotMatch(find('#em-summary').textContent, /5 GHz/);
+  same.j.window.close();
   const local = await boot(false), get = s => local.doc.querySelector(s);
   local.status.radios.forEach((r, i) => { r.reusable = true; r.aps = [{id:'home'+i,ssid:i?'Devices':'Main'}]; });
   await local.poll();
   assert.equal(get('#em-mode').value, 'reuse');
   assert.ok(get('#em-policy').closest('[hidden]'));
   assert.match(get('.em-support').textContent, /additional router/i);
-  assert.match(get('#em-setup').textContent, /Ethernet and wireless/);
-  assert.match(get('#em-summary').textContent, /password/i);
+  assert.match(get('#em-root h2 + p').textContent, /Ethernet or Wi-Fi/);
+  assert.doesNotMatch(get('#em-summary').textContent, /password/i);
   assert.ok(get('#em-summary').textContent.includes('Main') && get('#em-summary').textContent.includes('Devices'));
   assert.ok(!get('#em-advanced').open);
   assert.ok(get('#em-take').closest('.em-footer').contains(get('#em-preview')));

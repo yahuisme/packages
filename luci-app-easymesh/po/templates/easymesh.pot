@@ -10,7 +10,7 @@ msgstr ""
 msgid "Enter a name of 1–32 bytes and a password of 8–63 printable ASCII characters. Omit double quotes and backslashes."
 msgstr ""
 
-msgid "Use different names for the two bands, or select “Use the same name and password”."
+msgid "Use different names for each band, or select “Use the same name and password”."
 msgstr ""
 
 msgid "Select an enabled radio for each band. Guest networks, multiple interfaces and custom settings can prevent setup."
@@ -133,9 +133,6 @@ msgstr ""
 msgid "Connection mode"
 msgstr ""
 
-msgid "None"
-msgstr ""
-
 msgid "Keep local Wi-Fi names and passwords"
 msgstr ""
 
@@ -151,7 +148,10 @@ msgstr ""
 msgid "Wi-Fi password"
 msgstr ""
 
-msgid "WPA2-Personal password: 8–63 printable ASCII characters."
+msgid "Wi-Fi password: 8–63 printable ASCII characters."
+msgstr ""
+
+msgid "6 GHz uses WPA3. WPS is unavailable on this band."
 msgstr ""
 
 msgid "Wi-Fi name"
@@ -187,10 +187,16 @@ msgstr ""
 msgid "Additional band"
 msgstr ""
 
+msgid "Third band"
+msgstr ""
+
 msgid "Roaming assistance"
 msgstr ""
 
-msgid "Enable 802.11k/v and prplMesh steering. Leave off when using another steering service."
+msgid "802.11k/v and prplMesh steering"
+msgstr ""
+
+msgid "Leave off when using another steering service."
 msgstr ""
 
 msgid "Loop protection"
@@ -214,13 +220,13 @@ msgstr ""
 msgid "Check that the name and password for each band match the main router’s settings."
 msgstr ""
 
-msgid "No need to re-enter passwords."
+msgid "Use local Wi-Fi settings or set a name and password for each band."
 msgstr ""
 
 msgid "Enable the selected radios and let EasyMesh manage their Wi-Fi settings (required)"
 msgstr ""
 
-msgid "Both bands will use the name and password of “%s”."
+msgid "All selected bands will use the name and password of “%s”."
 msgstr ""
 
 msgid "The new names and passwords will replace the current ones on the selected bands."
@@ -244,7 +250,7 @@ msgstr ""
 msgid "Name and password"
 msgstr ""
 
-msgid "Network setup"
+msgid "Connect routers over Ethernet or Wi-Fi to create a Mesh network and extend Wi-Fi coverage."
 msgstr ""
 
 msgid "This device"
@@ -385,6 +391,15 @@ msgstr ""
 msgid "Join a network"
 msgstr ""
 
+msgid "Current network"
+msgstr ""
+
+msgid "Channel"
+msgstr ""
+
+msgid "Channel width"
+msgstr ""
+
 msgid "Current: %s"
 msgstr ""
 
@@ -454,7 +469,7 @@ msgstr ""
 msgid "Enter a new name and password"
 msgstr ""
 
-msgid "Ethernet and wireless are supported. Choose the connection mode on the additional router."
+msgid "Choose the connection mode on the additional router."
 msgstr ""
 
 msgid "Manage EasyMesh"

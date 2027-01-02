@@ -9,7 +9,7 @@ const etc = ROOT + '/etc/config/', run = ROOT + '/var/run/', sys = ROOT + '/sys/
 const store = ROOT + '/etc/easymesh/', delta = ROOT + '/tmp/.uci/';
 const files = [ 'wireless', 'prplmesh' ];
 const form = { role: '', policy: '', port: '', radio: '', second: '', ssid: '', key: '', roaming: false, take: false,
-	reuse: false, unify: false, split: false, ssid2: '', key2: '', enable: false };
+	reuse: false, unify: false, split: false, ssid2: '', key2: '', enable: false, third: '', ssid3: '', key3: '' };
 const action = { transaction: '' };
 const methods = { status: {}, topology: {}, preview: form, apply: { ...form, revision: '' },
 	confirm: action, rollback: action, disable: action, pair: action };
@@ -109,10 +109,10 @@ function guidance(c, info) {
 function scan(c, plan) {
 	let radios = [], ports = [], dhcp = false;
 	if (!plan) {
-		let byDevice = {};
+		let byDevice = {}, sixGHz = fs.access(ROOT + '/usr/share/prplmesh/easymesh-6g');
 		c.foreach('wireless', 'wifi-device', d => {
 			if (d.type != 'mac80211' || !match(d['.name'], /^[a-zA-Z0-9_]+$/) ||
-			    (d.band != '5g' && d.band != '2g')) return;
+			    (d.band != '5g' && d.band != '2g' && !(sixGHz && d.band == '6g'))) return;
 			let r = { id: d['.name'], band: d.band, disabled: d.disabled == '1', aps: [], blocked: false };
 			r.restricted = !!(d.scan_list || d.channels || d.chanlist);
 			byDevice[r.id] = r;
@@ -126,10 +126,14 @@ function scan(c, plan) {
 			if (!r) return;
 			r.stock = w['.name'] == 'default_' + r.id && index([ 'OpenWrt', 'ImmortalWrt' ], w.ssid) >= 0 && w.encryption == 'none' && !w.key;
 			if (w.disabled == '1' && r.stock) r.disabled = true;
+			let six = r.band == '6g';
+			let personal = index(six ? [ 'sae', 'sae+ccmp' ] : [ 'psk2', 'psk2+ccmp' ], w.encryption) >= 0;
+			let allowed = six ? [ ...simple, 'ieee80211w', 'sae_pwe' ] : simple;
 			if (w.mode != 'ap' || w.network !== 'lan' || w['.anonymous'] || (w.disabled == '1' && !r.stock) ||
-			    index([ 'none', 'psk2', 'psk2+ccmp' ], w.encryption || 'none') < 0 ||
-			    length(filter(keys(w), k => substr(k, 0, 1) != '.' && index(simple, k) < 0))) r.blocked = true;
-			r.reusable = index([ 'psk2', 'psk2+ccmp' ], w.encryption) >= 0 && validWifi(w.ssid, w.key);
+			    (!personal && (six ? !r.stock : (w.encryption || 'none') != 'none')) ||
+			    (six && ((w.ieee80211w && w.ieee80211w != '2') || (w.sae_pwe && index([ '1', '2' ], w.sae_pwe) < 0))) ||
+			    length(filter(keys(w), k => substr(k, 0, 1) != '.' && index(allowed, k) < 0))) r.blocked = true;
+			r.reusable = personal && validWifi(w.ssid, w.key);
 			push(r.aps, { id: w['.name'], ssid: w.ssid || '' });
 		});
 		for (let r in radios) {
@@ -177,25 +181,30 @@ function preflight(a, c, info) {
 	checkNetwork(a, c, info);
 	check(!a.reuse || (!a.ssid && !a.key && !a.split), 'credentials');
 	check(!a.unify || (a.reuse && a.second), 'credentials');
+	check(!a.third || a.second, 'credentials');
 	check(a.split ? a.second : (!a.ssid2 && !a.key2), 'credentials');
+	check((a.split && a.third) || (!a.ssid3 && !a.key3), 'credentials');
 	let controller = a.role == 'controller';
 	let selected = [], used = {}, profiles = [];
-	for (let id in (a.second ? [ a.radio, a.second ] : [ a.radio ])) {
+	let devices = [ a.radio ];
+	if (a.second) push(devices, a.second);
+	if (a.third) push(devices, a.third);
+	for (let i, id in devices) {
 		let radio = filter(info.radios, r => r.id == id)[0];
 		check(radio && (!radio.disabled || (radio.stock && a.enable === true)) && !radio.blocked && !used[radio.band], 'radio');
 		check(!length(radio.aps) || a.take === true, 'take');
-		let extra = length(selected) > 0;
+		let extra = i > 0;
 		let wifi;
 		if (a.reuse && !(extra && a.unify)) {
 			check(radio.reusable, 'credentials');
 			let ap = c.get_all('wireless', radio.aps[0].id);
 			wifi = { ssid: ap.ssid, key: ap.key };
 		} else if (extra) {
-			wifi = a.split ? { ssid: a.ssid2, key: a.key2 } : profiles[0];
+			wifi = a.split ? { ssid: a['ssid' + (i+1)], key: a['key' + (i+1)] } : profiles[0];
 		} else wifi = { ssid: a.ssid, key: a.key };
 		check(validWifi(wifi.ssid, wifi.key), 'credentials');
-		if (extra && wifi.ssid === profiles[0].ssid)
-			check(!a.split && wifi.key === profiles[0].key, 'duplicate');
+		for (let prev in profiles) if (wifi.ssid === prev.ssid)
+			check(!a.split && wifi.key === prev.key, 'duplicate');
 		push(profiles, wifi);
 		used[radio.band] = true;
 		push(selected, radio);
@@ -204,15 +213,15 @@ function preflight(a, c, info) {
 	      length(keys(c.get_all('prplmesh'))) == 1, 'conflict');
 	let sta = !controller && a.policy != 'wired';
 	check(!sta || !selected[0].restricted, 'restricted');
-	for (let name in [ 'em_ap0', 'em_ap1', 'em_sta' ]) check(!c.get('wireless', name), 'conflict');
+	for (let name in (a.third ? [ 'em_ap0', 'em_ap1', 'em_ap2', 'em_sta' ] : [ 'em_ap0', 'em_ap1', 'em_sta' ])) check(!c.get('wireless', name), 'conflict');
 	c.foreach('wireless', 'wifi-iface', w => {
 		if (length(filter(selected, r => w.device == r.id))) return;
-		check(!match(w.ifname || '', /^wlan(0|1)(-sta)?$/) && !int(w.multi_ap), 'conflict');
+		check(!match(w.ifname || '', a.third ? /^wlan[012](-sta)?$/ : /^wlan[01](-sta)?$/) && !int(w.multi_ap), 'conflict');
 	});
 	if (a.roaming) for (let daemon in [ 'usteer', 'dawn' ])
 		check(!length(fs.glob(ROOT + '/etc/rc.d/S*' + daemon)), 'conflict');
 	let plan = { role: a.role, follow: sta, policy: controller ? 'auto' : a.policy, port: controller || a.policy == 'wireless' ? '' : a.port,
-		radio: a.radio, second: a.second || '', station: sta ? 'wlan0-sta' : '', ssid: profiles[0].ssid,
+		radio: a.radio, second: a.second || '', third: a.third || '', station: sta ? 'wlan0-sta' : '', ssid: profiles[0].ssid,
 		networks: map(profiles, p => p.ssid), roaming: a.roaming === true, selected };
 	// Only plan is public. Never copy profiles to an RPC result.
 	return { plan, profiles };
@@ -243,22 +252,30 @@ function generate(plan, profiles, before) {
 		let c = cursor(tmp, tmp + 'delta', '');
 		for (let name in files) check(c.load(name));
 		let master = plan.role == 'controller', roam = plan.roaming ? '1' : '0';
-		let names = [], bands = [], key = profiles[0].key;
+		let names = [], groups = [], key = profiles[0].key;
+		let security = { encryption: 'sae', ieee80211w: '2', sae_pwe: '1' };
+		let primary6 = plan.selected[0].band == '6g';
 		// netifd coordinates the AP with its co-located backhaul station.
 		if (plan.follow) check(c.set('wireless', plan.radio, 'channel', 'auto'));
-		let separate = length(profiles) > 1 && profiles[1].ssid !== plan.ssid;
+		let separate = length(filter(profiles, p => p.ssid !== plan.ssid)) > 0;
 		for (let i, r in plan.selected) {
 			let iface = 'wlan' + i, id = r.aps[0]?.id || ('em_ap' + i);
 			push(names, iface);
-			push(bands, r.band);
 			if (r.disabled) {
 				check(c.set('wireless', r.id, 'disabled', '0'));
 				check(c.set('wireless', id, 'disabled', '0'));
 			}
 			let wifi = profiles[i];
+			let six = r.band == '6g', encryption = six ? 'sae' : 'psk2';
+			// A shared name still needs distinct WPA2 and WPA3 profiles.
+			let group = filter(groups, g => g.ssid === wifi.ssid && g.encryption == encryption)[0];
+			if (group) group.bands += ' ' + r.band;
+			else push(groups, { ...wifi, bands: r.band, encryption });
 			let attrs = { device: r.id, ifname: iface, mode: 'ap', network: 'lan', ssid: wifi.ssid, key: wifi.key,
-				encryption: r.reusable ? c.get('wireless', id, 'encryption') : 'psk2', multi_ap: '3',
-				multi_ap_backhaul_ssid: wifi.ssid, multi_ap_backhaul_key: wifi.key, wps_pushbutton: master ? '1' : '0' };
+				multi_ap: '3', wps_pushbutton: master && !six ? '1' : '0' };
+			if (six) attrs = { ...attrs, ...security };
+			else attrs = { ...attrs, encryption: r.reusable ? c.get('wireless', id, 'encryption') : 'psk2',
+				multi_ap_backhaul_ssid: wifi.ssid, multi_ap_backhaul_key: wifi.key };
 			if (plan.roaming || !length(r.aps))
 				attrs = { ...attrs, ieee80211k: roam, rrm_neighbor_report: roam, rrm_beacon_report: roam, bss_transition: roam };
 			section(c, 'wireless', id, 'wifi-iface', attrs);
@@ -269,19 +286,22 @@ function generate(plan, profiles, before) {
 		}
 		// The agent alone attaches a selected wireless link to the bridge.
 		if (plan.station) section(c, 'wireless', 'em_sta', 'wifi-iface', { device: plan.radio,
-			ifname: plan.station, mode: 'sta', ssid: plan.ssid, encryption: 'psk2', key,
+			ifname: plan.station, mode: 'sta', ssid: plan.ssid, key, ...(primary6 ? security : { encryption: 'psk2' }),
 			multi_ap: '1', multi_ap_backhaul_sta: '1' });
 		section(c, 'prplmesh', 'config', 'prplmesh', { enabled: '1', enable: '1', ssid: plan.ssid,
 			key_passphrase: key, management_mode: master ? 'Multi-AP-Controller-and-Agent' : 'Multi-AP-Agent',
 			master: master ? '1' : '0', gateway: master ? '1' : '0', mandatory_interfaces: join(',', names),
-			use_explicit_bss_profiles: '1',
+			use_explicit_bss_profiles: '1', mode_enabled: primary6 ? 'WPA3-Personal' : 'WPA2-Personal',
+			backhaul_band: primary6 ? '6GHz' : (plan.selected[0].band == '5g' ? '5GHz' : '2.4GHz'),
 			station: plan.station, backhaul_wire_iface: plan.port || 'br-lan',
 			backhaul_wire_discovery_mode: master ? 'Auto' : (plan.port ? 'StaticList' : 'WirelessOnly'),
 			client_11k_roaming: roam, client_roaming: roam, band_steering: !separate && length(names) > 1 ? roam : '0' });
-		let ids = separate ? [ 'home', 'home2' ] : [ 'home' ];
-		for (let i, id in ids)
-			section(c, 'prplmesh', id, 'bss_profile', { ...profiles[i], bands: separate ? bands[i] : join(' ', bands),
-				encryption: 'psk2', fronthaul: '1', backhaul: '1' });
+		let ids = [];
+		for (let i, group in groups) {
+			let id = i ? 'home' + (i+1) : 'home';
+			push(ids, id);
+			section(c, 'prplmesh', id, 'bss_profile', { ...group, fronthaul: '1', backhaul: '1' });
+		}
 		for (let name in files) {
 			check(c.commit(name));
 			after[name] = fs.readfile(tmp + name);
@@ -289,7 +309,7 @@ function generate(plan, profiles, before) {
 		}
 		let verify = cursor(tmp, tmp + 'delta', '');
 		for (let i, id in ids)
-			check(verify.get('prplmesh', id, 'key') === profiles[i].key && verify.get('prplmesh', id, 'ssid') === profiles[i].ssid);
+			check(verify.get('prplmesh', id, 'key') === groups[i].key && verify.get('prplmesh', id, 'ssid') === groups[i].ssid);
 	} catch (e) {
 		cleanup();
 		die('io');
@@ -306,6 +326,11 @@ function left(tx) {
 function forwarding(iface) {
 	// BR_STATE_FORWARDING. Bridge membership alone includes blocked and learning ports.
 	return fs.readfile(sys + 'br-lan/brif/' + iface + '/state') === '3\n';
+}
+function inBand(band, freq) {
+	if (band == '6g') return freq == 5935 || (freq >= 5955 && freq <= 7115 && (freq - 5955) % 20 == 0);
+	if (band == '5g') return freq >= 5005 && freq < 5925;
+	return band == '2g' && (freq == 2484 || (freq >= 2412 && freq <= 2472));
 }
 function readiness(plan) {
 	let raw = run + 'easymesh.state';
@@ -332,7 +357,7 @@ function readiness(plan) {
 		ap = ap && fs.stat(run + 'hostapd/' + name)?.type == 'socket' && forwarding(name);
 	}
 	let ready = !!(controller && configured && ap && (plan.role == 'controller' ||
-		(passing && (wired ? (!sta || !fs.access(sys + 'br-lan/brif/' + sta)) && fs.readfile(sys + iface + '/carrier') == '1\n' : associated && four))));
+		(passing && (wired ? (!sta || !fs.access(sys + 'br-lan/brif/' + sta)) && fs.readfile(sys + iface + '/carrier') == '1\n' : associated && four && freq && inBand(plan.selected[0].band, int(freq[1]))))));
 	return { controller, configured, ap, peer, iface, link, associated, signal: signal ? int(signal[1]) : null,
 		frequency: associated && freq ? int(freq[1]) : null, four, bridged, passing, ready };
 }
@@ -349,6 +374,45 @@ function topology() {
 	}
 	check(length(nodes), 'unavailable');
 	return { ok: true, nodes };
+}
+// Resolve named APs through netifd. A shared PHY and identical SSIDs are both common.
+// Read all operating channels in one pass. Never substitute configured htmode or channel.
+function liveChannels(radios) {
+	let result = {}, names = {};
+	let eligible = filter(radios, r => !r.disabled && !r.blocked && length(r.aps) == 1);
+	if (!length(eligible)) return result;
+	let devices;
+	try { devices = json(capture('ubus -t 1 call network.wireless status') || '{}'); }
+	catch (e) { return result; }
+	for (let r in eligible) {
+		let dev = devices?.[r.id];
+		if (!dev?.up || dev.pending || type(dev.interfaces) != 'array') continue;
+		for (let iface in dev.interfaces)
+			if (iface.section == r.aps[0].id && iface.ifname) names[iface.ifname] = r;
+	}
+	if (!length(names)) return result;
+	let radio, ap = false;
+	for (let line in split(capture('timeout 1 iw dev') || '', '\n')) {
+		line = trim(line);
+		if (index(line, 'Interface ') == 0 || index(line, 'phy#') == 0 || line == 'Unnamed/non-netdev interface') {
+			radio = index(line, 'Interface ') == 0 ? names[substr(line, 10)] : null;
+			ap = false;
+		} else if (radio && line == 'type AP') {
+			ap = true;
+		} else if (ap && index(line, 'channel ') == 0) {
+			let m = match(line, /^channel ([0-9]+) \(([0-9]+) MHz\)/);
+			if (!m) continue;
+			let ch = int(m[1]), freq = int(m[2]);
+			if (!inBand(radio.band, freq)) continue;
+			let expected = radio.band == '2g' ? (ch == 14 ? 2484 : 2407 + 5 * ch) :
+				radio.band == '6g' ? (ch == 2 ? 5935 : 5950 + 5 * ch) : 5000 + 5 * ch;
+			if (ch <= 0 || freq != expected) continue;
+			let width = match(line, /width: (20|40|80|80\+80|160|320) MHz/);
+			result[radio.id] = { channel: ch };
+			if (width) result[radio.id].width = width[1];
+		}
+	}
+	return result;
 }
 function health() {
 	let tx = record('pending'), current = tx || record('active');
@@ -370,6 +434,7 @@ function health() {
 				d.dhcpv6 == 'disabled' && d.ra == 'disabled' && d.ndp == 'disabled';
 		}
 	}
+	if (!current && !issue) info.channels = liveChannels(info.radios);
 	return { ok: true, ...info, issue, blocked: !!issue, pending: !!tx, remaining: left(tx), active: active(),
 		transaction: current?.transaction || '', plan: current?.plan, state: current ? readiness(current.plan) : null };
 }
@@ -471,6 +536,7 @@ function dispatch(method, a) {
 		clean();
 		let saved = record('active');
 		checkTransaction(saved, a);
+		check(saved.plan.selected[0].band != '6g', 'unsupported');
 		check(saved.plan.role == 'controller' && readiness(saved.plan).ready, 'offline');
 		let c = cursor(etc, delta, '');
 		checkNetwork(saved.plan, c, scan(c, saved.plan));

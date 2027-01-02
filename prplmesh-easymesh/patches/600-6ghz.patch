@@ -1,0 +1,462 @@
+--- a/agent/src/beerocks/slave/backhaul_manager/backhaul_manager.cpp
++++ b/agent/src/beerocks/slave/backhaul_manager/backhaul_manager.cpp
+@@ -4196,6 +4196,8 @@
+ 
+ bool BackhaulManager::select_bssid()
+ {
++    eFreqType requested_band;
++    int max_rssi_6 = beerocks::RSSI_INVALID;
+     int max_rssi_24     = beerocks::RSSI_INVALID;
+     int max_rssi_5_best = beerocks::RSSI_INVALID;
+     int max_rssi_5_high = beerocks::RSSI_INVALID;
+@@ -4213,6 +4215,7 @@
+     std::map<std::string, bool> low_band_filters;
+     {
+         auto db         = AgentDB::get();
++        requested_band  = db->device_conf.back_radio.backhaul_preferred_radio_band;
+         ssid            = db->device_conf.back_radio.ssid;
+         preferred_bssid = db->backhaul.preferred_bssid;
+         for (const auto &info : m_radios_info) {
+@@ -4244,6 +4247,11 @@
+ 
+         for (auto &scan_result : scan_results) {
+ 
++            // A shared PHY may report other bands under the same SSID.
++            if ((scan_result.freq_type == eFreqType::FREQ_6G && requested_band != eFreqType::FREQ_6G) ||
++                (requested_band != eFreqType::FREQ_AUTO && scan_result.freq_type != requested_band)) {
++                continue;
++            }
+             auto bssid = tlvf::mac_to_string(scan_result.bssid);
+             LOG(DEBUG) << "select_bssid: bssid = " << bssid
+                        << ", channel = " << int(scan_result.channel) << " iface = " << iface
+@@ -4280,6 +4288,13 @@
+                 selected_bssid         = std::move(bssid);
+                 select_iface(iface);
+                 return true;
++            } else if (scan_result.freq_type == eFreqType::FREQ_6G) {
++                if (scan_result.rssi > max_rssi_6) {
++                    max_rssi_6             = scan_result.rssi;
++                    selected_bssid         = bssid;
++                    selected_bssid_channel = {scan_result.channel, eFreqType::FREQ_6G};
++                    select_iface(iface);
++                }
+             } else if (scan_result.freq_type == eFreqType::FREQ_5G) {
+                 auto radio = low_band_filters.find(radio_info->sta_iface);
+                 if (radio == low_band_filters.end()) {
+@@ -4323,9 +4338,13 @@
+                     best_24_sta_iface     = iface;
+                 }
+             } else {
+-                LOG(WARNING) << "scan results for 6ghz band: NOT YET IMPLEMENTED";
+-            }
+-        }
++                LOG(WARNING) << "Unsupported scan band";
++            }
++        }
++    }
++
++    if (requested_band == eFreqType::FREQ_6G) {
++        return max_rssi_6 != beerocks::RSSI_INVALID && get_wireless_hal();
+     }
+ 
+     if (!best_bssid_24.empty()) {
+--- a/agent/src/beerocks/slave/tasks/controller_connectivity_task.cpp
++++ b/agent/src/beerocks/slave/tasks/controller_connectivity_task.cpp
+@@ -33,20 +33,6 @@
+         m_task_state = eState::new_state;                                                          \
+     })
+ 
+-bwl::WiFiSec wsc_to_bwl_authentication(WSC::eWscAuth authtype)
+-{
+-    switch (authtype) {
+-    case WSC::eWscAuth::WSC_AUTH_INVALID:
+-        return bwl::WiFiSec::Invalid;
+-    case WSC::eWscAuth::WSC_AUTH_WPAPSK:
+-        return bwl::WiFiSec::WPA_PSK;
+-    case WSC::eWscAuth::WSC_AUTH_WPA2PSK:
+-        return bwl::WiFiSec::WPA2_PSK;
+-    default:
+-        return bwl::WiFiSec::Invalid;
+-    }
+-}
+-
+ const std::string ControllerConnectivityTask::fsm_state_to_string(eState status)
+ {
+     switch (status) {
+@@ -151,43 +137,24 @@
+             auto db                           = AgentDB::get();
+             db->statuses.controller_connected = false;
+ 
+-            auto it = find_if(
+-                db->backhaul.backhaul_links.begin(), db->backhaul.backhaul_links.end(),
+-                [&](const AgentDB::sBackhaul::sBackhaulLink &c) {
+-                    return c.connection_type == AgentDB::sBackhaul::eConnectionType::Wireless &&
+-                           !c.credentials.empty();
+-                });
+-            // Try to reconnect to wireless using the existing credentials.
+-            if (it != db->backhaul.backhaul_links.end()) {
+-                reconnect_wireless = true;
+-
+-                // Debug log
+-                for (auto &link : db->backhaul.backhaul_links) {
+-                    LOG(DEBUG) << "Existing BH interfaces: " << std::endl
+-                               << "type: " << int(link.connection_type) << std::endl
+-                               << "iface_name: " << link.iface_name << std::endl
+-                               << "iface_mac: " << link.iface_mac << std::endl;
+-                    for (auto &cred : link.credentials) {
+-                        LOG(DEBUG)
+-                            << "Credentials: " << std::endl
+-                            << "ssid: " << cred.ssid << std::endl
+-                            << "bssid: " << cred.bssid << std::endl
+-                            << "bss_type: " << cred.bss_type << std::endl
+-                            << "auth_type: " << WSC::eWscAuth_str(cred.auth_type) << std::endl
+-                            << "encr_type: " << WSC::eWscEncr_str(cred.encr_type) << std::endl;
+-                    }
++            // M2 entries describe APs and can arrive in any order. Only the primary
++            // radio has a netifd STA. Keep its UCI credentials and security mode.
++            for (const auto &link : db->backhaul.backhaul_links) {
++                if (link.connection_type != AgentDB::sBackhaul::eConnectionType::Wireless ||
++                    link.credentials.empty()) {
++                    continue;
++                }
++                const auto *radio = db->radio(link.iface_name);
++                if (!radio || radio->back.iface_name.empty() ||
++                    db->device_conf.back_radio.ssid.empty()) {
++                    continue;
+                 }
+-
+                 db->backhaul.connection_type     = AgentDB::sBackhaul::eConnectionType::Wireless;
+-                db->backhaul.selected_iface_name = it->iface_name;
+-
+-                // Fill credentials for the future backhaul connection.
+-                db->device_conf.back_radio.ssid = it->credentials.front().ssid;
+-                db->device_conf.back_radio.pass = it->credentials.front().network_key;
+-                db->device_conf.back_radio.security_type =
+-                    wsc_to_bwl_authentication(it->credentials.front().auth_type);
++                db->backhaul.selected_iface_name = radio->back.iface_name;
++                reconnect_wireless               = true;
++                break;
+             }
+         }
+ 
+         if (reconnect_wireless) {
+             // Start one absolute recovery deadline for this Controller outage. Repeated wireless
+--- a/common/beerocks/bcl/source/son/son_wireless_utils.cpp
++++ b/common/beerocks/bcl/source/son/son_wireless_utils.cpp
+@@ -930,7 +930,7 @@
+             LOG(ERROR) << "invalid 6ghz channel: " << channel;
+             return 0;
+         }
+-        return BAND_6G_MIN_FREQ + 5 + (channel * 5);
++        return channel == 2 ? 5935 : BAND_6G_MIN_FREQ + 5 + (channel * 5);
+         break;
+     default:
+         LOG(ERROR) << "Given frequency type: " << freq_type
+@@ -943,6 +943,9 @@
+ int wireless_utils::freq_to_channel(uint32_t center_freq)
+ {
+     /* see 802.11-2007 17.3.8.3.2 and Annex J */
++    if (center_freq == 5935) {
++        return 2;
++    }
+     if (center_freq == 2484) {
+         return 14;
+     } else if (center_freq < 2484) {
+@@ -1105,7 +1108,7 @@
+         return beerocks::eFreqType::FREQ_24G;
+     } else if (freq >= BAND_5G_MIN_FREQ && freq <= BAND_5G_MAX_FREQ) {
+         return beerocks::eFreqType::FREQ_5G;
+-    } else if (freq >= BAND_6G_MIN_FREQ && freq <= BAND_6G_MAX_FREQ) {
++    } else if (freq == 5935 || (freq >= BAND_6G_MIN_FREQ && freq <= BAND_6G_MAX_FREQ)) {
+         return beerocks::eFreqType::FREQ_6G;
+     }
+     return beerocks::eFreqType::FREQ_UNKNOWN;
+@@ -2522,6 +2525,7 @@
+      * don't fit the pattern of channels_table_6g_pattern.
+      * Hence, add them manually.
+     */
++    channels_table[2] = {{beerocks::BANDWIDTH_20, {2, {2, 2}}}};
+     channels_table[225] = {{beerocks::BANDWIDTH_20, {225, {225, 225}}},
+                            {beerocks::BANDWIDTH_40, {227, {225, 229}}}};
+     channels_table[229] = {{beerocks::BANDWIDTH_20, {229, {229, 229}}},
+--- a/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.cpp
++++ b/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.cpp
+@@ -111,7 +111,7 @@
+     return ap_wlan_hal::Event::Invalid;
+ }
+ 
+-static uint8_t wpa_bw_to_beerocks_bw(const std::string &chan_width)
++static int wpa_bw_to_beerocks_bw(const std::string &chan_width)
+ {
+     // 20 MHz (no HT)
+     // 20 MHz
+@@ -527,20 +527,13 @@
+                 // Compute frequency band out of parameter `hw_mode` in hostapd.conf
+                 auto hw_mode = conf.get_head_value("hw_mode");
+                 if (!hw_mode.empty()) {
+-                    // The mode used by hostapd (11b, 11g, 11n, 11ac, 11ax) is governed by several
+-                    // parameters in the configuration file. However, as explained in the comment below from
+-                    // hostapd.conf, the hw_mode parameter is sufficient to determine the band.
+-                    //
+-                    // # Operation mode (a = IEEE 802.11a (5 GHz), b = IEEE 802.11b (2.4 GHz),
+-                    // # g = IEEE 802.11g (2.4 GHz), ad = IEEE 802.11ad (60 GHz); a/g options are used
+-                    // # with IEEE 802.11n (HT), too, to specify band). For IEEE 802.11ac (VHT), this
+-                    // # needs to be set to hw_mode=a. For IEEE 802.11ax (HE) on 6 GHz this needs
+-                    // # to be set to hw_mode=a.
+-                    //
+-                    // Note that this will need to be revisited for 6GHz operation, which we don't support
+-                    // at the moment.
++                    // hw_mode=a is shared by 5 and 6 GHz. netifd supplies op_class.
++                    const auto op = conf.get_head_value("op_class");
++                    const bool six = op.size() == 3 && op >= "131" && op <= "137";
+                     if ((hw_mode == "b") || (hw_mode == "g")) {
+                         m_radio_info.frequency_band = beerocks::eFreqType::FREQ_24G;
++                    } else if (hw_mode == "a" && six) {
++                        m_radio_info.frequency_band = beerocks::eFreqType::FREQ_6G;
+                     } else if (hw_mode == "a") {
+                         m_radio_info.frequency_band = beerocks::eFreqType::FREQ_5G;
+                     } else {
+@@ -1037,6 +1030,12 @@
+             break;
+         }
+ 
++        const bool six = m_radio_info.frequency_band == beerocks::eFreqType::FREQ_6G;
++        if (six && (bss_it.authentication_type != WSC::eWscAuth::WSC_AUTH_SAE ||
++                    bss_it.network_key.size() > 63)) {
++            LOG(ERROR) << "6 GHz requires an SAE passphrase";
++            return false;
++        }
+         if (!assign_auth_encr_parameters(conf, vap_id, bss_it)) {
+             LOG(ERROR) << "Failed to set the authentication/encryption parameters!";
+             abort = true;
+@@ -1054,7 +1053,10 @@
+                    << " backhaul: " << beerocks::string_utils::bool_str(bss_it.backhaul);
+ 
+         conf.set_create_vap_value(vap_id, "ssid", bss_it.ssid);
+-        conf.set_create_vap_value(vap_id, "wps_state", bss_it.fronthaul ? "2" : "");
++        if (six) {
++            conf.set_create_vap_value(vap_id, "sae_pwe", "1");
++        }
++        conf.set_create_vap_value(vap_id, "wps_state", !six && bss_it.fronthaul ? "2" : "");
+         conf.set_create_vap_value(vap_id, "wps_independent", "0");
+         std::string multi_ap;
+         if (bss_it.fronthaul) {
+@@ -1075,7 +1077,7 @@
+ 
+         // oddly enough, multi_ap_backhaul_wpa_passphrase has to be
+         // quoted, while wpa_passphrase does not...
+-        if (bss_it.fronthaul && !backhaul_wps_ssid.empty()) {
++        if (!six && bss_it.fronthaul && !backhaul_wps_ssid.empty()) {
+             conf.set_create_vap_value(vap_id, "multi_ap_backhaul_ssid",
+                                       "\"" + backhaul_wps_ssid + "\"");
+             conf.set_create_vap_value(vap_id, "multi_ap_backhaul_wpa_passphrase",
+@@ -1083,7 +1085,7 @@
+         }
+ 
+         // remove when not needed
+-        if (!bss_it.fronthaul && backhaul_wps_ssid.empty()) {
++        if (six || (!bss_it.fronthaul && backhaul_wps_ssid.empty())) {
+             conf.set_create_vap_value(vap_id, "multi_ap_backhaul_ssid", "");
+             conf.set_create_vap_value(vap_id, "multi_ap_backhaul_wpa_passphrase", "");
+         }
+@@ -1907,12 +1909,19 @@
+             LOG(ERROR) << "Invalid bandwidth";
+             return false;
+         }
+-        m_radio_info.channel =
++        const auto channel =
+             son::wireless_utils::freq_to_channel(beerocks::string_utils::stoi(parsed_obj["freq"]));
+-        m_radio_info.bandwidth =
+-            beerocks::utils::convert_bandwidth_to_enum(wpa_bw_to_beerocks_bw(bandwidth));
++        const auto center_freq = beerocks::string_utils::stoi(parsed_obj["cf1"]);
++        const auto width       = wpa_bw_to_beerocks_bw(bandwidth);
++        const auto bw = width == 320 ? resolve_320mhz(channel, center_freq)
++                                     : beerocks::utils::convert_bandwidth_to_enum(width);
++        if (bw == beerocks::BANDWIDTH_UNKNOWN) {
++            return false;
++        }
++        m_radio_info.channel            = channel;
++        m_radio_info.bandwidth          = bw;
+         m_radio_info.channel_ext_above  = beerocks::string_utils::stoi(parsed_obj["ch_offset"]);
+-        m_radio_info.vht_center_freq    = beerocks::string_utils::stoi(parsed_obj["cf1"]);
++        m_radio_info.vht_center_freq    = center_freq;
+         m_radio_info.is_dfs_channel     = beerocks::string_utils::stoi(parsed_obj["dfs"]);
+         m_radio_info.last_csa_sw_reason = ChanSwReason::Unknown;
+         if (son::wireless_utils::which_freq_type(m_radio_info.vht_center_freq) ==
+--- a/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.cpp
++++ b/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.cpp
+@@ -652,6 +652,29 @@
+     return false;
+ }
+ 
++beerocks::eWiFiBandwidth base_wlan_hal_nl80211::resolve_320mhz(int channel, int center_freq)
++{
++    // A primary channel can belong to two overlapping 320 MHz blocks.
++    if (channel <= 0 || channel > 233 || center_freq <= 0) {
++        return beerocks::BANDWIDTH_UNKNOWN;
++    }
++    const auto &table = son::wireless_utils::channels_table_6g;
++    auto primary      = table.find(channel);
++    if (primary == table.end()) {
++        return beerocks::BANDWIDTH_UNKNOWN;
++    }
++    for (auto width : {beerocks::BANDWIDTH_320_1, beerocks::BANDWIDTH_320_2}) {
++        auto block = primary->second.find(width);
++        if (block != primary->second.end() &&
++            son::wireless_utils::channel_to_freq(block->second.center_channel,
++                                                 beerocks::FREQ_6G) == center_freq) {
++            return width;
++        }
++    }
++    LOG(ERROR) << "Invalid 320 MHz channel " << channel << " center " << center_freq;
++    return beerocks::BANDWIDTH_UNKNOWN;
++}
++
+ bool base_wlan_hal_nl80211::refresh_radio_info()
+ {
+     parsed_obj_map_t reply;
+@@ -696,7 +719,15 @@
+         int vht_oper_chwidth  = 0;
+         int secondary_channel = 0;
+         nl80211_client::interface_info if_info;
+-        auto iter = reply.find("vht_oper_chwidth");
++        // VHT center indexes are relative to 5 GHz. Use the kernel for 6 GHz.
++        const bool six = reply.count("freq") &&
++                         son::wireless_utils::which_freq_type(beerocks::string_utils::stoi(reply["freq"])) ==
++                             beerocks::FREQ_6G;
++        if (six) {
++            m_radio_info.frequency_band = beerocks::FREQ_6G;
++            m_radio_info.vht_center_freq = 0;
++        }
++        auto iter = six ? reply.end() : reply.find("vht_oper_chwidth");
+         if (iter != reply.end()) {
+             vht_oper_chwidth  = beerocks::string_utils::stoi(iter->second);
+             secondary_channel = beerocks::string_utils::stoi(iter->second);
+@@ -708,6 +739,9 @@
+             case 80:
+                 vht_oper_chwidth = 1;
+                 break;
++            case 320:
++                vht_oper_chwidth = 4;
++                break;
+             case 160:
+                 vht_oper_chwidth = 2;
+                 break;
+@@ -728,6 +762,13 @@
+             break;
+         case 1:
+             m_radio_info.bandwidth = beerocks::eWiFiBandwidth::BANDWIDTH_80;
++            break;
++        case 4:
++            m_radio_info.bandwidth = resolve_320mhz(if_info.channel, if_info.frequency_center1);
++            if (m_radio_info.bandwidth == beerocks::BANDWIDTH_UNKNOWN ||
++                if_info.channel != beerocks::string_utils::stoi(reply["channel"])) {
++                return false;
++            }
+             break;
+         case 2:
+             m_radio_info.bandwidth = beerocks::eWiFiBandwidth::BANDWIDTH_160;
+@@ -739,7 +780,7 @@
+         }
+ 
+         //center freq = 5 GHz + (5 * index)
+-        iter = reply.find("vht_oper_centr_freq_seg0_idx");
++        iter = six ? reply.end() : reply.find("vht_oper_centr_freq_seg0_idx");
+         if (iter != reply.end()) {
+             auto freq_idx = beerocks::string_utils::stoi(iter->second);
+             if (freq_idx > 0) {
+--- a/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.h
++++ b/common/beerocks/bwl/nl80211/base_wlan_hal_nl80211.h
+@@ -87,6 +87,8 @@
+ protected:
+     base_wlan_hal_nl80211(HALType type, const std::string &iface_name, hal_event_cb_t callback,
+                           int wpa_ctrl_buffer_size, const hal_conf_t &hal_conf = {});
++
++    static beerocks::eWiFiBandwidth resolve_320mhz(int channel, int center_freq);
+ 
+     // Process hostapd/wpa_supplicant event
+     virtual bool process_nl80211_event(parsed_obj_map_t &event) = 0;
+--- a/common/beerocks/bwl/nl80211/sta_wlan_hal_nl80211.cpp
++++ b/common/beerocks/bwl/nl80211/sta_wlan_hal_nl80211.cpp
+@@ -122,13 +122,18 @@
+         int freq, signal;
+         if (!std::getline(row, mac, '\t') || !(row >> freq >> signal) || row.get() != '\t' ||
+             !std::getline(row, flags, '\t') || !std::getline(row, name) || name != target ||
+-            flags.find("PSK") == std::string::npos || signal < -127 || signal > 0 ||
++            signal < -127 || signal > 0 ||
+             !beerocks::net::network_utils::is_valid_mac(mac)) {
+             continue;
+         }
+         sScanResult entry;
+         entry.freq_type = son::wireless_utils::which_freq_type(freq);
+-        if (entry.freq_type != beerocks::FREQ_24G && entry.freq_type != beerocks::FREQ_5G) {
++        if (entry.freq_type == beerocks::FREQ_6G) {
++            if (flags.find("SAE") == std::string::npos || flags.find("PSK") != std::string::npos) {
++                continue;
++            }
++        } else if ((entry.freq_type != beerocks::FREQ_24G && entry.freq_type != beerocks::FREQ_5G) ||
++                   flags.find("PSK") == std::string::npos) {
+             continue;
+         }
+         const int channel = son::wireless_utils::freq_to_channel(freq);
+@@ -144,11 +149,12 @@
+ }
+ 
+ bool sta_wlan_hal_nl80211::connect(const std::string &ssid, const std::string &, WiFiSec sec,
+-                                   bool, const std::string &bssid, ChannelFreqPair, bool)
++                                   bool, const std::string &bssid, ChannelFreqPair channel, bool)
+ {
+     // netifd owns this dedicated STA. Reuse its credential and Multi-AP settings.
+     char *reply = nullptr;
+-    if (ssid.empty() || sec != WiFiSec::WPA2_PSK ||
++    const bool six = channel.second == beerocks::FREQ_6G;
++    if (ssid.empty() || sec != (six ? WiFiSec::WPA3_PSK : WiFiSec::WPA2_PSK) ||
+         !beerocks::net::network_utils::is_valid_mac(bssid) ||
+         !wpa_ctrl_send_msg("LIST_NETWORKS", &reply)) {
+         return false;
+@@ -167,6 +173,12 @@
+         }
+         if (!wpa_ctrl_send_msg("GET_NETWORK " + id + " multi_ap_backhaul_sta", &reply) ||
+             (std::string(reply) != "1" && std::string(reply) != "1\n")) {
++            continue;
++        }
++        if (six && (!wpa_ctrl_send_msg("GET_NETWORK " + id + " key_mgmt", &reply) ||
++                    std::string(reply).find("SAE") == std::string::npos ||
++                    !wpa_ctrl_send_msg("GET_NETWORK " + id + " ieee80211w", &reply) ||
++                    (std::string(reply) != "2" && std::string(reply) != "2\n"))) {
+             continue;
+         }
+         return wpa_ctrl_send_msg("BSSID " + id + " " + bssid) &&
+@@ -428,6 +440,7 @@
+ {
+     m_active_network_id = connection_status.id;
+     m_active_bssid      = connection_status.bssid;
++    m_radio_info.frequency_band = son::wireless_utils::which_freq_type(connection_status.freq);
+     m_active_channel    = son::wireless_utils::freq_to_channel(connection_status.freq);
+     m_active_ssid       = connection_status.ssid;
+ 
+--- a/common/beerocks/bwl/shared/nl80211_client_impl.cpp
++++ b/common/beerocks/bwl/shared/nl80211_client_impl.cpp
+@@ -201,6 +201,11 @@
+                         }
+                         interface_info.bandwidth = 160;
+                         break;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 0)
++                    case NL80211_CHAN_WIDTH_320:
++                        interface_info.bandwidth = 320;
++                        break;
++#endif
+                     case NL80211_CHAN_WIDTH_160:
+                         interface_info.bandwidth = 160;
+                         break;
+--- a/common/beerocks/bwl/include/bwl/nl80211_client.h
++++ b/common/beerocks/bwl/include/bwl/nl80211_client.h
+@@ -121,7 +121,7 @@
+          * current channel width.
+          * Obtained from NL80211_ATTR_CHANNEL_WIDTH
+          */
+-        uint8_t bandwidth = 0;
++        uint16_t bandwidth = 0;
+ 
+         /*
+          * Center frequency of the first part of the
