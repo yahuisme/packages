@@ -1652,6 +1652,9 @@ msgstr "uTLS 指纹"
 msgid "uTLS is a fork of \"crypto/tls\", which provides ClientHello fingerprinting resistance."
 msgstr "uTLS 是 \"crypto/tls\" 的一个分支，拥有抵抗 ClientHello 指纹识别的能力。"
 
+msgid "ID (letters, digits, _)"
+msgstr "标识（字母、数字、下划线）"
+
 msgid "unique UCI identifier"
 msgstr "唯一 UCI 标识符"
 

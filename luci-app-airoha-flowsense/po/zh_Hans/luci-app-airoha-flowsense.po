@@ -179,8 +179,8 @@ msgstr "VLAN 加速"
 msgid "View Ethernet traffic and link quality."
 msgstr "查看以太网流量和链路质量。"
 
-msgid "Runtime differs from the saved configuration. Unedited settings are left alone."
-msgstr "运行状态与已保存的配置不一致。未编辑的设置不会更改。"
+msgid "Current state: %s. Unedited settings are left alone."
+msgstr "当前%s，未修改的设置保持不变。"
 
 msgid "Hardware status reflects firewall rules, not measured accelerated traffic."
 msgstr "硬件加速状态反映防火墙规则，不代表已测得加速流量。"

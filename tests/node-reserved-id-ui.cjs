@@ -50,6 +50,11 @@ for (const id of ['nil', 'urltest']) {
 
 test('manual creation preserves blank/duplicate validation and allows other UCI identifiers', async () => {
  await withCreation(async ({ h, input, button, grid, enter }) => {
+  for (const [text,disabled] of [['pasted_id',false],['bad-id',true],['urltest',true],['fresh',false],['',true]]) {
+   input.value=text;
+   input.dispatchEvent(new h.w.Event('input',{bubbles:true}));
+   assert.equal(button.disabled,disabled,'paste or clear: '+text);
+  }
   for (const id of ['manual_node', 'nil_node', 'urltest_node', 'Nil', 'URLTest']) {
    assert.equal(enter(id), true, id + ' remains valid');
    assert.equal(button.disabled, false, id + ' enables Add');

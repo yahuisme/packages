@@ -40,6 +40,8 @@ function baselineSources(root) {
    // refreshed with the driver options. The old option-building cost stays.
    let text = source.toString();
    for (const [before, after] of [
+    ['.wifi7-map .cbi-tabmenu { margin-bottom:16px; }', '.wifi7-map .cbi-tabmenu { margin-bottom:16px; }\n\t\t\t@container(max-width:340px){.wifi7-map > .cbi-tabmenu > li > a{padding-inline:8px}}'],
+    ['After changing country, apply and reload to refresh permitted channels.', 'Apply the country change before choosing a channel.'],
     // The DFS sample (5260 MHz) is not utilization for the active 5180 MHz link.
     ['if (r && u != null) stats[r].util = u;', 'if (r && u != null && (!stats[r].current || stats[r].current.frequency === +h.freq)) stats[r].util = u;'],
     // The fixture reports two iw links but no sensor, BSS count, country or noise.

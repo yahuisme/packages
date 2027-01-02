@@ -2582,6 +2582,9 @@ msgstr ""
 
 #: luci-app-homeproxy/htdocs/luci-static/resources/homeproxy.js:379
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:1751
+msgid "ID (letters, digits, _)"
+msgstr ""
+
 msgid "unique UCI identifier"
 msgstr ""
 

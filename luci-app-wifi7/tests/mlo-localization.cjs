@@ -38,9 +38,11 @@ const source=fs.readFileSync(path.join(app,'htdocs/luci-static/resources/wifi7/m
     assert.equal(description.textContent,'Wi-Fi 7 (802.11be) 和 MLO 设置');
     assert.equal(description.getAttribute('style'),null);
     console.log('PASS native Chinese page description between original title and tabs');
+    assert.deepEqual([...parent.q(':scope > .cbi-tabmenu').querySelectorAll('a')].map(a=>a.textContent),['射频状态','射频设置','MLO','客户端']);
+    assert.equal(parent.field('radio0','country').nextElementSibling.textContent,'修改国家码后，请先应用，再选择信道。');
     await parent.tab(2);
     const guidance=parent.q('.wifi7-mlo-content > .cbi-map-descr');
-    assert(guidance.textContent.includes('客户端的实际链路请查看“已连接客户端”'));
+    assert(guidance.textContent.includes('请在“客户端”查看实际链路。'));
     assert.notEqual(parent.w.getComputedStyle(guidance).display,'none','embedded MLO explanation must be visible');
     const post=parent.mods.request.post;
     let confirmed=false;
@@ -67,7 +69,7 @@ const source=fs.readFileSync(path.join(app,'htdocs/luci-static/resources/wifi7/m
   }});
   try {
    for(const [key,value]of Object.entries(catalog))assert.equal(x.w._(key),value,'native translation lookup: '+key);
-   assert(x.node.textContent.includes('配置 MLO 接口不代表接口已运行。活跃 MLD 表示接口正在运行，客户端的实际链路请查看“已连接客户端”。'));
+   assert(x.node.textContent.includes('MLO 接口配置和运行状态可能不同。请在“客户端”查看实际链路。'));
    assert(x.node.textContent.includes('添加 MLO'));
    assert(x.node.textContent.includes('信道 36'));
    assert.match(x.node.querySelector('.mlo-overview-radios').textContent,/信道 自动/);

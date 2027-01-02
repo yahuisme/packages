@@ -13,6 +13,10 @@ source+=`(async()=>{
  const action=name=>w.document.querySelector('.cbi-page-actions .cbi-button-'+name);
  assert.equal(count('getOverview') + count('getTelemetry'),0,'Settings must not request uptime, jitter or interfaces');
  assert.equal(count('getSettings'),1);assert.equal(count('getAcceleration'),1);
+ for(const [key,state] of [['hardware','Enabled'],['vlan','Not enabled']]) {
+  const help=input(key).closest('.cbi-value-field').querySelector('.cbi-value-description');
+  assert.equal(help.textContent,'Current state: '+state+'. Unedited settings are left alone.');
+ }
  const initialCalls=calls.length;
  await mods.app.handleSave();await mods.app.handleSaveApply();
  assert.deepEqual(calls.slice(initialCalls),[],'untouched form with no pending settings must not write or apply');
@@ -123,7 +127,7 @@ source+=`(async()=>{
  assert.equal(input('enabled').checked,enabledDraft);
  await mods.app.handleReset();assert.equal(input('target').value,'unverified-save.example');
  assert(!input('hardware').disabled && !input('hardware').indeterminate);
- assert.equal(description()?.textContent,'Runtime differs from the saved configuration. Unedited settings are left alone.','successful read replaces the old Unknown description with drift');
+ assert.equal(description()?.textContent,'Current state: Enabled. Unedited settings are left alone.','successful read replaces the old Unknown description with drift');
  accelerationError=true;await mods.app.refreshSettings();
  assert(input('hardware').disabled && input('hardware').indeterminate);
  assert.equal(description()?.textContent,'Unknown','a failed refresh shows the same inline state as a failed initial read');

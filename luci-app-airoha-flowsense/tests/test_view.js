@@ -40,7 +40,7 @@ if (errorTest) {
   assert.equal(w._('Replies / probes'),'收到应答 / 探测次数');
   assert.equal(w._('Valid ports / total:'),'有效端口 / 总数：');
   assert.equal(w._('Current state refreshed.'),'当前状态已刷新。');
-  assert.equal(w._('Runtime differs from the saved configuration. Unedited settings are left alone.'),'运行状态与已保存的配置不一致。未编辑的设置不会更改。');
+  assert.equal(w._('Current state: %s. Unedited settings are left alone.'),'当前%s，未修改的设置保持不变。');
   assert.equal(w._('Hardware status reflects firewall rules, not measured accelerated traffic.'),'硬件加速状态反映防火墙规则，不代表已测得加速流量。');
   assert.equal(w._('Settings were applied, but the current state could not be refreshed. Retry the read without applying again.'),'设置已应用，但当前状态刷新失败。请重试读取，无需再次应用。');
  } finally {fs.rmSync(temp,{recursive:true,force:true});}

@@ -57,7 +57,7 @@ msgstr ""
 msgid "Advanced"
 msgstr ""
 
-msgid "After changing country, apply and reload to refresh permitted channels."
+msgid "Apply the country change before choosing a channel."
 msgstr ""
 
 msgid "Attached network(s)"

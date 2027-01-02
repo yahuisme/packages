@@ -5,7 +5,11 @@ const {boot}=require('./integration.cjs');
  const h=await boot(),nav=h.q(':scope > .cbi-tabmenu');
  const labels=[...nav.querySelectorAll('a')].map(a=>a.textContent);
  assert.equal(labels.length,4);
- assert.deepEqual([...h.q('style').textContent.matchAll(/([^{}]*\.cbi-tab[^{}]*)\{([^{}]*)\}/g)].map(m=>[m[1].trim(),m[2].trim()]),[['.wifi7-map .cbi-tabmenu','margin-bottom:16px;']],'keep original spacing only, no tab skin override');
+ assert.deepEqual([...h.q('style').textContent.matchAll(/([^{}]*\.cbi-tab[^{}]*)\{([^{}]*)\}/g)].map(m=>[m[1].trim(),m[2].trim()]),[
+  ['.wifi7-map .cbi-tabmenu','margin-bottom:16px;'],
+  ['.wifi7-map > .cbi-tabmenu > li > a','padding-inline:8px']
+ ],'only adjust spacing on native tabs');
+ assert(h.q('style').textContent.includes('@container(max-width:340px){.wifi7-map > .cbi-tabmenu > li > a{padding-inline:8px}}'));
  assert.equal(h.q(':scope > h2').textContent,'WiFi 7','retain original page title');
  const description=h.q(':scope > .cbi-map-descr');
  assert.equal(description.textContent,'Wi-Fi 7 (802.11be)  & Multi-Link Operation Settings');

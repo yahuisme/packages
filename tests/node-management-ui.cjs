@@ -54,7 +54,20 @@ async function until(p) { const end = performance.now()+3000; while (!p() && per
    const widget=draft.getUIElement(parent);widget.setValue(value);draft.triggerValidation(parent);
    h.mods.uci.set('homeproxy','config','pending','unrelated');
    if(name==='node') h.app.node_latency_row_state.set(id,'success',{latency_ms:17});
-   await grid.handleModalSave(await open('Editor saved','1081'),{});
+   if(name==='server') {
+    grid.getOption('enabled').getUIElement(id).setValue('0');
+    grid.getOption('firewall').getUIElement(id).setValue('1');
+   }
+   const editor=await open('Editor saved','1081');
+   if(name==='server') {
+    assert.equal(editor.lookupOption('enabled',id)[0].formvalue(id),'0','editor lost disabled draft');
+    assert.equal(editor.lookupOption('firewall',id)[0].formvalue(id),'1','editor lost firewall draft');
+   }
+   await grid.handleModalSave(editor,{});
+   if(name==='server') {
+    assert.equal(persisted[id].enabled,'0');
+    assert.equal(persisted[id].firewall,'1');
+   }
    if(name==='node') {
     const latency=()=>h.w.document.getElementById('cbi-homeproxy-n1-_latency').textContent;
     assert.equal(latency(),'Not tested','changing port invalidates the result without a reset');

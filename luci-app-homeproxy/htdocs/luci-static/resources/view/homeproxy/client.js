@@ -922,6 +922,7 @@ return view.extend({
 			E('style', {}, [
 				'#cbi-homeproxy-config{container-type:inline-size;container-name:hp-form}' +
 				'@container hp-form (max-width:600px){' +
+				'#cbi-homeproxy-config .cbi-dynlist .add-item > input{min-width:0}' +
 				'#cbi-homeproxy-config .cbi-value:not(.hidden){display:block}' +
 				'#cbi-homeproxy-config .cbi-value>.cbi-value-title{display:block;float:none;flex:none;width:auto;margin:0 0 8px;padding:0;text-align:left}' +
 				'#cbi-homeproxy-config .cbi-value>.cbi-value-field{display:block;flex:none;width:auto;margin:0;padding:0}}' +

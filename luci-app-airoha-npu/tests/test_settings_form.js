@@ -149,6 +149,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
   assert.equal(node.querySelector('[data-settings-state]').hidden, !loadFailure);
   assert(!node.textContent.includes(w._('CPU settings affect this runtime only and are not restored automatically after reboot.')));
   assert.equal(node.querySelectorAll('.cbi-value').length, 2, 'only native CPU controls must render');
+  assert(!node.querySelector('.cbi-section .cbi-section-descr')?.textContent.trim(), 'avoid repeating the CPU page description');
   assert.equal(node.querySelector('.cbi-map-descr').textContent, w._('Adjust CPU governor and maximum frequency. Defaults are restored after reboot.'));
   if (process.env.NPU_ZH) {
    assert.equal(node.querySelector('.cbi-map-descr').textContent, '调整 CPU 调速策略和最高频率，重启后恢复默认。');

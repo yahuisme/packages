@@ -179,7 +179,7 @@ msgstr ""
 msgid "View Ethernet traffic and link quality."
 msgstr ""
 
-msgid "Runtime differs from the saved configuration. Unedited settings are left alone."
+msgid "Current state: %s. Unedited settings are left alone."
 msgstr ""
 
 msgid "Hardware status reflects firewall rules, not measured accelerated traffic."

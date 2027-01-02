@@ -24,6 +24,9 @@ function grids(map) {
  for(const name of ['server','node']) {
   const h=await pageBoot(name);
   try {
+   const input=h.root().querySelector('.cbi-section-create-name');
+   assert.equal(input.placeholder,'ID (letters, digits, _)');
+   assert.equal(input.getAttribute('aria-label'),input.placeholder);
    const original=h.mods.ui.showModal;
    const grid=grids(h.map).find(g=>g.sectiontype===name);
    for(let i=0;i<2;i++) {

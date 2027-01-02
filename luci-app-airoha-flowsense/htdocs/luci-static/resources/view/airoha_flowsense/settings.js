@@ -111,7 +111,7 @@ return view.extend({
 				['supported', 'enabled', 'configured'].forEach(function(field) { state[field] = typeof value[field] === 'boolean' ? value[field] : null; });
 				var input = accelerationInputs[key], canEdit = editable(key);
 				var reason = state.supported === false ? _('Unsupported') : !canEdit ? _('Unknown') :
-					state.enabled !== state.configured ? _('Runtime differs from the saved configuration. Unedited settings are left alone.') : '';
+					state.enabled !== state.configured ? _('Current state: %s. Unedited settings are left alone.').format(state.enabled ? _('Enabled') : _('Not enabled')) : '';
 				input.title = reason;
 				if (reason && !accelerationDescriptions[key]) {
 					accelerationDescriptions[key] = E('div', { 'class': 'cbi-value-description' });

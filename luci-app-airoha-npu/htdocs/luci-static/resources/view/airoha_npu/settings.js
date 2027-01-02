@@ -105,8 +105,7 @@ return view.extend({
 		m.readonly = !L.hasViewPermission() || !saved || saved.result !== 'ok';
 		this.settingsMap = m;
 
-		s = m.section(form.NamedSection, 'cpu', 'cpu', _('Kernel CPU Controls'),
-			_('Adjust CPU governor policy and maximum scaling frequency.'));
+		s = m.section(form.NamedSection, 'cpu', 'cpu', _('Kernel CPU Controls'));
 		s.anonymous = true;
 
 		function settingOption(name, title, values, label, key) {

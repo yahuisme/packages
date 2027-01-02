@@ -16,9 +16,6 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
-msgid "Adjust CPU governor policy and maximum scaling frequency."
-msgstr "调节 CPU 调速策略与频率上限。"
-
 msgid "Airoha SoC Status"
 msgstr "Airoha SoC 状态"
 

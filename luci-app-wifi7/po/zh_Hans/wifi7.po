@@ -50,7 +50,7 @@ msgid "Active"
 msgstr "活跃"
 
 msgid "Active MLD"
-msgstr "活跃 MLD"
+msgstr "MLD 状态"
 
 msgid "Add MLO"
 msgstr "添加 MLO"
@@ -58,8 +58,8 @@ msgstr "添加 MLO"
 msgid "Advanced"
 msgstr "高级"
 
-msgid "After changing country, apply and reload to refresh permitted channels."
-msgstr "修改国家代码后，请应用并重新载入页面以刷新可用信道。"
+msgid "Apply the country change before choosing a channel."
+msgstr "修改国家码后，请先应用，再选择信道。"
 
 msgid "Attached network(s)"
 msgstr "关联网络"
@@ -98,13 +98,13 @@ msgid "Configuration applied. Runtime status will refresh."
 msgstr "配置已应用，运行状态将自动刷新"
 
 msgid "Configured MLO interfaces may be inactive. Active MLD shows running interfaces. See Connected Clients for actual client links."
-msgstr "配置 MLO 接口不代表接口已运行。活跃 MLD 表示接口正在运行，客户端的实际链路请查看“已连接客户端”。"
+msgstr "MLO 接口配置和运行状态可能不同。请在“客户端”查看实际链路。"
 
 msgid "Connected Clients"
-msgstr "已连接客户端"
+msgstr "客户端"
 
 msgid "Country Code"
-msgstr "国家代码"
+msgstr "国家码"
 
 msgid "DFS CAC in progress"
 msgstr "正在进行 DFS 信道可用性检查"
@@ -275,7 +275,7 @@ msgid "RX Rate"
 msgstr "接收速率"
 
 msgid "Radio Settings"
-msgstr "射频参数设置"
+msgstr "射频设置"
 
 msgid "Radio Status"
 msgstr "射频状态"

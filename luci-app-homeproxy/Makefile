@@ -8,6 +8,7 @@ LUCI_TITLE:=OpenWrt proxy platform based on sing-box
 LUCI_PKGARCH:=all
 LUCI_DEPENDS:= \
 	+luci-base \
+	+luci-app-firewall \
 	+sing-box \
 	+dnsmasq \
 	+firewall4 \
@@ -21,7 +22,7 @@ LUCI_EXTRA_DEPENDS:=sing-box (>=1.14.0)
 
 PKG_NAME:=luci-app-homeproxy
 PKG_VERSION:=20270102
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
 LUCI_MAINTAINER:=yahuisme <40222380+yahuisme@users.noreply.github.com>
 

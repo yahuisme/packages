@@ -198,8 +198,15 @@ return baseclass.extend({
 		};
 		grid.renderMoreOptionsModal = async function(...args) {
 			await form.GridSection.prototype.renderMoreOptionsModal.apply(this, args);
-			const modal = this.getActiveModalMap()?.closest('.modal');
+			const root = this.getActiveModalMap();
+			const modal = root?.closest('.modal');
 			if (modal) {
+				// Start from the row's unsaved flags without changing the UCI baseline.
+				const editor = dom.findClassInstance(root), id = editor.section;
+				for (const option of this.children) {
+					if (option.editable && option instanceof form.Flag && option.getUIElement(id))
+						editor.lookupOption(option.option, id)[0].getUIElement(id).setValue(option.formvalue(id));
+				}
 				modal.classList.add(modalClass);
 				modal.appendChild(E('style', {}, [ '#modal_overlay > .' + modalClass + ' { max-width: 100%; }' ]));
 			}
@@ -714,23 +721,22 @@ return baseclass.extend({
 	},
 
 	renderSectionAdd(section, extra_class) {
-		let el = form.GridSection.prototype.renderSectionAdd.apply(section, [ extra_class ]),
-			nameEl = el.querySelector('.cbi-section-create-name');
-		ui.addValidator(nameEl, 'uciname', true, (v) => {
-			let button = el.querySelector('.cbi-section-create > .cbi-button-add');
-			let uciconfig = section.uciconfig || section.map.config;
+		const el = form.GridSection.prototype.renderSectionAdd.call(section, extra_class);
+		const name = el.querySelector('.cbi-section-create-name');
+		name.placeholder = _('ID (letters, digits, _)');
+		name.setAttribute('aria-label', name.placeholder);
+		if (section.map.readonly) return el;
 
-			if (!v) {
-				button.disabled = true;
-				return true;
-			} else if ((section.sectiontype === 'node' && ['nil', 'urltest'].includes(v)) || uci.get(uciconfig, v)) {
-				button.disabled = true;
+		const button = el.querySelector('.cbi-button-add');
+		const config = section.uciconfig || section.map.config;
+		// A datatype failure skips the custom validator. Keep Add in sync on paste, too.
+		name.addEventListener('validation-failure', () => { button.disabled = true; });
+		ui.addValidator(name, 'uciname', true, (value) => {
+			if (value && ((section.sectiontype === 'node' && ['nil', 'urltest'].includes(value)) || uci.get(config, value)))
 				return _('Expecting: %s').format(_('unique UCI identifier'));
-			} else {
-				button.disabled = null;
-				return true;
-			}
-		}, 'blur', 'keyup');
+			button.disabled = !value;
+			return true;
+		}, 'input', 'blur', 'keyup');
 
 		return el;
 	},

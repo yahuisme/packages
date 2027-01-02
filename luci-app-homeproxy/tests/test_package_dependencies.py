@@ -7,6 +7,11 @@ APP = Path(__file__).resolve().parents[1]
 
 
 class PackageDependencies(unittest.TestCase):
+    def test_access_control_has_firewall_widgets(self):
+        client = APP / 'htdocs/luci-static/resources/view/homeproxy/client.js'
+        if re.search(r"'require tools\.firewall(?: as \w+)?'", client.read_text()):
+            self.assertIn('+luci-app-firewall', (APP / 'Makefile').read_text().split())
+
     def test_unused_math_module_is_not_required(self):
         recipe = (APP / 'Makefile').read_text()
         self.assertNotIn('+ucode-mod-math', recipe)

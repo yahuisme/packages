@@ -293,7 +293,7 @@ return view.extend({
 
 			var box = E('div', { 'class': 'cbi-section-node wifi7-settings-card' }, [ E('h4', {}, id + (names[band] ? ' (' + names[band] + ')' : '')),
 				field(_('Enabled'), enabled), field(_('Operating Channel'), channel, channelDescription(choices)),
-				field(_('Bandwidth / Mode'), width), field(_('TX Power (dBm)'), power, _('0-%d dBm, leave empty for regulatory auto').format(POWER_MAX)), field(_('Country Code'), country, _('After changing country, apply and reload to refresh permitted channels.')) ]);
+				field(_('Bandwidth / Mode'), width), field(_('TX Power (dBm)'), power, _('0-%d dBm, leave empty for regulatory auto').format(POWER_MAX)), field(_('Country Code'), country, _('Apply the country change before choosing a channel.')) ]);
 			var powerNotice = E('p', { 'class': 'cbi-section-descr', hidden: true });
 			box.appendChild(powerNotice);
 			var radar = null;
@@ -835,6 +835,7 @@ return view.extend({
 		var root = E('div', { 'class': 'cbi-map wifi7-map' }, [ E('style', {}, `
 			.wifi7-map{container-type:inline-size}
 			.wifi7-map .cbi-tabmenu { margin-bottom:16px; }
+			@container(max-width:340px){.wifi7-map > .cbi-tabmenu > li > a{padding-inline:8px}}
 			.wifi7-map .wifi7-notice { color:var(--cbi-muted-color,var(--text-muted,inherit)); min-height:18px; margin:0 0 16px; font-variant-numeric:tabular-nums; }
 			.wifi7-map .wifi7-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:8px; margin-bottom:16px; }
 			.wifi7-map .wifi7-card { min-width:0; min-height:76px; padding:16px; box-sizing:border-box; background:var(--cbi-section-bg,transparent); border:1px solid var(--cbi-border-color,var(--hairline,#e0e0e0)); border-radius:6px; }
