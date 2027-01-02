@@ -28,6 +28,11 @@ const {walk, FEATURES} = require('./homeproxy-editor-parity.cjs');
    await grid.renderMoreOptionsModal(sid);
    const modal = h.mods.dom.findClassInstance(grid.getActiveModalMap()), fields=walk(modal), f=key=>fields.find(o=>o.option===key);
    const set=(key,value)=>{f(key).getUIElement(sid).setValue(value);f(key).triggerValidation(sid);modal.checkDepends();};
+   const ech = name === 'node' ? ['tls_ech'] : ['tls_ech_key','tls_ech_config'];
+   const checkECH = active => ech.forEach(key => assert.equal(f(key).isActive(sid),active,key+' availability'));
+   checkECH(false);
+   set('tls_reality','0');checkECH(true);
+   set('tls_reality','1');checkECH(false);
    if(name==='node') {
     set('tls_utls','');
     assert.notEqual(f('tls_utls').validate(sid,''),true,'active REALITY still rejects disabled fingerprint');
@@ -57,6 +62,14 @@ const {walk, FEATURES} = require('./homeproxy-editor-parity.cjs');
    assert.equal(persisted[sid].tls_reality,'1','inactive REALITY survives native Save');
    assert.equal(persisted[sid].type,'http');
    assert.equal(persisted[sid].transport,'quic');
+   checkECH(true);
+   if(name==='node') {
+    set('type','shadowtls');
+    for (const version of ['1','2','3','2']) {
+     set('shadowtls_version',version);
+     checkECH(version === '2');
+    }
+   }
    console.log('PASS '+name+' native REALITY owner-switch validation and retained Save');
   } finally {h.w.close();}
  }

@@ -113,7 +113,7 @@ def exercise(root):
         assert (root/'etc/homeproxy/resources/geoip_cn.ver').read_text() == '20261031000000 ' + '1'*40 + '\n'
         assert not (root/'etc/homeproxy/dashboard').exists()
         assert all('/geoip/' in path for path in requests), requests
-        # Reproduce init's recursive service-uid chown. The sibling task controls
+        # Simulate the legacy recursive service-uid chown. The sibling task controls
         # (including the transaction lock) must remain root-owned and inaccessible.
         for path in [root/'var/run/homeproxy', *(root/'var/run/homeproxy').rglob('*')]:
             os.chown(path, 5566, 5566, follow_symlinks=False)
@@ -134,17 +134,19 @@ def exercise(root):
         assert os.waitpid(child, 0)[1] == 0, 'service uid can forge task evidence or replace lock'
         # Completed result survives an unrelated synchronous lock holder.
         assert rpc('resources_job_status', {'job': first['job']}) == done
-        assert rpc('resources_job_status', {'job': 'unknown'})['status'] == 1
+        assert rpc('resources_job_status', {'job': 'unknown'}) == {'state': 'unknown'}
+        assert rpc('resources_job_status', {'job': 'invalid id'}) == {'state': 'done', 'status': 1}
         # Scope/manual opt-in and dashboard explicit install/remove stay intact.
         before = len(requests)
         manual = complete(rpc('resources_update', {'scope': 'manual'}))
         assert manual['status'] == 0 and not any('/dashboard/' in p for p in requests[before:]), manual
+        assert rpc('resources_job_status', {'job': first['job']}) == done
         delay[0] = 22
         dashboard_started = time.monotonic()
         installed = complete(rpc('dashboard_manage', {'action': 'update'}))
         assert time.monotonic() - dashboard_started >= 22
         assert installed['status'] == 0 and (root/'etc/homeproxy/dashboard/index.html').read_text() == 'dashboard fixture', installed
-        assert rpc('resources_job_status', {'job': first['job']})['status'] == 1  # no newer task result substituted
+        assert rpc('resources_job_status', {'job': first['job']}) == {'state': 'unknown'}
         # Force running readiness + failed reload/restore; production rollback flags retained.
         generation[0] = 2
         (root/'tmp/fail-reload').write_text('1')

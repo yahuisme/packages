@@ -1360,7 +1360,9 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 
 	o = s.option(form.Flag, 'tls_ech', _('Enable ECH'),
 		_('ECH (Encrypted Client Hello) is a TLS extension that allows a client to encrypt the first part of its ClientHello message.'));
-	o.depends('tls', '1');
+	o.depends({tls: '1', tls_reality: '0'});
+	o.depends({tls: '1', tls_reality: null, shadowtls_version: null});
+	o.depends({tls: '1', shadowtls_version: '2'});
 	o.modalonly = true;
 
 	o = s.option(form.Value, 'tls_ech_config_path', _('ECH config path'),
@@ -1535,7 +1537,7 @@ return view.extend({
 			markDraft();
 			return saveMap.call(this, () => Promise.resolve(
 				typeof cb === 'function' ? cb() : null
-			).then(() => hp.reconcileUrltestNodes(data[0])), silent);
+			).then(() => hp.reconcileUrltestNodes(data[0], sourceSnapshot)), silent);
 		};
 		hp.protectSettings(m, data[1]);
 

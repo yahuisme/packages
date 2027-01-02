@@ -124,6 +124,7 @@ uci.foreach(uciconfig, uciserver, (cfg) => {
 	if (cfg.enabled !== '1')
 		return;
 
+	const network = (cfg.type in ['naive', 'shadowsocks']) ? cfg.network : null;
 	const inbound = {
 		type: cfg.type,
 		tag: 'cfg-' + cfg['.name'] + '-in',
@@ -131,11 +132,11 @@ uci.foreach(uciconfig, uciserver, (cfg) => {
 		listen_port: strToInt(cfg.port),
 		bind_interface: cfg.bind_interface,
 		reuse_addr: strToBool(cfg.reuse_addr),
-		tcp_fast_open: strToBool(cfg.tcp_fast_open),
-		tcp_multi_path: strToBool(cfg.tcp_multi_path),
-		udp_fragment: strToBool(cfg.udp_fragment),
-		udp_timeout: strToTime(cfg.udp_timeout),
-		network: (cfg.type in ['naive', 'shadowsocks']) ? cfg.network : null
+		tcp_fast_open: network !== 'udp' ? strToBool(cfg.tcp_fast_open) : null,
+		tcp_multi_path: network !== 'udp' ? strToBool(cfg.tcp_multi_path) : null,
+		udp_fragment: network !== 'tcp' ? strToBool(cfg.udp_fragment) : null,
+		udp_timeout: network !== 'tcp' ? strToTime(cfg.udp_timeout) : null,
+		network
 	};
 
 	let user = { name: 'cfg-' + cfg['.name'] + '-server' };

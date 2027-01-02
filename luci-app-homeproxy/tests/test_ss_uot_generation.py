@@ -43,6 +43,34 @@ class ShadowsocksUotGeneration(unittest.TestCase):
                         self.assertEqual(out.get('hop_interval'), '45s' if ports else None)
                         self.assertEqual(out.get('hop_interval_max'), '60s' if ports else None)
 
+    def test_retained_settings_follow_protocol_version_in_client_and_probe(self):
+        from test_mihomo_bandwidth import latency_config
+        with ClientGenerator() as fixture:
+            node = fixture.sections['node1']
+            node.update(password='fixture', tls='1', tls_sni='example.org', tls_utls='chrome',
+                        tls_ech='1', tls_ech_query_server='udp://1.1.1.1', tls_reality='1',
+                        tls_reality_public_key='AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE',
+                        uuid='11111111-1111-4111-8111-111111111111')
+            for protocol, version, password, ech in [
+                ('vless', '', False, False), ('anytls', '', True, False),
+                ('shadowtls', '1', False, False), ('shadowtls', '2', True, True),
+                ('shadowtls', '3', True, False), ('http', '', True, True),
+                ('socks', '4', False, False), ('socks', '4a', False, False), ('socks', '5', True, False)
+            ]:
+                with self.subTest(protocol=protocol, version=version):
+                    node.update(type=protocol, shadowtls_version=version, socks_version=version)
+                    for cfg in (fixture.generate(), latency_config(fixture, [node])):
+                        out = next(o for o in cfg['outbounds'] if o['type'] == protocol)
+                        self.assertEqual('ech' in out.get('tls', {}), ech)
+                        self.assertEqual(any(s['tag'].startswith('ech-dns-') for s in cfg['dns']['servers']), ech)
+                        self.assertEqual('password' in out, password)
+            node.update(type='http', tls_insecure='1', tls_self_sign='1',
+                        tls_cert_path=str(fixture.root / 'inactive.pem'))
+            for cfg in (fixture.generate(), latency_config(fixture, [node])):
+                out = next(o for o in cfg['outbounds'] if o['type'] == 'http')
+                self.assertNotIn('certificate_path', out['tls'])
+                self.assertTrue(out['tls']['insecure'])
+
     def test_http_timeouts_follow_tls_in_client_and_probe(self):
         from test_mihomo_bandwidth import latency_config
         with ClientGenerator() as fixture:

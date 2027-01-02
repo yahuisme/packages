@@ -700,7 +700,8 @@ return view.extend({
 
 			return node;
 		}
-		o.depends('tls', '1');
+		o.depends({tls: '1', tls_reality: '0'});
+		o.depends({tls: '1', tls_reality: null});
 		o.modalonly = true;
 
 		o = s.option(form.TextValue, 'tls_ech_config', _('ECH config'));
@@ -708,7 +709,8 @@ return view.extend({
 		o.monospace = true;
 		o.cols = 30
 		o.rows = 3;
-		o.depends('tls', '1');
+		o.depends({tls: '1', tls_reality: '0'});
+		o.depends({tls: '1', tls_reality: null});
 		o.modalonly = true;
 		/* TLS config end */
 

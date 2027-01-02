@@ -111,6 +111,26 @@ if(!uci.commit('homeproxy'))die('switch commit');''')
 
 
 class RealityProtocolGate(unittest.TestCase):
+    def test_listener_options_follow_active_network_only(self):
+        with NativeReality() as fixture:
+            for protocol in ('shadowsocks', 'naive', 'mixed'):
+                for network in ('tcp', 'udp', ''):
+                    with self.subTest(protocol=protocol, network=network):
+                        fixture.switch(protocol)
+                        fixture.uci('const opts=' + json.dumps(dict(network=network, tcp_fast_open='1',
+                            tcp_multi_path='1', udp_fragment='1', udp_timeout='75')) + ''';
+for (let k,v in opts) uci.set('homeproxy','listener',k,v);
+if (!uci.commit('homeproxy')) die('listener commit');''')
+                        before = fixture.config.read_bytes()
+                        inbound = fixture.generate(server=True)['inbounds'][0]
+                        active = network if protocol != 'mixed' else ''
+                        self.assertEqual(inbound.get('network'), active or None)
+                        for key in ('tcp_fast_open', 'tcp_multi_path'):
+                            self.assertEqual(key in inbound, active != 'udp')
+                        for key in ('udp_fragment', 'udp_timeout'):
+                            self.assertEqual(key in inbound, active != 'tcp')
+                        fixture.assert_preserved(self, before)
+
     def test_server_protocol_switch_ignores_hidden_reality_without_replacing_certificates(self):
         with NativeReality() as fixture:
             # Start/end with an owner, preserving the same native UCI fields.

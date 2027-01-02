@@ -502,8 +502,9 @@ export function renderOutbound(node) {
 			min_version: node.tls_min_version,
 			max_version: node.tls_max_version,
 			cipher_suites: node.tls_cipher_suites,
-			certificate_path: (node.tls_self_sign === '1') ? node.tls_cert_path : null,
-			ech: (node.tls_ech === '1') ? {
+			certificate_path: (node.tls_insecure !== '1' && node.tls_self_sign === '1') ? node.tls_cert_path : null,
+			ech: (node.tls_ech === '1' && !use_reality &&
+				(node.type !== 'shadowtls' || node.shadowtls_version === '2')) ? {
 				enabled: true,
 				config: node.tls_ech_config,
 				config_path: node.tls_ech_config_path,
@@ -603,13 +604,15 @@ export function renderOutbound(node) {
 		} : null;
 		break;
 	case 'shadowtls':
-		outbound.password = node.password;
 		outbound.version = strToInt(node.shadowtls_version);
+		if (outbound.version in [2, 3])
+			outbound.password = node.password;
 		break;
 	case 'socks':
 		outbound.username = node.username;
-		outbound.password = node.password;
 		outbound.version = node.socks_version;
+		if (!(outbound.version in ['4', '4a']))
+			outbound.password = node.password;
 		outbound.udp_over_tcp = (node.udp_over_tcp === '1') ? {
 			enabled: true,
 			version: strToInt(node.udp_over_tcp_version)

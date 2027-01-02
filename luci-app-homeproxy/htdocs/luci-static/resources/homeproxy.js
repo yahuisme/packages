@@ -208,7 +208,11 @@ return baseclass.extend({
 						editor.lookupOption(option.option, id)[0].getUIElement(id).setValue(option.formvalue(id));
 				}
 				modal.classList.add(modalClass);
-				modal.appendChild(E('style', {}, [ '#modal_overlay > .' + modalClass + ' { max-width: 100%; }' ]));
+				const scope = '#modal_overlay > .' + modalClass;
+				modal.appendChild(E('style', {}, [
+					`${scope} { max-width: 100%; }`,
+					`@media (max-width: 359px) { ${scope} .cbi-tabmenu > li > a { padding-inline: 8px; } }`
+				]));
 			}
 		};
 		grid.addModalOptions = function(section, id) {
@@ -459,7 +463,9 @@ return baseclass.extend({
 			return snapshot.groups;
 		const groups = [], seen = Object.create(null);
 		for (const suburl of urls) {
-			const hash = this.calcStringMD5(suburl.replace(/#.*$/, ''));
+			const address = suburl.replace(/#.*$/, '');
+			if (!address) continue;
+			const hash = this.calcStringMD5(address);
 			if (seen[hash])
 				continue;
 			seen[hash] = true;
@@ -480,23 +486,15 @@ return baseclass.extend({
 		return groups;
 	},
 
-	reconcileUrltestNodes(uciconfig) {
-		const subscriptionGroups = Object.create(null);
+	reconcileUrltestNodes(uciconfig, snapshot) {
+		const subscriptionGroups = new Set(this.getSubscriptionGroups(uciconfig, snapshot).map(group => group.hash));
 		const available = Object.create(null);
 		const orphanedNodes = [];
 		let firstNode = null;
 		let changed = false, removed = 0, removedNodes = 0;
 
-		const subscriptionUrls = uci.get(uciconfig, 'subscription', 'subscription_url');
-		for (const configuredUrl of (Array.isArray(subscriptionUrls) ? subscriptionUrls :
-			(subscriptionUrls ? [ subscriptionUrls ] : []))) {
-			const url = configuredUrl.replace(/#.*$/, '');
-			if (url)
-				subscriptionGroups[this.calcStringMD5(url)] = true;
-		}
-
 		uci.sections(uciconfig, 'node', (section) => {
-			if (section.grouphash && !subscriptionGroups[section.grouphash]) {
+			if (section.grouphash && !subscriptionGroups.has(section.grouphash)) {
 				orphanedNodes.push(section['.name']);
 				return;
 			}

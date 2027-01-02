@@ -51,7 +51,16 @@ async function main() {
   assert.equal(fixture.baseline,COMMIT);
   for (const name of ['node','server']) {
    assert.deepEqual(await capture(name,true),fixture[name],name+' frozen fixture must match the real pre-redesign complete form');
-   assert.deepEqual(await capture(name,false),fixture[name],name+' preserves every option, ordered choice, dependency, datatype, default and form flag');
+   // The frozen editor predates the core's ECH compatibility gates.
+   const expected = structuredClone(fixture[name]);
+   const ech = [{tls:'1',tls_reality:'0'}, {tls:'1',tls_reality:null}];
+   if (name === 'node') {
+    ech[1].shadowtls_version = null;
+    ech.push({tls:'1',shadowtls_version:'2'});
+   }
+   for (const key of name === 'node' ? ['tls_ech'] : ['tls_ech_key','tls_ech_config'])
+    expected.find(o => o.option === key).deps = ech;
+   assert.deepEqual(await capture(name,false),expected,name+' preserves all other option descriptors');
    console.log('PASS '+name+' all-option native baseline parity: '+fixture[name].length+' complete option descriptors');
   }
  }
