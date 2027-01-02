@@ -11,7 +11,7 @@ var getAcceleration = rpc.declare({ object: 'luci.airoha_flowsense', method: 'ge
 var pollSeconds = 5;
 
 var css = `
-.flowsense-dashboard{--flowsense-gap:16px;box-sizing:border-box}
+.flowsense-dashboard{--flowsense-gap:16px;box-sizing:border-box;container-type:inline-size}
 .flowsense-dashboard *{box-sizing:border-box}
 .flowsense-dashboard .flowsense-status-message{text-align:right}
 .flowsense-dashboard .flowsense-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--flowsense-gap);margin:16px 0}
@@ -44,8 +44,8 @@ var css = `
 @container(max-width:800px){.flowsense-dashboard .flowsense-port{grid-template-columns:repeat(3,minmax(0,1fr))}.flowsense-dashboard .flowsense-port-title{grid-column:1 / -1}}
 @container(max-width:480px){.flowsense-dashboard .flowsense-port{grid-template-columns:minmax(0,1fr);gap:8px}.flowsense-dashboard .flowsense-port-metric{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:16px}}
 .flowsense-dashboard .cbi-input-text,.flowsense-dashboard .cbi-button{min-height:32px;box-sizing:border-box}
-@media(max-width:899px){.flowsense-dashboard .flowsense-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:520px){.flowsense-dashboard .flowsense-summary{grid-template-columns:1fr}}
+@container(max-width:768px){.flowsense-dashboard .flowsense-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container(max-width:400px){.flowsense-dashboard .flowsense-summary{grid-template-columns:1fr}}
 `;
 
 

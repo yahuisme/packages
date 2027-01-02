@@ -331,7 +331,7 @@ return view.extend({
 			});
 			function validateAddress() {
 				var last = ip.value.slice(prefix.length);
-				prepare.disabled = !ip.value.startsWith(prefix) || !/^[1-9][0-9]{0,2}$/.test(last) || +last > 254 || ip.value === info.prepare;
+				prepare.disabled = stale || !ip.value.startsWith(prefix) || !/^[1-9][0-9]{0,2}$/.test(last) || +last > 254 || ip.value === info.prepare;
 			}
 			var old = content.querySelector('#em-address');
 			if (old && old.dataset.original === info.prepare) ip.value = old.value;
@@ -568,7 +568,7 @@ return view.extend({
 					_('Both bands will use the name and password of “%s”.').format(main.aps[0].ssid) : _('The new names and passwords will replace the current ones on the selected bands.');
 				issue = info.blocked ? 'conflict' : !info.bridge ? 'bridge' : agent && info.dhcp ? 'dhcp' :
 					follow && main.restricted ? 'restricted' : backup && !info.stp ? 'stp' : wired && !port.value ? 'port' : '';
-				if (event) notice.replaceChildren();
+				if (event && !stale) notice.replaceChildren();
 				validate();
 			}
 			function validate(event) {
@@ -588,7 +588,7 @@ return view.extend({
 				if (incomplete && !reason && !nameInvalid && !keyInvalid && (event || edits || agentRole.checked || draft))
 					reason = _('Enter the Wi-Fi name and password.');
 				keyHelp.hidden = keyInvalid;
-				preview.disabled = incomplete || nameInvalid || keyInvalid || !!reason || !replace.hidden && !take.checked;
+				preview.disabled = stale || incomplete || nameInvalid || keyInvalid || !!reason || !replace.hidden && !take.checked;
 				if (next.textContent !== (reason || '')) next.textContent = reason || '';
 				next.hidden = !reason;
 			}
@@ -800,7 +800,9 @@ return view.extend({
 			if (!info) {
 				stale = true; fingerprint = '';
 				message(_('EasyMesh is unreachable. Reconnect to the router and refresh.'));
-				if (!model || model.plan || !allowed) content.replaceChildren(button('retry', _('Retry'), 'cbi-button-action', refresh));
+				notice.appendChild(button('retry', _('Retry'), 'cbi-button-action', refresh));
+				if (!model || model.plan || !allowed) content.replaceChildren();
+				else content.querySelectorAll('#em-preview, #em-prepare, #em-protect').forEach(function(b) { b.disabled = true; });
 				return;
 			}
 			if (stale || model && !model.plan && info.plan) notice.replaceChildren();

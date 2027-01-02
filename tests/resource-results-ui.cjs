@@ -60,6 +60,16 @@ const watchdog = setTimeout(() => { console.error('UI test timed out'); process.
   await settle({status:1,resources:[{type:'geoip_cn',status:1}]});
   expect(0,'更新失败','error'); expect(1,'更新失败','error'); expect(2,'');
   await map.reset(); expect(1,'更新失败','error');
+  for (const reason of ['reset', 'revoked']) {
+   const before=count;
+   click(2,1); await tick();
+   const remove=[...h.w.document.querySelectorAll('.modal button')].find(b=>b.textContent===h.w._('Remove'));
+   if (reason==='reset') await map.reset();
+   else h.w.L.hasViewPermission=()=>false;
+   remove.click(); await tick();
+   assert.equal(count,before,reason+' invalidates removal confirmation');
+   h.w.L.hasViewPermission=()=>true;
+  }
   click(2,1); await tick();
   [...h.w.document.querySelectorAll('.modal button')].find(b=>b.textContent===h.w._('Remove')).click();
   await tick(); await settle({status:3}); expect(2,h.w._('Not installed'));

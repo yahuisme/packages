@@ -84,11 +84,12 @@ const resources = [
 
 function getResources(o, types, previous) {
 	const state = resourceSession;
+	const writable = () => !o.map.readonly && L.hasViewPermission();
 	const buttons = [];
 	const resourceResults = {};
 	let root;
 	const sync = () => buttons.forEach((b) => {
-		b.disabled = revision !== state.revision || state.busy || (o.map.readonly && b.dataset.readOnly !== 'true');
+		b.disabled = revision !== state.revision || state.busy || (!writable() && b.dataset.readOnly !== 'true');
 	});
 	const refresh = () => root.isConnected && getResources(o, types, root);
 	const setResourceResult = (type, text, status) => {
@@ -136,7 +137,7 @@ function getResources(o, types, previous) {
 		setResourceResult(type, text, status);
 	};
 	const run = (scope, action) => {
-		if (state.busy) return;
+		if (state.busy || !root.isConnected || revision !== state.revision || (scope !== 'status' && !writable())) return;
 		state.busy = true;
 		state.views.forEach((view) => view.sync());
 		const targets = scope === 'status' ? [] : scope === 'manual' ? ['geoip_cn', 'geosite_cn'] :
@@ -176,13 +177,12 @@ function getResources(o, types, previous) {
 			state.views.forEach((view) => view.sync());
 		});
 	};
-	const runDashboard = (action) => run('dashboard', action);
 	const rulesButton = (label, scope) => {
 		const button = E('button', { 'type': 'button',
 			'class': 'btn cbi-button cbi-button-action',
-			'disabled': state.busy || (o.map.readonly && scope !== 'status') ? '' : null,
+			'disabled': state.busy || (!writable() && scope !== 'status') ? '' : null,
 			'data-read-only': scope === 'status' ? 'true' : 'false',
-			'click': ui.createHandlerFn(this, () => { if (!o.map.readonly || scope === 'status') return run(scope); })
+			'click': ui.createHandlerFn(this, () => run(scope))
 		}, [ label ]);
 		buttons.push(button);
 		return button;
@@ -194,20 +194,20 @@ function getResources(o, types, previous) {
 		buttons.push(button);
 		return button;
 	};
-	const dashboardButton = (label, action, result) => {
+	const dashboardButton = (label, action) => {
 		const button = E('button', { 'type': 'button',
 			'class': 'btn cbi-button ' + (action === 'remove' ? 'cbi-button-negative' : 'cbi-button-action'),
-			'disabled': state.busy || o.map.readonly ? '' : null,
+			'disabled': state.busy || !writable() ? '' : null,
 			'click': ui.createHandlerFn(this, () => {
-				if (o.map.readonly) return;
-				if (action !== 'remove') return runDashboard(action, result);
+				if (action !== 'remove') return run('dashboard', action);
+				if (!root.isConnected || !writable()) return;
 				ui.showModal(_('Remove dashboard?'), [
 					E('style', {}, [ '#modal_overlay > .hp-resource-modal { max-width: 100%; }' ]),
 					E('p', {}, [ _('Dashboard files will be removed and the running service reloaded. Settings are retained. Rule sets are not affected.') ]),
 					E('div', { 'class': 'right' }, [
 						E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]),
 						E('button', { 'type': 'button', 'class': 'btn cbi-button-negative', 'click': ui.createHandlerFn(this, () => {
-							ui.hideModal(); return runDashboard('remove', result);
+							ui.hideModal(); return run('dashboard', 'remove');
 						}) }, [ _('Remove') ])
 					])
 				], 'hp-resource-modal');
@@ -250,7 +250,7 @@ function getResources(o, types, previous) {
 				E('span', { 'class': 'hp-resource-version', 'style': 'display:block;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere' }, [ dashboard && !known ? _('Status unavailable') : known && !installed ? _('Not installed') : available || _('Unknown version') ]),
 				dashboard && !manageDashboard ? E('div', { 'class': 'hp-resource-actions' }, [
 					E('a', { href: L.url('admin/services/homeproxy/client') }, _('Dashboard')), result
-				]) : dashboard ? E('div', { 'class': 'hp-resource-actions' }, !known ? [ rulesButton(_('Retry'), 'status'), result ] : installed ? [ dashboardButton(_('Update'), 'update', result), dashboardButton(_('Remove'), 'remove', result), ...(uci.get('homeproxy', 'config', 'dashboard_enabled') === '1' ? [ openButton() ] : []), result ] : [ dashboardButton(_('Download'), 'download', result), result ]) :
+				]) : dashboard ? E('div', { 'class': 'hp-resource-actions' }, !known ? [ rulesButton(_('Retry'), 'status'), result ] : installed ? [ dashboardButton(_('Update'), 'update'), dashboardButton(_('Remove'), 'remove'), ...(uci.get('homeproxy', 'config', 'dashboard_enabled') === '1' ? [ openButton() ] : []), result ] : [ dashboardButton(_('Download'), 'download'), result ]) :
 				E('div', { 'class': 'hp-resource-actions' }, [ rulesButton(_('Update'), resource.type === 'geoip_cn' ? 'geoip' : 'geosite', result), result ])
 
 			];

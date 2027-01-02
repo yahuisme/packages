@@ -358,9 +358,9 @@ function getRuntimeLog(o) {
 		});
 	};
 	const clean = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-action',
-		disabled: o.map.readonly || session.cleaning ? '' : null,
+		disabled: !writable() || session.cleaning ? '' : null,
 		click: ui.createHandlerFn(this, () => {
-			if (o.map.readonly || session.cleaning) return;
+			if (!alive() || !writable() || session.cleaning) return;
 			session.cleaning = true;
 			const selected = session.source;
 			return L.resolveDefault(callLogClean(selected), {}).then((result) => {
@@ -391,7 +391,7 @@ function getRuntimeLog(o) {
 		session.refresh = refresh;
 		session.syncLevel = syncLevel;
 		syncLevel();
-		session.paintClean = () => { if (alive()) clean.disabled = o.map.readonly || !!session.cleaning; };
+		session.paintClean = () => { if (alive()) clean.disabled = !writable() || !!session.cleaning; };
 		session.paintClean();
 	}, () => {
 		if (session.refresh === refresh) { session.refresh = null; session.paintClean = null; session.syncLevel = null; }

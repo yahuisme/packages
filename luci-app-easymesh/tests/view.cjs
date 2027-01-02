@@ -542,6 +542,21 @@ async function boot(readonly, fail = false, nativePoll = false) {
   assert.equal(radioField('second').closest('[hidden]'),null);
   assert.equal(multi.doc.querySelectorAll('#em-bands input').length,2);
   multi.j.window.close();
+  const offline = await boot(false), control = id => offline.doc.querySelector('#em-'+id);
+  try {
+    control('ssid').value='Home'; control('key').value='keep this draft';
+    control('key').dispatchEvent(new offline.w.Event('input',{bubbles:true}));
+    assert.ok(!control('preview').disabled);
+    offline.native.offline=true; await offline.poll();
+    assert.ok(control('preview').disabled, 'offline preview must not appear actionable');
+    control('roaming').click();
+    assert.match(control('root').textContent, /unreachable/);
+    assert.ok(control('preview').disabled);
+    offline.native.offline=false; control('retry').click(); await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(control('retry'), null);
+    assert.equal(control('key').value, 'keep this draft');
+    assert.ok(!control('preview').disabled);
+  } finally { offline.j.window.close(); }
   const restricted = await boot(false), pick = id=>restricted.doc.querySelector('#em-'+id);
   Object.assign(restricted.status,{prepared:true,stp:false,stpSection:'cfg123'});
   restricted.status.radios[0].restricted=true;

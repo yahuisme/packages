@@ -6,10 +6,6 @@ STOP=10
 USE_PROCD=1
 PRPLMESH_DIR=/usr/libexec/prplmesh
 
-mesh_enabled() {
-	[ "$(uci -q get prplmesh.config.enabled)" = "1" ]
-}
-
 register_process() {
 	local name="$1"; shift
 	procd_open_instance "$name"
@@ -22,18 +18,24 @@ register_process() {
 }
 
 prepare_instances() {
-	local mode aps sta bin="$PRPLMESH_DIR/bin"
-	mesh_enabled || return 0
-	mode="$(uci -q get prplmesh.config.management_mode)"
+	local enabled mode aps sta bin="$PRPLMESH_DIR/bin"
+	config_load prplmesh || return 1
+	config_get enabled config enabled
+	case "$enabled" in
+		0) return 0 ;;
+		1) ;;
+		*) return 1 ;;
+	esac
+	config_get mode config management_mode
 	case "$mode" in
 		Multi-AP-Controller-and-Agent) [ -x "$bin/beerocks_controller" ] || return 1 ;;
 		Multi-AP-Agent) ;;
 		*) return 1 ;;
 	esac
 	[ -x "$bin/ieee1905_transport" ] && [ -x "$bin/beerocks_agent" ] || return 1
-	aps=$(uci -q get prplmesh.config.mandatory_interfaces) || return 1
+	config_get aps config mandatory_interfaces
 	[ -n "$aps" ] || return 1
-	sta=$(uci -q get prplmesh.config.station)
+	config_get sta config station
 	register_process transport "$bin/ieee1905_transport"
 	if [ "$mode" = Multi-AP-Controller-and-Agent ]; then
 		register_process controller "$bin/beerocks_controller"
@@ -105,6 +107,16 @@ stop_service() {
 
 service_stopped() {
 	return "${STOP_STATUS:-1}"
+}
+
+restart() {
+	local status
+	trap '' TERM
+	stop "$@"
+	status=$?
+	trap - TERM
+	[ "$status" -eq 0 ] || return "$status"
+	start "$@"
 }
 
 service_triggers() {

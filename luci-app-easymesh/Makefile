@@ -5,7 +5,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-easymesh
 PKG_VERSION:=20270102
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 
 LUCI_PKGNAME:=luci-app-easymesh
 LUCI_TITLE:=LuCI support for EasyMesh

@@ -193,6 +193,15 @@ async function until(check) { const end=performance.now()+3000; while(!check()) 
   } finally {h.w.close();}
  }
  console.log('PASS log level: isolated write, verified apply, set/read/mismatch failures, source switch and Reset');
+ const revoked=await boot();
+ try {
+  await revoked.settle({results:[]});
+  revoked.w.L.hasViewPermission=()=>false;
+  revoked.button('Clean log').click();
+  revoked.button('Update resources').click();
+  await tick(); await tick();
+  assert.deepEqual(revoked.calls.filter(c=>['log_clean','resources_update'].includes(c.method)),[]);
+ } finally {revoked.w.close();}
  const ro=await boot([],{}, {readonly:true});
  try {
   await ro.settle({results:[]});

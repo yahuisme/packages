@@ -625,14 +625,13 @@ if (ARGV[2] == 'commit' && !c.commit('dhcp')) exit(2);"""
         (self.root / 'lib/functions.sh').write_text(r'''
 list_contains() { eval "local list=\${$1}"; case " $list " in *" $2 "*) return 0;; *) return 1;; esac; }
 uci_get() { printf '%s\n' "$4"; }
-uci() {
-    case "$2:$3" in
-    get:prplmesh.config.enabled) printf '%s\n' "$ENABLED" ;;
-    get:prplmesh.config.management_mode) printf '%s\n' 'Multi-AP-Controller-and-Agent' ;;
-    get:prplmesh.config.mandatory_interfaces) printf '%s\n' 'wlan0,wlan1' ;;
-    *) return 1 ;;
-    esac
+config_load() {
+    [ "$1" = prplmesh ] && [ "$FAULT" != read ] || return 1
+    CONFIG_config_enabled="$ENABLED"
+    CONFIG_config_management_mode=Multi-AP-Controller-and-Agent
+    CONFIG_config_mandatory_interfaces=wlan0,wlan1
 }
+config_get() { eval "export -n $1=\${CONFIG_${2}_${3}}"; }
 ''')
         (self.root / 'lib/functions/service.sh').touch()
         (self.root / 'lib/functions/procd.sh').symlink_to(procd)
@@ -661,29 +660,35 @@ esac
         init = self.root / 'prplmesh'
         init.write_text(src.replace('PRPLMESH_DIR=/usr/libexec/prplmesh', 'PRPLMESH_DIR="$IPKG_INSTROOT"'))
         for act in ('start', 'reload'):
-            for fault, enabled in [('', '1'), ('ubus', '1'), ('missing', '1'), ('', '0')]:
+            for fault, enabled in [('', '1'), ('ubus', '1'), ('missing', '1'), ('', '0'), ('read', '1'), ('', 'invalid')]:
                 with self.subTest(action=act, fault=fault, enabled=enabled):
                     (self.root / 'bin/beerocks_agent').chmod(0o644 if fault == 'missing' else 0o755)
                     run = subprocess.run(['busybox', 'ash', str(rc), str(init), act],
                                          env=dict(os.environ, IPKG_INSTROOT=str(self.root), FAULT=fault,
                                                   ENABLED=enabled, PATH=str(self.root) + ':' + os.environ['PATH']),
                                          capture_output=True, text=True, timeout=10)
-                    if fault == 'missing':
+                    if fault in ('missing', 'read') or enabled == 'invalid':
                         self.assertNotEqual(run.returncode, 0, run.stderr)
-                        self.assertEqual(run.stdout, '', 'do not submit an empty service when a binary is missing')
+                        self.assertEqual(run.stdout, '', 'preparation failure must not replace the service')
                     else:
                         self.assertEqual(run.returncode, 7 if fault == 'ubus' else 0, run.stderr)
                         request = json.loads(run.stdout)
                         self.assertEqual(set(request['instances']), {'agent', 'controller', 'transport'} if enabled == '1' else set())
                         self.assertEqual(len(request['triggers']), 3)
-        for fault, status in [('', 0), ('ubus', 7), ('no-service', 0)]:
-            with self.subTest(action='stop', fault=fault):
-                run = subprocess.run(['busybox', 'ash', str(rc), str(init), 'stop'],
-                                     env=dict(os.environ, IPKG_INSTROOT=str(self.root), FAULT=fault,
+        for act, fault, status in [('stop', '', 0), ('stop', 'ubus', 7), ('stop', 'no-service', 0),
+                                   ('restart', 'ubus', 7), ('restart', '', 0)]:
+            with self.subTest(action=act, fault=fault):
+                run = subprocess.run(['busybox', 'ash', str(rc), str(init), act],
+                                     env=dict(os.environ, IPKG_INSTROOT=str(self.root), FAULT=fault, ENABLED='1',
                                               PATH=str(self.root) + ':' + os.environ['PATH']),
                                      capture_output=True, text=True, timeout=10)
                 self.assertEqual(run.returncode, status, run.stderr)
-                self.assertEqual(json.loads(run.stdout), {'name': 'prplmesh'})
+                requests = [json.loads(line) for line in run.stdout.splitlines()]
+                self.assertEqual(requests[0], {'name': 'prplmesh'})
+                if act == 'restart' and status == 0:
+                    self.assertEqual(set(requests[1]['instances']), {'agent', 'controller', 'transport'})
+                else:
+                    self.assertEqual(len(requests), 1, 'do not start after an unconfirmed stop')
 
     def test_startup_config_reads(self):
         script = (ENGINE / 'files/prplmesh.init').read_text()
