@@ -35,7 +35,9 @@ num_sta[0]=0
 @@ temperature mt76 45000
 @@ temperature ath12k 49000
 `;
+ let up=true;
  const h=await boot({readonly:true,firmware,reply:(o,m,p)=>{
+  if(m==='getWirelessDevices')return [0,{radio1:{up,interfaces:[]}}];
   if(m==='getBoardJSON')return [0,{model:{id:'askey,sbe1v1k'}}];
   if(m==='exec' && p.command.includes('wifi7-status'))return [0,{code:0,stdout:raw}];
   if(m==='info')return [0,{frequency:5180,channel:36,country:'US',noise:-89}];
@@ -55,6 +57,11 @@ num_sta[0]=0
   assert.deepEqual([survey,values()[2],values()[5]],['20%','—','2'],'only current-channel survey and hostapd readings belong on this card');
   raw=raw.replace('freq=5200','freq=5180').replace('chan_util_avg=255','chan_util_avg=0').replace('num_sta[0]=5','num_sta[0]=0');
   await h.poll();assert.equal(values()[2],'0%');
+  // netifd can report a stopped radio before iw and hostapd drop their readings.
+  const active=values();
+  up=false;await h.poll();
+  assert.deepEqual(values(),Array(7).fill('—'),'disabled radio must clear all live metrics');
+  up=true;await h.poll();assert.deepEqual(values(),active,'readings recover when the radio returns');
   raw=raw.replace('noise: -94','noise: 0').replace('num_sta[0]=2','num_sta[0]=0').replace('@@ temperature mt76 45000','@@ temperature mt76 0');
   await h.poll();assert.deepEqual(values().slice(3),['5180 MHz','-89 dBm','0','US']);
   if(!ath)assert.equal(info()[3],'0 °C');
@@ -129,9 +136,12 @@ num_sta[0]=0
   h.mods.request.post=async(url,req)=>req.params[1]==='luci-rpc'&&req.params[2]==='getWirelessDevices'
    ? {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,{radio0:{up:false,interfaces:[]}}]}))}
    : runtimePost(url,req);
-  await h.poll();assertStates(['↓Disabled','—Unknown','—Unknown']);
+  generation++;await h.poll();assertStates(['↓Disabled','—Unknown','—Unknown']);
+  assert.equal(values()[0],'—');
   h.mods.request.post=runtimePost;
-  await h.poll();assertStates(['↑Enabled','↑Enabled','↑Enabled']);
+  generation++;await h.poll();assertStates(['↑Enabled','↑Enabled','↑Enabled']);
+  assert.deepEqual(values(),['—','20%','50%'],'never average survey counters across a confirmed shutdown');
+  generation++;await h.poll();assert.deepEqual(values(),['0%','20%','50%']);
   console.log('PASS three-band summary-only surveys, zero busy, delta units, reset/outage, no station scans');
  }finally{h.w.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -268,6 +268,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    map.lookupOption('governor', 'cpu')[0].getUIElement('cpu').setValue('schedutil');
    const resetting = app.handleReset();
    try {
+    assert(node.inert, 'pending Reset blocks edits to the old controls');
     await app.handleSaveApply();
     await app.handleSave();
     assert.equal(calls.length, before, 'Reset must prevent writes from the discarded controls');
@@ -287,6 +288,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    const second = w.document.querySelector(firstApply ? '.cbi-button-save' : '.cbi-button-apply');
    first.click();
    await new Promise(r => setImmediate(r));
+   assert(node.inert, 'editing stays locked until the submitted values are verified');
    assert(!second.disabled, 'exercise an actual enabled native sibling action');
    second.click();
    await new Promise(r => setImmediate(r));
@@ -299,6 +301,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    assert.equal(map.lookupOption('governor', 'cpu')[0].formvalue('cpu'), 'schedutil', 'busy Reset must leave edits alone');
    release(); await Promise.all(operations); await new Promise(r => setImmediate(r));
    holdSave = null; map.save = nativeSave;
+   assert(!node.inert, 'verified operation restores editing');
    assert.equal(calls.slice(before).filter(c => c[0] === 'saveSettings').length, 1);
    assert.equal(calls.slice(before).filter(c => c[0] === 'applySettings').length, firstApply ? 1 : 0);
    assert.equal(notices.at(-1), w._(firstApply ? 'Settings applied.' : 'Settings saved.'));
@@ -349,6 +352,7 @@ async function scenario(readonly = false, loadFailure = false, capability = 'pre
    mods.ui.changes.apply = () => { globalApply++; };
    await assert.rejects(app.handleSaveApply(new w.Event('click'), '0'), /./,
     'failed direct RPC save must remain rejected through native Save & Apply');
+   assert(!node.inert, 'a failed write must release the form');
    assert.equal(globalApply, 0, 'failed save must never apply unrelated global changes');
    assert.equal(notices.at(-1), w._('The change failed. Previous settings were restored.'));
    exportDOM('.failed');

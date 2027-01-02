@@ -205,7 +205,7 @@ return view.extend({
 		}
 		map.reset = async function() {
 			if (pending) { busy(); return; }
-			pending = true;
+			pending = this.root.inert = true;
 			try {
 				// A rejected UCI save can leave local changes and partially staged
 				// remote values. Redrawing cached widgets alone cannot reset either.
@@ -221,11 +221,11 @@ return view.extend({
 				ui.addNotification(null, E('p', {}, _('Read failed')), 'error');
 				throw error;
 			}
-			finally { pending = false; }
+			finally { pending = this.root.inert = false; }
 		};
 		map.save = async function(cb, silent) {
 			if (pending) throw new Error(busy());
-			pending = true;
+			pending = this.root.inert = true;
 			// Own only this map's error dialog; keep native validation and rejection.
 			try {
 				if (reloadRequired) throw new Error(resetHint);
@@ -248,7 +248,7 @@ return view.extend({
 				], 'fan-settings-modal');
 				throw error;
 			}
-			finally { pending = false; }
+			finally { pending = this.root.inert = false; }
 		};
 		var settings = map.section(form.NamedSection, 'settings', 'fancontrol', _('Control Mode'));
 		settings.anonymous = true;

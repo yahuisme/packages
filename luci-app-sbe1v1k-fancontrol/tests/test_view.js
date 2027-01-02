@@ -162,15 +162,19 @@ async function exercise(writable, available, offline = false) {
 			map.renderChildren = holdRender;
 			select().value = 'full';
 			view.querySelector('.cbi-button-reset').click(); await new Promise(setImmediate); assert(release);
+			assert(map.root.inert, 'pending Reset blocks edits before redraw');
 			m.ui.changes.apply = () => applies++;
 			view.querySelector('.cbi-button-apply').click(); await new Promise(setImmediate);
 			assert.match(doc.body.textContent,/有其他操作正在进行/);
 			release(); await new Promise(setImmediate);
+			assert(!map.root.inert, 'Reset restores editing');
 			assert.equal(staged,'boost','pending Reset must not save the old widget'); assert.equal(applies,0);
 			map.renderChildren = holdRender;
 			release = null;
 			const applying = app.handleSaveApply(null,'0'); await new Promise(setImmediate); assert(release);
+			assert(map.root.inert, 'pending Save blocks edits before redraw');
 			reply = null; await tick(); release(); await applying;
+			assert(!map.root.inert && select().disabled, 'unlock preserves unavailable controls');
 			assert.equal(applies,0,'do not apply when support becomes unknown during Save');
 			reply = initial; await tick(); assert.equal(select().value,'boost');
 		}
@@ -246,7 +250,18 @@ async function exercise(writable, available, offline = false) {
 		let changes = 0;
 		const observer = new w.MutationObserver(records => { changes += records.length; });
 		observer.observe(view, { attributes:true, childList:true, subtree:true });
-		await tick(); assert.equal(changes + observer.takeRecords().length, 0, 'unchanged readings must not rewrite styles');
+		let heatReads = 0;
+		for (const {style} of meters) {
+			const read = style.getPropertyValue;
+			style.getPropertyValue = function(key) {
+				if (key === '--heat') heatReads++;
+				return read.call(this, key);
+			};
+		}
+		await tick();
+		for (const {style} of meters) delete style.getPropertyValue;
+		assert.equal(heatReads, meters.length, 'each sensor is reconciled once per complete poll');
+		assert.equal(changes + observer.takeRecords().length, 0, 'unchanged readings must not rewrite styles');
 		observer.disconnect();
 		reply = null; await tick(); assert.deepEqual(values(), ['—','—','—','—']);
 		assert.deepEqual(readings(), ['65°C','—','75°C','0°C']);

@@ -54,18 +54,22 @@ function dashboard(fan, sensors, configure) {
 		if (main.textContent !== value) main.textContent = value;
 		if (hint.textContent !== sub) hint.textContent = sub;
 	}
-	function drawTemps(temps, soc) {
-		[temps.cpu, soc, temps.wan, temps.wifi].forEach((raw, i) => {
-			const meter = meters[i], value = meter.children[1], fill = meter.lastChild.firstChild;
-			const t = Number.isInteger(raw) && raw >= -40000 && raw <= 150000 ? raw / 1000 : null;
-			const text = t == null ? '—' : degrees.format(t) + '°C';
-			const heat = color(t), width = (t == null ? 0 : Math.min(100, Math.max(3, t))) + '%';
-			if (value.textContent !== text) value.textContent = text;
-			if (meter.style.getPropertyValue('--heat') !== heat) meter.style.setProperty('--heat', heat);
-			if (fill.style.width !== width) fill.style.width = width;
-		});
+	function drawTemp(i, raw) {
+		const meter = meters[i], value = meter.children[1], fill = meter.lastChild.firstChild;
+		const t = Number.isInteger(raw) && raw >= -40000 && raw <= 150000 ? raw / 1000 : null;
+		const text = t == null ? '—' : degrees.format(t) + '°C';
+		const heat = color(t), width = (t == null ? 0 : Math.min(100, Math.max(3, t))) + '%';
+		if (value.textContent !== text) value.textContent = text;
+		if (meter.style.getPropertyValue('--heat') !== heat) meter.style.setProperty('--heat', heat);
+		if (fill.style.width !== width) fill.style.width = width;
+	}
+	function drawTemps(temps) {
+		drawTemp(0, temps?.cpu);
+		drawTemp(2, temps?.wan);
+		drawTemp(3, temps?.wifi);
 	}
 	function drawFan(s) {
+		drawTemp(1, s.temp);
 		const pwm = Number.isInteger(s.pwm) && s.pwm >= 0 && s.pwm <= 255 ? s.pwm : null;
 		const rpm = Number.isInteger(s.rpm) && s.rpm >= 0 && s.rpm <= 1350000 ? s.rpm : null;
 		const mode = Object.hasOwn(modes, s.mode) ? modes[s.mode] : null;
@@ -88,7 +92,6 @@ function dashboard(fan, sensors, configure) {
 		removal = null;
 		poll.remove(update);
 	}
-	let currentFan = fan?.data || {}, currentTemps = sensors?.data || {};
 	function refreshFan() {
 		if (fanBusy) return;
 		const next = sample(status, mounting && typeof fan?.data?.profile_supported === 'boolean' && fan);
@@ -96,9 +99,7 @@ function dashboard(fan, sensors, configure) {
 		fanBusy = true;
 		Promise.resolve(next).then(reply => {
 			if (!box.isConnected) return;
-			currentFan = reply?.data || {};
-			drawFan(currentFan);
-			drawTemps(currentTemps, currentFan.temp);
+			drawFan(reply?.data || {});
 			configure(reply?.data);
 		}).finally(() => { fanBusy = false; });
 	}
@@ -109,8 +110,7 @@ function dashboard(fan, sensors, configure) {
 		tempsBusy = true;
 		Promise.resolve(next).then(readings => {
 			if (!box.isConnected) return;
-			currentTemps = readings?.data || {};
-			drawTemps(currentTemps, currentFan.temp);
+			drawTemps(readings?.data);
 		}).finally(() => { tempsBusy = false; });
 	}
 	function update() {
@@ -119,8 +119,8 @@ function dashboard(fan, sensors, configure) {
 		refreshFan();
 		refreshTemps();
 	}
-	drawFan(currentFan);
-	drawTemps(currentTemps, currentFan.temp);
+	drawFan(fan?.data || {});
+	drawTemps(sensors?.data);
 	requestAnimationFrame(() => {
 		if (!box.isConnected) return;
 		removal = new MutationObserver(() => { if (!box.isConnected) detach(); });
@@ -147,7 +147,7 @@ return view.extend({
 		const map = this.map;
 		if (map.readonly || !map.root.isConnected || !L.hasViewPermission()) return;
 		if (this.busy) return warn(_('Another operation is in progress. Retry later.'));
-		this.busy = true;
+		this.busy = map.root.inert = true;
 		try {
 			if (kind === 'reset') return await map.reset();
 			if (!await map.save()) return;
@@ -157,7 +157,7 @@ return view.extend({
 				ui.changes.apply(checked);
 			}
 		} finally {
-			this.busy = false;
+			this.busy = map.root.inert = false;
 		}
 	},
 	handleSave() { return this.action('save'); },

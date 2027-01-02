@@ -200,13 +200,18 @@ return view.extend({
 			ui.addNotification(null, E('p', {}, [message('busy')]), 'warning');
 			return Promise.resolve();
 		}
+		function finishOperation() {
+			m.root.inert = false;
+			inFlight = null;
+		}
 		var reset = m.reset;
 		m.reset = function() {
 			if (inFlight) return busyNotice();
 			if (needsRefresh) { refreshNotice(_('Settings status unknown.'), 'warning'); return Promise.resolve(); }
 			// A native Reset leaves the old controls mounted until redraw finishes.
 			applying = null;
-			inFlight = reset.apply(this, arguments).finally(function() { inFlight = null; });
+			m.root.inert = true;
+			inFlight = Promise.resolve().then(() => reset.apply(this, arguments)).finally(finishOperation);
 			return inFlight;
 		};
 		m.save = function(apply) {
@@ -228,6 +233,7 @@ return view.extend({
 				if (!result || result.result !== 'ok') fail(result && result.error);
 			}
 			var desired = { governor: getVal('governor', 'cpu'), freq: getVal('frequency', 'cpu') };
+			m.root.inert = true;
 			inFlight = Promise.resolve().then(function() {
 				if (!supported(desired))
 					fail('invalid');
@@ -278,12 +284,12 @@ return view.extend({
 				}
 				throw err;
 			}).finally(function() {
+				finishOperation();
 				if (needsRefresh) lockForRefresh();
 				if (m.root.isConnected && !L.hasViewPermission()) {
 					if (!m.readonly) lockInputs();
 					syncFooter();
 				}
-				inFlight = null;
 			});
 			return inFlight;
 		};

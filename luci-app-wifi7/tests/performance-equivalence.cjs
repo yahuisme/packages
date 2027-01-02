@@ -41,6 +41,7 @@ function baselineSources(root) {
    let text = source.toString();
    for (const [before, after] of [
     ['.wifi7-map .cbi-tabmenu { margin-bottom:16px; }', '.wifi7-map .cbi-tabmenu { margin-bottom:16px; }\n\t\t\t@container(max-width:340px){.wifi7-map > .cbi-tabmenu > li > a{padding-inline:8px}}'],
+    ['.wifi7-card-header { display:flex; justify-content:space-between; align-items:center;', '.wifi7-card-header { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; overflow-wrap:anywhere;'],
     ['After changing country, apply and reload to refresh permitted channels.', 'Apply the country change before choosing a channel.'],
     // The DFS sample (5260 MHz) is not utilization for the active 5180 MHz link.
     ['if (r && u != null) stats[r].util = u;', 'if (r && u != null && (!stats[r].current || stats[r].current.frequency === +h.freq)) stats[r].util = u;'],

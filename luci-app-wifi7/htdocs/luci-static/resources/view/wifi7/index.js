@@ -641,7 +641,7 @@ return view.extend({
 					Object.keys(dev.links || {}).forEach(function(lid) { measurement(dev.links[lid]); });
 					(parsed.surveys[iface] || []).forEach(function(s) {
 						var r = radioFor(iface, s.frequency);
-						if (!r) return;
+						if (!r || runtimeRadios[r]?.up === false) return;
 						if (s.noise != null) {
 							stats[r].noise ||= Object.create(null);
 							stats[r].noise[s.frequency] = s.noise;
@@ -700,7 +700,7 @@ return view.extend({
 					var id = radios[index]['.name'];
 					// Single-wiphy drivers may repeat another band's data for every radio.
 					// Keep frequency-attributed interface/MLO readings ahead of this fallback.
-					if (data.ath12k && (runtimeRadios[id]?.up === false || uniqueByBand[radios[index].band] !== id)) return;
+					if (runtimeRadios[id]?.up === false || (data.ath12k && uniqueByBand[radios[index].band] !== id)) return;
 					if (!stats[id].current && telemetry.band(value.frequency) === radios[index].band)
 						stats[id].current = Object.assign({}, value, { width: radioWidth(value.htmode) });
 					if (value.frequency && stats[id].current?.frequency === value.frequency)
@@ -757,13 +757,14 @@ return view.extend({
 			text(c.status, up === true ? _('Enabled') : up === false ? _('Disabled') : _('Unknown'));
 			var cls = 'wifi7-status-badge' + (up === true ? ' wifi7-badge-up' : up === false ? ' wifi7-badge-disabled' : '');
 			if (c.state.className !== cls) c.state.className = cls;
-			var current = stats && stats.current;
+			if (up === false) stats = null;
+			var current = stats?.current;
 			// Without a known channel, retain the survey-only fallback.
 			var util = stats?.hostapdUtil ?? (current ? stats.surveyUtil?.[current.frequency] : stats?.util);
 			text(c.util, util == null ? '—' : util + '%');
 			text(c.channel, current && current.channel ? current.channel + ' / ' + (current.width || '—') : '—');
 			text(c.power, current && current.txpower != null ? current.txpower + ' dBm' : '—');
-			var freq = up !== false && current?.frequency;
+			var freq = current?.frequency;
 			var noise = stats?.noise?.[freq] ?? stats?.info?.noise ?? current?.noise;
 			var country = stats?.info?.country || current?.country;
 			text(c.frequency, Number.isInteger(freq) ? freq + ' MHz' : '—');
@@ -839,7 +840,7 @@ return view.extend({
 			.wifi7-map .wifi7-notice { color:var(--cbi-muted-color,var(--text-muted,inherit)); min-height:18px; margin:0 0 16px; font-variant-numeric:tabular-nums; }
 			.wifi7-map .wifi7-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:8px; margin-bottom:16px; }
 			.wifi7-map .wifi7-card { min-width:0; min-height:76px; padding:16px; box-sizing:border-box; background:var(--cbi-section-bg,transparent); border:1px solid var(--cbi-border-color,var(--hairline,#e0e0e0)); border-radius:6px; }
-			.wifi7-map .wifi7-card-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+			.wifi7-map .wifi7-card-header { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; overflow-wrap:anywhere; margin-bottom:8px; }
 			.wifi7-map .wifi7-card-title { display:flex; align-items:baseline; gap:8px; }
 			.wifi7-map .wifi7-device-tag,.wifi7-map .wifi7-status-label,.wifi7-map .wifi7-label { color:var(--cbi-muted-color,var(--text-muted,inherit)); }
 			.wifi7-map .wifi7-status-wrap { display:flex; align-items:center; gap:8px; }
