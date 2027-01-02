@@ -57,18 +57,20 @@ async function exercise(writable, available, offline = false) {
 		m.fs = {};
 		m.request.get = async url => ({ok:true,url,text:()=>url.endsWith('/view/sbe1v1kfan.js') ? source : read(base + url.slice(10))});
 		let reply = {mode:'auto', supported:true, profile_supported:available, state:0, pwm:36, temp:44250, rpm:1230};
-		let temps = {cpu:50000, wan:65001, wifi:76000}, tempReads = 0;
+		let temps = {cpu:50000, wan:65001, wifi:76000}, tempReads = 0, holdTemps;
 		let frame, tick, reads = 0, removed = 0, applies = 0, fail = false;
 		// Committed state and staged selection are independent.
 		let staged = 'boost', sectionType = 'fan';
 		const writes = [];
 		w.requestAnimationFrame = fn => { frame = fn; };
-		m.poll.add = (fn, n) => { assert.equal(n,5); tick = fn; fn(); };
-		m.poll.remove = fn => { assert.equal(fn,tick); removed++; };
+		let pollCallback;
+		m.poll.add = (fn, n) => { assert.equal(n,5); pollCallback = fn; tick = async () => { fn(); await new Promise(setImmediate); }; fn(); };
+		m.poll.remove = fn => { assert.equal(fn,pollCallback); removed++; };
 		m.rpc = {declare: spec => async (config, section, opts) => {
 			if (spec.object === 'session') return writable;
 			if (spec.object === 'luci') {
 				assert.equal(spec.method, 'getTempInfo'); tempReads++;
+				if (holdTemps) await holdTemps;
 				if (!temps) throw Error('unavailable');
 				return temps;
 			}
@@ -255,6 +257,15 @@ async function exercise(writable, available, offline = false) {
 		temps = {cpu:false, wan:150001, wifi:'45000'};
 		reply = initial; await tick();
 		assert.deepEqual(readings(), ['—','44.3°C','—','—']);
+		let invokeTemps;
+		holdTemps = new Promise(resolve => { invokeTemps = resolve; });
+		const tempCount = tempReads;
+		reply = {...initial, rpm:9999}; await tick();
+		assert.equal(values()[1], '9999 RPM');
+		reply = {...initial, rpm:4999}; await tick();
+		assert.equal(values()[1], '4999 RPM');
+		assert.equal(tempReads, tempCount + 1, 'a held temperature request stays single-flight');
+		invokeTemps(); holdTemps = null; await new Promise(setImmediate);
 		Object.defineProperty(doc, 'hidden', {value:true}); const before = [reads, tempReads];
 		await tick(); assert.deepEqual([reads, tempReads], before);
 		const saving = app.handleSaveApply(null, '0');

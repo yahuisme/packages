@@ -85,6 +85,18 @@ config domain_route 'route_test'
             self.assertNotIn('clash_api', config.get('experimental', {}))
             self.assertEqual(json.dumps(fixture.sections, sort_keys=True), original)
 
+    def test_non_node_diversion_uses_main_without_emitting_invalid_outbound(self):
+        for target in ('config', 'missing'):
+            with self.subTest(target=target), ClientGenerator() as fixture:
+                self.configure(fixture)
+                fixture.sections['route_test']['node'] = target
+                with self.assertRaisesRegex(AssertionError, 'selects an unavailable node; using the main node'):
+                    fixture.generate()
+                config = json.loads((fixture.run / 'sing-box-c.json.new').read_text())
+                self.assertTrue(all(o.get('type') for o in config['outbounds']))
+                rule = next(r for r in config['route']['rules'] if r.get('rule_set') == 'domain-route_test-suffix')
+                self.assertEqual(rule['outbound'], 'main-out')
+
     def test_empty_group_falls_back_to_main_without_invalid_selector(self):
         with ClientGenerator() as fixture:
             self.configure(fixture)

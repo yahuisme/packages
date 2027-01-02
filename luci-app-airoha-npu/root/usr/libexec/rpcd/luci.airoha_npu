@@ -87,8 +87,16 @@ settings_match() {
 	[ "$1:$2:$5" = "-rw-------:1:${#desired}" ] &&
 		current=$(cat "$file") && [ "$current" = "$desired" ]
 }
+settings_restore() {
+	local ok=0
+	[ "$freq_attempted" = 0 ] || { printf '%s\n' "$oldfreq" > "$POLICY/scaling_max_freq"; } 2>/dev/null || ok=1
+	[ "$gov_attempted" = 0 ] || { printf '%s\n' "$oldgov" > "$POLICY/scaling_governor"; } 2>/dev/null || ok=1
+	value=$(read_value "$POLICY/scaling_governor") && [ "$value" = "$oldgov" ] &&
+		wait_max_freq "$oldfreq" || ok=1
+	return "$ok"
+}
 settings_rpc() (
-	local gov freq governors frequencies value tmp oldgov oldfreq request=$input expected_pair= ok=1
+	local gov freq governors frequencies value tmp oldgov oldfreq request=$input expected_pair=
 	local gov_attempted=0 freq_attempted=0
 	set -f
 	umask 077
@@ -139,17 +147,17 @@ settings_rpc() (
 			[ -w "$POLICY/scaling_governor" ] && [ -w "$POLICY/scaling_max_freq" ] || { error unavailable; exit; }
 			# Record attempts even if the store fails. Restore in reverse order,
 			# without issuing a new kernel request for an untouched field.
+			# Keep the lock until rollback finishes, including on interruption.
+			trap 'trap "" HUP INT TERM; if settings_restore; then error write_failed; else error rollback_failed; fi; exit 1' HUP INT TERM
 			if { { [ "$oldgov" = "$gov" ] || { gov_attempted=1; printf '%s\n' "$gov" > "$POLICY/scaling_governor"; }; } &&
 				{ [ "$oldfreq" = "$freq" ] || { freq_attempted=1; printf '%s\n' "$freq" > "$POLICY/scaling_max_freq"; }; } &&
 				value=$(read_value "$POLICY/scaling_governor") && [ "$value" = "$gov" ] &&
 				wait_max_freq "$freq"; } 2>/dev/null; then
+				trap - HUP INT TERM
 				printf '{"result":"ok"}\n'
 			else
-				[ "$freq_attempted" = 0 ] || { printf '%s\n' "$oldfreq" > "$POLICY/scaling_max_freq"; } 2>/dev/null || ok=0
-				[ "$gov_attempted" = 0 ] || { printf '%s\n' "$oldgov" > "$POLICY/scaling_governor"; } 2>/dev/null || ok=0
-				value=$(read_value "$POLICY/scaling_governor") && [ "$value" = "$oldgov" ] &&
-				wait_max_freq "$oldfreq" || ok=0
-				if [ "$ok" = 1 ]; then error write_failed; else error rollback_failed; fi
+				trap '' HUP INT TERM
+				if settings_restore; then error write_failed; else error rollback_failed; fi
 			fi;;
 	esac
 )

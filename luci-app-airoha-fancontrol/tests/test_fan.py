@@ -204,7 +204,10 @@ apply_settings
    with self.subTest(fail=fail):
     self.log.write_text(''); r=self.run_init(fail)
     self.assertNotEqual(r.returncode,0)
-    self.assertTrue(self.log.read_text().endswith('pwm1 255\npwm1_enable 1\n'))
+    if fail == 'pwm1:255':
+     self.assertNotIn('pwm1_enable',self.log.read_text())
+    else:
+     self.assertTrue(self.log.read_text().endswith('pwm1 255\npwm1_enable 1\n'))
     self.assertNotIn('pwm1_enable 0',self.log.read_text())
  def test_real_write_boundary(self):
   p=self.script('root/etc/init.d/fan'); missing=self.d/'missing'
@@ -241,6 +244,12 @@ ubus() { [ "$1:$2:$3" = call:service:set ] && printf '%s\n' "$4"; }
     self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
     if action == 'start':
      self.assertEqual(json.loads(result.stdout)['triggers'],[trigger], 'register reload even when initial hardware apply fails')
+  self.config(**{'fan.settings.mode':'manual','fan.settings.manual_pwm':'0'})
+  self.assertEqual(run('start').returncode,0)
+  self.assertEqual((self.hw/'pwm1').read_text(),'0\n')
+  self.assertEqual(run('stop').returncode,0)
+  self.assertEqual((self.hw/'pwm1_enable').read_text(),'2\n')
+  self.assertEqual((self.hw/'pwm1_auto_point1_pwm').read_text(),'40\n')
  def test_frontend_and_package_contracts(self):
   js=(ROOT/'htdocs/luci-static/resources/view/fan/settings.js').read_text()
   self.assertIn('validateCurve',js)

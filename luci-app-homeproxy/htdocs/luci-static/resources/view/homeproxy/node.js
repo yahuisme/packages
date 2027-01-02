@@ -17,13 +17,7 @@
 
 'require homeproxy as hp';
 
-// Keep the native ubus status so an unchanged configuration is a no-op.
-const callSubscriptionApply = rpc.declare({
-	object: 'uci',
-	method: 'apply',
-	params: ['timeout', 'rollback'],
-	reject: false
-});
+const callSubscriptionChanges = rpc.declare({ object: 'uci', method: 'changes', reject: true });
 
 const callNodeLatencyTest = rpc.declare({
 	object: 'luci.homeproxy',
@@ -129,13 +123,20 @@ function validateCronExpression(_section_id, value) {
 	return _('Minutes (0-59), hours (0-23), days (1-31), months (1-12), weekdays (0-6).');
 }
 
+function echDNS(value) {
+	if (/[\s#\\]/.test(value)) return null;
+	const parts = value.match(/^(https|udp):\/\/(\[[^\]]+\]|[^:\/?@]+)(?::([0-9]+))?([\/?].*)?$/);
+	if (!parts || (parts[3] && (parts[3].length > 5 || +parts[3] < 1 || +parts[3] > 65535)) ||
+	    (parts[1] === 'udp' && parts[4] && parts[4] !== '/')) return null;
+	try { return new URL(value); } catch (e) { return null; }
+}
+
 function parseECHConfig(value) {
 	if (!value || ['0', 'false', 'none'].includes(value))
 		return {};
 	const query = value.match(/^(?:([^+]+)\+)?((?:https|udp):\/\/.+)$/);
 	if (query) {
-		const server = new URL(query[2]);
-		if (!server.hostname || server.username || server.password || server.hash ||
+		if (!echDNS(query[2]) ||
 		    (query[1] && !/^[A-Za-z0-9_][A-Za-z0-9_.-]*[A-Za-z0-9]$/.test(query[1])))
 			throw new TypeError(_('Invalid ECH DNS query settings.'));
 		return { tls_ech: '1', tls_ech_query_server_name: query[1], tls_ech_query_server: query[2] };
@@ -1379,15 +1380,12 @@ function renderNodeSettings(section, data, features, node_latency_row_state) {
 	o.depends('tls_ech', '1');
 	o.modalonly = true;
 	o.validate = function(_section_id, value) {
-		if (!value)
-			return true;
-		try {
-			const url = new URL(value);
-			return (['https:', 'udp:'].includes(url.protocol) && url.hostname &&
-				!url.username && !url.password && !url.hash) || _('Invalid ECH DNS query settings.');
-		} catch (e) {
+		if (!value) return true;
+		const server = echDNS(value);
+		if (!server) return _('Invalid ECH DNS query settings.');
+		if (server.hostname.startsWith('[') && uci.get('homeproxy', 'config', 'ipv6_support') !== '1')
 			return _('Invalid ECH DNS query settings.');
-		}
+		return true;
 	};
 
 	o = s.option(form.Button, '_upload_ech_config', _('Upload ECH config'),
@@ -1913,18 +1911,16 @@ return view.extend({
 				} finally {
 					unlock();
 				}
-				failure = _('Unable to apply subscription settings.');
-				// Map.save writes session deltas; the updater reads committed settings.
-				const applied = await callSubscriptionApply(10, true);
-				if (applied === 0) {
-					await new Promise((resolve) => setTimeout(resolve, 1000));
-					const confirmed = await uci.callConfirm();
-					if (confirmed !== 0)
-						throw new Error(_('exit code %d').format(confirmed));
-				} else if (applied !== 5) {
-					throw new Error(_('exit code %d').format(applied));
+				// The updater reads committed settings. Only the native Apply flow
+				// can commit them with LuCI's session-wide connectivity checks.
+				const { changes } = await callSubscriptionChanges();
+				if (!L.isObject(changes)) throw new Error('invalid configuration changes');
+				if (!this.map.root.isConnected) return;
+				if (changes.homeproxy?.length) {
+					ui.changes.renderChangeIndicator(changes);
+					setSubscriptionResult(_('Apply the pending changes in LuCI before updating subscriptions.'), 'error');
+					return;
 				}
-				ui.changes.setIndicator(0);
 				failure = _('Unable to update subscriptions. Check the subscription log.');
 				res = await fs.exec('/etc/homeproxy/scripts/update_subscriptions.sh', ['--start']);
 				if (res.code !== 0)

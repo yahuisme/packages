@@ -805,14 +805,24 @@ export function realityFingerprint(node, with_utls) {
 };
 /* String parser end */
 
+function parseECHServer(value, validate) {
+	if (type(value) !== 'string' || index(value, '#') >= 0 || index(value, '\\') >= 0 || match(value, /[[:space:]]/)) return null;
+	const parts = match(value, /^(https|udp):\/\/([^\/?]+)([\/?].*)?$/);
+	if (!parts || (parts[1] === 'udp' && parts[3] && parts[3] !== '/')) return null;
+	const authority = match(parts[2], /^(\[[0-9A-Fa-f:.]+\]|[^:@]+)(:([0-9]{1,5}))?$/);
+	if (!authority || index(parts[2], '@') >= 0 ||
+	    (authority[3] && (int(authority[3], 10) < 1 || int(authority[3], 10) > 65535))) return null;
+	const server = parseURL(value, validate);
+	return server?.hostname ? server : null;
+}
+
 export function parseECHConfig(value, validate) {
 	if (isEmpty(value) || value in ['0', 'false', 'none'])
 		return {};
 	const query = match(value, /^(([^+]+)\+)?((https|udp):\/\/.+)$/);
 	if (query) {
-		const server = parseURL(query[3], validate);
-		if (!server || server.username || server.password || server.hash ||
-		    (query[2] && !validateHostname(query[2])))
+		const server = parseECHServer(query[3], validate);
+		if (!server || (query[2] && !validateHostname(query[2])))
 			die('Invalid ECH DNS query settings.');
 		return { tls_ech: '1', tls_ech_query_server_name: query[2], tls_ech_query_server: query[3] };
 	}
@@ -845,7 +855,9 @@ export function addECHDNS(config, outbound, query_server, resolver) {
 	if (!tls?.enabled || !tls.ech?.enabled || isEmpty(query_server) ||
 	    !isEmpty(tls.ech.config) || !isEmpty(tls.ech.config_path))
 		return;
-	const server = parseURL(query_server);
+	// Stored URLs may predate the editor's stricter syntax. The runtime
+	// continues to ignore UDP paths and queries, which cannot affect DNS.
+	const server = parseURL(replace(query_server, /^(udp:\/\/[^\/?#]+)[\/?#].*$/, '$1'));
 	const name = tls.ech.query_server_name || tls.server_name || outbound.server;
 	if (!server || !(server.protocol in ['https', 'udp']) || !validateHostname(name))
 		die('Invalid ECH DNS query settings.');

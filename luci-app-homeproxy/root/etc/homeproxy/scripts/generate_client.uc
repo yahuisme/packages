@@ -7,7 +7,7 @@
 
 'use strict';
 
-import { readfile } from 'fs';
+import { open, readfile, stat } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 
@@ -70,22 +70,23 @@ let wan_dns;
 const interfaces = sort(ubus.call('network.interface', 'dump')?.interface || [],
 	(a, b) => (int(a.metric || 0) - int(b.metric || 0)) || (a.interface < b.interface ? -1 : a.interface > b.interface ? 1 : 0));
 for (let target in ['0.0.0.0', '::']) {
+	let best_metric, best_iface;
 	for (let iface in interfaces) {
 		if (!iface.up || !length(iface['dns-server']))
 			continue;
+		let server = filter(iface['dns-server'], value => ipv6_support === '1' || validation('ip4addr', value))[0];
+		if (!server)
+			continue;
 		for (let route in (iface.route || [])) {
-			if (route.target === target && route.mask === 0 && !route.table) {
-				for (let server in iface['dns-server']) {
-					if (ipv6_support === '1' || validation('ip4addr', server)) {
-						wan_dns = server;
-						break;
-					}
-				}
-				break;
+			if (route.target !== target || route.mask !== 0 || (route.table && int(route.table) !== 254))
+				continue;
+			let metric = int(route.metric ?? iface.metric ?? 0);
+			if (!wan_dns || metric < best_metric || (metric === best_metric && iface.interface < best_iface)) {
+				wan_dns = server;
+				best_metric = metric;
+				best_iface = iface.interface;
 			}
 		}
-		if (wan_dns)
-			break;
 	}
 	if (wan_dns)
 		break;
@@ -218,7 +219,7 @@ uci.foreach(uciconfig, 'domain_route', (cfg) => {
 		push(domain_groups, { id, kind: 'tailscale', ...split_domains });
 		return;
 	}
-	if (isEmpty(cfg.node) || isEmpty(uci.get_all(uciconfig, cfg.node))) {
+	if (isEmpty(cfg.node) || uci.get(uciconfig, cfg.node) !== 'node') {
 		warn(`Diversion group ${id} selects an unavailable node; using the main node.\n`);
 		push(domain_groups, { id, kind: 'main', ...split_domains });
 		return;
@@ -264,8 +265,17 @@ const udp_timeout = (udp_timeout_option !== '300') ? strToTime(udp_timeout_optio
 
 const log_level = uci.get(uciconfig, ucimain, 'log_level') || 'warn';
 const dashboard_path = HP_DIR + '/dashboard';
+function dashboardReady(path) {
+	if (stat(path)?.type !== 'file') return false;
+	const fd = open(path, 'r');
+	if (!fd) return false;
+	let chunk, present = false;
+	while (length(chunk = fd.read(16384))) present = true;
+	fd.close();
+	return present && chunk === '';
+}
 const dashboard_enabled = uci.get(uciconfig, ucimain, 'dashboard_enabled') === '1' &&
-      !isEmpty(readfile(dashboard_path + '/index.html')),
+      dashboardReady(dashboard_path + '/index.html'),
       dashboard_port = strToInt(uci.get(uciconfig, ucimain, 'dashboard_port')),
       dashboard_secret = uci.get(uciconfig, ucimain, 'dashboard_secret');
 /* UCI config end */
@@ -732,8 +742,8 @@ if (!isEmpty(main_node)) {
 		if (section_id in emitted_nodes)
 			return emitted_nodes[section_id];
 
-		const node = uci.get_all(uciconfig, section_id) || {};
-		if (isEmpty(node))
+		const node = uci.get_all(uciconfig, section_id);
+		if (node?.['.type'] !== 'node')
 			die(`Node ${section_id} is unavailable.`);
 
 		tag ||= get_node_outbound_tag(section_id);

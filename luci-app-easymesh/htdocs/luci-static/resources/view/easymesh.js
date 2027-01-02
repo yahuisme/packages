@@ -656,7 +656,7 @@ return view.extend({
 			if (dbm == null || dbm >= 0) delete el.dataset.bars;
 			else el.dataset.bars = dbm >= -55 ? 4 : dbm >= -67 ? 3 : dbm >= -75 ? 2 : 1;
 		}
-		function dashboard(info, writableNow) {
+		function dashboard(info, writableNow, retainedDevices) {
 			var transaction = [ info.transaction || '' ];
 			var p = info.plan, s = info.state, owner = p.role === 'controller';
 			var ready = s.ready && !info.blocked, wireless = s.link === 'wireless';
@@ -733,7 +733,8 @@ return view.extend({
 			parts.push(rows(networkNames(p)), connection);
 			if (!info.pending && actions.childNodes.length) parts.push(actions);
 			var result = [ section(info.pending ? _('Verify your connection') : _('Network overview'), parts) ];
-			if (owner && info.active) {
+			if (retainedDevices) result.push(retainedDevices);
+			else if (owner && info.active) {
 				var nodes = E('div', { 'class': 'em-devices', 'aria-live': 'polite' });
 				var count = E('span', { id: 'em-count', 'aria-live': 'polite' });
 				var query = button('nodes', _('Refresh'), 'cbi-button-action', function() {
@@ -775,6 +776,7 @@ return view.extend({
 				});
 				nodes.appendChild(hint(_('Select “Refresh” to list routers and clients.')));
 				var devices = section(_('Network devices'), [ nodes ]);
+				devices.id = 'em-network-devices';
 				var heading = devices.firstChild;
 				heading.appendChild(count);
 				devices.prepend(E('div', { 'class': 'em-heading' }, [ heading, query ]));
@@ -819,10 +821,21 @@ return view.extend({
 				return;
 			}
 			fingerprint = hash;
+			// Keep the manual topology query and expanded rows for this controller.
+			var devices = info.active && model?.active && info.plan?.role === 'controller' &&
+				model.plan?.role === 'controller' && info.transaction === model.transaction &&
+				content.querySelector('#em-network-devices');
 			model = info;
-			var parts = info.plan ? dashboard(info, allowed) : allowed ? setup(info) : [];
+			var parts = info.plan ? dashboard(info, allowed, devices) : allowed ? setup(info) : [];
 			if (!allowed) parts.unshift(hint(_('Read-only access. Contact an administrator to change settings.')));
-			content.replaceChildren.apply(content, parts);
+			if (devices) {
+				// Leave the existing list attached so keyboard focus stays in it.
+				while (devices.previousSibling) devices.previousSibling.remove();
+				while (devices.nextSibling) devices.nextSibling.remove();
+				var position = parts.indexOf(devices);
+				devices.before.apply(devices, parts.slice(0, position));
+				devices.after.apply(devices, parts.slice(position + 1));
+			} else content.replaceChildren.apply(content, parts);
 		}
 		draw(initial);
 		// An initialized, empty LuCI poll queue ticks synchronously on add().

@@ -38,12 +38,13 @@ class DnsValidation(unittest.TestCase):
 
     def test_ech_dns_preserves_path_presence_for_client_and_probe(self):
         config_body = probe_config_body()
-        for suffix, expected in (('/resolver', '/resolver'), ('/', '/'), ('', None)):
-            with self.subTest(suffix=suffix), ClientGenerator() as f:
+        for scheme, suffix, expected in (('https', '/resolver', '/resolver'), ('https', '/', '/'),
+                                         ('https', '', None), ('udp', ':53/dns-query?legacy=yes', None)):
+            with self.subTest(scheme=scheme, suffix=suffix), ClientGenerator() as f:
                 node = f.sections['node1']
                 node.update(type='vless', uuid='11111111-1111-4111-8111-111111111111',
                             tls='1', tls_ech='1', tls_sni='ech.example',
-                            tls_ech_query_server='https://dns.example.com' + suffix)
+                            tls_ech_query_server=f'{scheme}://dns.example.com{suffix}')
                 config = f.generate()
                 script = f.root / 'probe.uc'
                 target = f.root / 'probe.json'
@@ -59,7 +60,7 @@ class DnsValidation(unittest.TestCase):
                 for surface, generated in (('client', config), ('probe', json.loads(target.read_text()))):
                     with self.subTest(surface=surface):
                         server = next(s for s in generated['dns']['servers'] if s['tag'].startswith('ech-dns-'))
-                        self.assertEqual(server['type'], 'https')
+                        self.assertEqual(server['type'], scheme)
                         self.assertEqual(server['server'], 'dns.example.com')
                         self.assertEqual(server.get('path'), expected)
 

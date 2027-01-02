@@ -55,6 +55,25 @@ const {walk, FEATURES} = require('../../tests/homeproxy-editor-parity.cjs');
    grid = walk(h.map).find(o => o.option === 'type' && o.section.sectiontype === 'server').section;
    assert.equal(h.mods.uci.get('homeproxy','s1','tls_dns01_provider'), provider);
   }
-  console.log('PASS native ACME DNS-01 Cloudflare→AliDNS→Cloudflare save/reload preserves inactive credentials and active dependencies');
+  h.root().remove();
+  h.w.document.querySelector('#view').append(await h.app.render(['homeproxy', {...FEATURES, with_acme:false}]));
+  h.map = h.mods.dom.findClassInstance(h.root());
+  grid = walk(h.map).find(o => o.option === 'type' && o.section.sectiontype === 'server').section;
+  await grid.renderMoreOptionsModal('s1');
+  const modal = h.mods.dom.findClassInstance(grid.getActiveModalMap());
+  const field = key => walk(modal).find(o => o.option === key);
+  assert.equal(field('tls_acme').formvalue('s1'), '1');
+  assert.equal(field('tls_cert_path').isActive('s1'), false);
+  field('tls_acme').getUIElement('s1').setValue('0');
+  modal.checkDepends();
+  assert.equal(field('tls_cert_path').isActive('s1'), true);
+  field('tls_cert_path').getUIElement('s1').setValue('/etc/homeproxy/certs/server_publickey.pem');
+  field('tls_key_path').getUIElement('s1').setValue('/etc/homeproxy/certs/server_privatekey.pem');
+  await modal.save(null, true);
+  assert.notEqual(persisted.s1.tls_acme, '1');
+  assert.equal(persisted.s1.tls_dns01_cf_api_token, 'fixture-token');
+  assert.equal(persisted.s1.tls_dns01_ali_aksec, 'fixture-secret');
+  assert.notEqual(field('tls_acme').validate('s1', '1'), true);
+  console.log('PASS native ACME DNS-01 switch and recovery with an ACME-less core');
  } finally {h.w.close();}
 })().catch(e => {console.error(e);process.exitCode=1;});

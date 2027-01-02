@@ -158,7 +158,21 @@ esac
                 self.assertEqual(result['status'], '0' if fixture=='matching' else '1')
                 self.assertNotIn('apply_failed', result)
                 # Never let another job's complete result masquerade as this job.
-                self.assertEqual(call('status','unknown'), {'state':'done','status':'1'})
+                self.assertEqual(call('status','unknown'), {'state':'unknown'})
+                if fixture == 'matching':
+                    deadline = time.monotonic() + 3
+                    while (second := call('start','rules','geosite'))['state'] == 'busy':
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(.01)
+                    self.assertEqual(second['state'], 'running')
+                    self.assertNotEqual(second['job'], start['job'])
+                    self.assertEqual(call('status', start['job']), result)
+                    with gate.open('w') as f:
+                        f.write('continue\n')
+                    deadline = time.monotonic() + 3
+                    while call('status', second['job'])['state'] != 'done':
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(.01)
 
 
 if __name__ == '__main__':

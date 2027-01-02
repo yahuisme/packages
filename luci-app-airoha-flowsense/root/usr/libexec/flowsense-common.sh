@@ -68,7 +68,11 @@ fs_monitor_config() (
     case " $options" in *' target '*)
         target=$(uci -c /etc/config -C "$committed" -t "$committed" -q get npu-monitor.@jitter[0].target) || return 1;;
     esac
-    fs_target "$target" || return 1
+    if ! fs_target "$target"; then
+        [ "$1" != start ] && [ "$enabled" = 0 ] || return 1
+        printf '{"enabled":false,"target":null}'
+        return 0
+    fi
     if [ "$1" = start ]; then
         printf '%s' "$target"
     else

@@ -2412,6 +2412,12 @@ msgstr ""
 msgid "Use ACME TLS certificate issuer."
 msgstr ""
 
+msgid "ACME is unavailable in the installed sing-box build."
+msgstr ""
+
+msgid "Apply the pending changes in LuCI before updating subscriptions."
+msgstr ""
+
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/client.js:810
 msgid ""
 "Used only when creating the node. Leave empty to sign in using the login "

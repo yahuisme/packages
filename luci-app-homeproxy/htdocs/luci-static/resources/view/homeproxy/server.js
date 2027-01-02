@@ -446,12 +446,24 @@ return view.extend({
 
 		hp.buildTLSVersionOptions(s);
 
-		if (features.with_acme) {
-			o = s.option(form.Flag, 'tls_acme', _('Enable ACME'),
-				_('Use ACME TLS certificate issuer.'));
-			o.depends('tls', '1');
-			o.modalonly = true;
+		o = s.option(form.Flag, 'tls_acme', _('Enable ACME'), features.with_acme
+			? _('Use ACME TLS certificate issuer.')
+			: _('ACME is unavailable in the installed sing-box build.'));
+		o.depends('tls', '1');
+		o.retain = true;
+		o.modalonly = true;
+		if (!features.with_acme) {
+			const checkACME = o.checkDepends;
+			o.checkDepends = function(sid) {
+				return this.cfgvalue(sid) === '1' && checkACME.call(this, sid);
+			};
+			o.validate = function(sid, value) {
+				return value !== '1' || this.cfgvalue(sid) === '1' ||
+					_('ACME is unavailable in the installed sing-box build.');
+			};
+		}
 
+		if (features.with_acme) {
 			o = s.option(form.DynamicList, 'tls_acme_domain', _('Domains'));
 			o.datatype = 'hostname';
 			o.depends('tls_acme', '1');

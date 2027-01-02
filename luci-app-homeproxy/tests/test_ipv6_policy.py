@@ -218,6 +218,18 @@ print(sprintf('%J',{result,queue,launched}));""")
                 server = next(s for s in config['dns']['servers'] if s['tag'] == 'default-dns')
                 self.assertEqual(server['server'], expected)
 
+    def test_bootstrap_prefers_explicit_main_table_route_metric(self):
+        with ClientGenerator() as fixture:
+            statuses = [
+                {'interface': 'a', 'up': True, 'metric': 10, 'dns-server': ['192.0.2.10'],
+                 'route': [{'target': '0.0.0.0', 'mask': 0, 'metric': 100}]},
+                {'interface': 'b', 'up': True, 'metric': 20, 'dns-server': ['192.0.2.20'],
+                 'route': [{'target': '0.0.0.0', 'mask': 0, 'table': 254, 'metric': 5}]},
+            ]
+            config = fixture.generate(ubus_data={'interface': statuses})
+            server = next(s for s in config['dns']['servers'] if s['tag'] == 'default-dns')
+            self.assertEqual(server['server'], '192.0.2.20')
+
     def test_disabled_ipv6_selects_ipv4_bootstrap_dns(self):
         for mode, fallback in [('global', '9.9.9.9'),
                                ('bypass_mainland_china', '223.5.5.5')]:

@@ -8,7 +8,7 @@
 
 const config = 'sbe1v1kfan';
 const status = rpc.declare({ object: 'luci.sbe1v1kfan', method: 'status', reject: true });
-const temperatures = rpc.declare({ object: 'luci', method: 'getTempInfo', reject: true });
+const temperatures = rpc.declare({ object: 'luci', method: 'getTempInfo', reject: true, nobatch: true });
 const degrees = new Intl.NumberFormat('en', { maximumFractionDigits: 1, useGrouping: false });
 const modes = { auto: _('System automatic'), quiet: _('Quiet'), boost: _('Enhanced'), full: _('Full speed') };
 
@@ -54,8 +54,8 @@ function dashboard(fan, sensors, configure) {
 		if (main.textContent !== value) main.textContent = value;
 		if (hint.textContent !== sub) hint.textContent = sub;
 	}
-	function draw(s, temps) {
-		[temps.cpu, s.temp, temps.wan, temps.wifi].forEach((raw, i) => {
+	function drawTemps(temps, soc) {
+		[temps.cpu, soc, temps.wan, temps.wifi].forEach((raw, i) => {
 			const meter = meters[i], value = meter.children[1], fill = meter.lastChild.firstChild;
 			const t = Number.isInteger(raw) && raw >= -40000 && raw <= 150000 ? raw / 1000 : null;
 			const text = t == null ? '—' : degrees.format(t) + '°C';
@@ -64,6 +64,8 @@ function dashboard(fan, sensors, configure) {
 			if (meter.style.getPropertyValue('--heat') !== heat) meter.style.setProperty('--heat', heat);
 			if (fill.style.width !== width) fill.style.width = width;
 		});
+	}
+	function drawFan(s) {
 		const pwm = Number.isInteger(s.pwm) && s.pwm >= 0 && s.pwm <= 255 ? s.pwm : null;
 		const rpm = Number.isInteger(s.rpm) && s.rpm >= 0 && s.rpm <= 1350000 ? s.rpm : null;
 		const mode = Object.hasOwn(modes, s.mode) ? modes[s.mode] : null;
@@ -79,26 +81,52 @@ function dashboard(fan, sensors, configure) {
 		if (mode && (!s.supported || s.fault)) hint += ' · ' + _('Check cooling');
 		set(3, mode || '—', hint);
 	}
-	let busy = false, mounting = true;
-	async function update() {
-		if (!box.isConnected) return poll.remove(update);
-		if (busy || document.hidden) return;
-		const nextFan = sample(status, mounting && typeof fan?.data?.profile_supported === 'boolean' && fan);
-		const nextTemps = sample(temperatures, mounting && sensors);
-		if (nextFan === fan && nextTemps === sensors) return;
-		busy = true;
-		try {
-			const [reply, readings] = await Promise.all([nextFan, nextTemps]);
-			if (!box.isConnected) return;
-			draw(reply?.data || {}, readings?.data || {});
-			configure(reply?.data);
-		} finally {
-			busy = false;
-		}
+	let fanBusy = false, tempsBusy = false, mounting = true, removal;
+	function detach() {
+		if (!removal) return;
+		removal.disconnect();
+		removal = null;
+		poll.remove(update);
 	}
-	draw(fan?.data || {}, sensors?.data || {});
+	let currentFan = fan?.data || {}, currentTemps = sensors?.data || {};
+	function refreshFan() {
+		if (fanBusy) return;
+		const next = sample(status, mounting && typeof fan?.data?.profile_supported === 'boolean' && fan);
+		if (next === fan) return;
+		fanBusy = true;
+		Promise.resolve(next).then(reply => {
+			if (!box.isConnected) return;
+			currentFan = reply?.data || {};
+			drawFan(currentFan);
+			drawTemps(currentTemps, currentFan.temp);
+			configure(reply?.data);
+		}).finally(() => { fanBusy = false; });
+	}
+	function refreshTemps() {
+		if (tempsBusy) return;
+		const next = sample(temperatures, mounting && sensors);
+		if (next === sensors) return;
+		tempsBusy = true;
+		Promise.resolve(next).then(readings => {
+			if (!box.isConnected) return;
+			currentTemps = readings?.data || {};
+			drawTemps(currentTemps, currentFan.temp);
+		}).finally(() => { tempsBusy = false; });
+	}
+	function update() {
+		if (!box.isConnected) { detach(); return; }
+		if (document.hidden) return;
+		refreshFan();
+		refreshTemps();
+	}
+	drawFan(currentFan);
+	drawTemps(currentTemps, currentFan.temp);
 	requestAnimationFrame(() => {
 		if (!box.isConnected) return;
+		removal = new MutationObserver(() => { if (!box.isConnected) detach(); });
+		const page = box.closest('#view') || box.parentElement.parentElement;
+		removal.observe(page, { childList: true, subtree: true });
+		if (page.parentElement) removal.observe(page.parentElement, { childList: true });
 		update();
 		poll.add(update, 5);
 		mounting = false;

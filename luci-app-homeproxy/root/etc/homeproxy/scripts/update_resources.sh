@@ -150,7 +150,7 @@ verify_staged() {
 	fi
 }
 dashboard_index_ready() {
-	[ -f "$1" ] && [ -s "$1" ]
+	[ -f "$1" ] && [ -s "$1" ] && cat "$1" >/dev/null 2>&1
 }
 dashboard_archive_budget() {
 	local totals

@@ -7,7 +7,7 @@
 
 'use strict';
 
-import { lsdir, lstat, open, popen, readfile, rename, rmdir, unlink, writefile } from 'fs';
+import { lsdir, lstat, open, popen, readfile, rename, rmdir, stat, unlink, writefile } from 'fs';
 import { cursor } from 'uci';
 import { cleanLog, logNames, readLog } from '/etc/homeproxy/scripts/runtime-files.uc';
 
@@ -43,6 +43,7 @@ function resourceTask(args, start) {
 	if (result.state === 'running' && (!start || result.job))
 		return { state: 'running', job: result.job || null };
 	if (result.state === 'busy') return { state: 'done', status: 2 };
+	if (!start && result.state === 'unknown') return { state: 'unknown' };
 	if (result.state !== 'done' || !(result.status in ['0', '1', '2', '3']))
 		return { state: 'done', status: 1 };
 	const resources = [];
@@ -60,6 +61,7 @@ function resourceTask(args, start) {
 
 function dashboardInstalled(path) {
 	// Check through EOF: even a readable first block can be followed by EIO.
+	if (stat(path)?.type !== 'file') return false;
 	const fd = open(path, 'r');
 	if (!fd) return false;
 	let chunk, present = false;

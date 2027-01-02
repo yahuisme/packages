@@ -874,7 +874,7 @@ else:
     def test_monitor_getter_read_failure_is_unknown(self):
         config = self.d / 'etc/config/npu-monitor'
         for contents in ("config unrelated\n option enabled '0'\n",
-                         "config jitter\n option target 'bad/target'\n option enabled '0'\n",
+                         "config jitter\n option target 'bad/target'\n option enabled '1'\n",
                          "config jitter\n option target 'example.com'\n option enabled 'bad'\n",
                          "not valid uci '\n"):
             with self.subTest(contents=contents):
@@ -886,6 +886,15 @@ else:
         self.assertIsNone(self.call('getSettings')['monitor'])
         self.assertEqual(list((self.d / 'tmp').iterdir()), [])
         self.assertFalse((self.d / 'monitor-restarts').exists())
+
+    def test_disabled_probe_keeps_known_state_and_accepts_repaired_target(self):
+        config = self.d / 'etc/config/npu-monitor'
+        config.write_text("config jitter\n option target 'bad/target'\n option enabled '0'\n")
+        self.assertEqual(self.call('getSettings')['monitor'], {'enabled': False, 'target': None})
+        self.assertTrue(self.call('saveSettings', dict(hardware=-1, vlan=-1, pppoe=-1, ap=-1,
+                                                      target='example.com', enabled=0))['success'])
+        self.assertTrue(self.call('applySettings')['success'])
+        self.assertEqual(self.call('getSettings')['monitor'], {'enabled': False, 'target': 'example.com'})
 
     def stage(self, **values):
         return self.call('saveSettings', dict(dict.fromkeys(('hardware', 'vlan', 'pppoe', 'ap', 'enabled'), -1), target='', **values))

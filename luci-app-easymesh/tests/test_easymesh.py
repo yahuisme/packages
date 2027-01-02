@@ -615,6 +615,76 @@ if (ARGV[2] == 'commit' && !c.commit('dhcp')) exit(2);"""
         (self.root / 'tmp/.uci/wireless').write_text('pending')
         self.assertEqual(self.rpc('pair').get('error'), 'conflict')
 
+    def test_prplmesh_rc_common_reports_start_failure(self):
+        source = Path(os.environ['OPENWRT_SOURCE'])
+        rc = source / 'package/base-files/files/etc/rc.common'
+        procd = source / 'package/system/procd/files/procd.sh'
+        jshn = Path(os.environ['OPENWRT_TOOLS']) / 'share/libubox/jshn.sh'
+        for name in ('lib/functions', 'usr/share/libubox', 'var/lock', 'bin'):
+            (self.root / name).mkdir(parents=True)
+        (self.root / 'lib/functions.sh').write_text(r'''
+list_contains() { eval "local list=\${$1}"; case " $list " in *" $2 "*) return 0;; *) return 1;; esac; }
+uci_get() { printf '%s\n' "$4"; }
+uci() {
+    case "$2:$3" in
+    get:prplmesh.config.enabled) printf '%s\n' "$ENABLED" ;;
+    get:prplmesh.config.management_mode) printf '%s\n' 'Multi-AP-Controller-and-Agent' ;;
+    get:prplmesh.config.mandatory_interfaces) printf '%s\n' 'wlan0,wlan1' ;;
+    *) return 1 ;;
+    esac
+}
+''')
+        (self.root / 'lib/functions/service.sh').touch()
+        (self.root / 'lib/functions/procd.sh').symlink_to(procd)
+        (self.root / 'usr/share/libubox/jshn.sh').symlink_to(jshn)
+        ubus = self.root / 'ubus'
+        ubus.write_text('''#!/bin/sh
+case "$1:$2:$3" in
+call:service:delete)
+    printf '%s\\n' "$4"
+    [ "$FAULT" = no-service ] && exit 4
+    [ "$FAULT" != ubus ] || exit 7 ;;
+call:service:list)
+    if [ "$FAULT" = no-service ]; then printf '{}\\n'; else printf '{"prplmesh":{}}\\n'; fi ;;
+call:service:set)
+    printf '%s\\n' "$4"
+    [ "$FAULT" != ubus ] || exit 7 ;;
+*) exit 2 ;;
+esac
+''')
+        ubus.chmod(0o755)
+        for program in ('beerocks_controller', 'beerocks_agent', 'ieee1905_transport'):
+            dummy = self.root / 'bin' / program
+            dummy.write_text('#!/bin/sh\nexit 99\n')
+            dummy.chmod(0o755)
+        src = (ENGINE / 'files/prplmesh.init').read_text()
+        init = self.root / 'prplmesh'
+        init.write_text(src.replace('PRPLMESH_DIR=/usr/libexec/prplmesh', 'PRPLMESH_DIR="$IPKG_INSTROOT"'))
+        for act in ('start', 'reload'):
+            for fault, enabled in [('', '1'), ('ubus', '1'), ('missing', '1'), ('', '0')]:
+                with self.subTest(action=act, fault=fault, enabled=enabled):
+                    (self.root / 'bin/beerocks_agent').chmod(0o644 if fault == 'missing' else 0o755)
+                    run = subprocess.run(['busybox', 'ash', str(rc), str(init), act],
+                                         env=dict(os.environ, IPKG_INSTROOT=str(self.root), FAULT=fault,
+                                                  ENABLED=enabled, PATH=str(self.root) + ':' + os.environ['PATH']),
+                                         capture_output=True, text=True, timeout=10)
+                    if fault == 'missing':
+                        self.assertNotEqual(run.returncode, 0, run.stderr)
+                        self.assertEqual(run.stdout, '', 'do not submit an empty service when a binary is missing')
+                    else:
+                        self.assertEqual(run.returncode, 7 if fault == 'ubus' else 0, run.stderr)
+                        request = json.loads(run.stdout)
+                        self.assertEqual(set(request['instances']), {'agent', 'controller', 'transport'} if enabled == '1' else set())
+                        self.assertEqual(len(request['triggers']), 3)
+        for fault, status in [('', 0), ('ubus', 7), ('no-service', 0)]:
+            with self.subTest(action='stop', fault=fault):
+                run = subprocess.run(['busybox', 'ash', str(rc), str(init), 'stop'],
+                                     env=dict(os.environ, IPKG_INSTROOT=str(self.root), FAULT=fault,
+                                              PATH=str(self.root) + ':' + os.environ['PATH']),
+                                     capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, status, run.stderr)
+                self.assertEqual(json.loads(run.stdout), {'name': 'prplmesh'})
+
     def test_startup_config_reads(self):
         script = (ENGINE / 'files/prplmesh.init').read_text()
         wait = script.split('register_process agent /bin/sh -c ', 1)[1].split('service_triggers()', 1)[0]

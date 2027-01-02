@@ -137,7 +137,7 @@ function apply(mode) {
 	// existing attribute is not equivalent to an absent one.
 	if (!wanted && path && (!fs.lstat(path) || (current.profile === 0 && outputMatches(current))))
 		return true;
-	if (current.profile == null || !supported(hw)) {
+	if (current.profile == null || (wanted && !supported(hw))) {
 		warn('Fan override requires native kernel profile support\n');
 		return false;
 	}
@@ -147,7 +147,7 @@ function apply(mode) {
 	// can return a byte count even when closing the stream fails.
 	if (system(['/bin/sh', '-c', 'printf "%s\\n" "$1" > "$2"', 'fan', '' + wanted, path]) !== 0) return false;
 	current = output(hw);
-	if (current.profile !== wanted || !outputMatches(current)) {
+	if (current.profile !== wanted || ((wanted || supported(hw)) && !outputMatches(current))) {
 		warn('Failed to apply cooling profile\n');
 		return false;
 	}

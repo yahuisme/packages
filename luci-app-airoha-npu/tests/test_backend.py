@@ -939,6 +939,22 @@ class Backend(unittest.TestCase):
                 self.assertEqual(self.call('getSettings')['pending'], payload)
                 self.assert_lock_available()
 
+    def test_interrupted_apply_restores_both_fields(self):
+        payload = dict(governor='performance', freq='1400000')
+        self.assertEqual(self.call('saveSettings', payload), dict(result='ok'))
+        script = self.root / 'signal-apply'
+        source = BACKEND.read_text()
+        script.write_text(source.replace('wait_max_freq() {',
+            'wait_max_freq() {\n\tif [ "$1" = 1400000 ]; then\n'
+            '\t\tread -r owner rest < /proc/self/stat\n\t\tkill -TERM "$owner"\n\tfi', 1))
+        result = subprocess.run(['busybox', 'ash', str(script), 'call', 'applySettings'],
+                                input='{}', env=self.env, capture_output=True, text=True, timeout=8)
+        self.assertEqual(json.loads(result.stdout), dict(error='write_failed'))
+        self.assertEqual((self.policy / 'scaling_governor').read_text().strip(), 'schedutil')
+        self.assertEqual((self.policy / 'scaling_max_freq').read_text().strip(), '1200000')
+        self.assertEqual(self.call('getSettings')['pending'], payload)
+        self.assert_lock_available()
+
     def test_settings_rollback(self):
         payload = {'governor': 'performance', 'freq': '1400000'}
         self.assertEqual(self.call('saveSettings', payload), {'result': 'ok'})

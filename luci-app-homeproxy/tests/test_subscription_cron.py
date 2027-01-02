@@ -206,9 +206,9 @@ configure_subscription_cron 1 '15 */8 * * *'
             with self.subTest(ready=ready, enabled=enabled):
                 self.table.write_text(OTHER)
                 self.notice.unlink(missing_ok=True)
-                result = self.run_cron(f'AUTO_UPDATE={enabled}; sync_subscription_cron {ready}')
+                result = self.run_cron(f'AUTO_UPDATE={enabled}; HP_CLIENT_READY={ready}; sync_subscription_cron')
                 self.assertEqual(result.returncode, 0, result.stderr)
-                active = bool(ready and enabled)
+                active = bool(enabled)
                 self.assertEqual(self.table.read_text(), OTHER + (JOB if active else ''))
                 self.assertEqual(self.notice.exists(), active)
 

@@ -839,6 +839,16 @@ exec {cp} "$@"
                 self.assertEqual(self.save(**baseline), {'success': True})
         self.assertEqual(subprocess.check_output([str(self.d / 'bin/uci'), 'changes', 'firewall'], env=self.env), b'')
 
+    def test_unreadable_bridge_state_does_not_block_independent_settings(self):
+        (self.d / 'sys/class/net/br-lan/bridge/vlan_filtering').write_text('invalid')
+        self.assertTrue(self.save(hardware=0)['success'])
+        self.assertTrue(self.save(pppoe=0)['success'])
+        state = self.call()
+        self.assertIs(state['hardware']['enabled'], False)
+        self.assertIs(state['pppoe']['enabled'], False)
+        self.assertEqual(self.save(vlan=0)['error'], 'read')
+        self.assertEqual(self.save(ap=0)['error'], 'read')
+
     def test_each_acceleration_key_is_independent(self):
         baseline = dict(hardware=0, vlan=1, pppoe=1, ap=0)
         self.config.write_text("config defaults\n option flow_offloading '0'\n option flow_offloading_hw '0'\n")

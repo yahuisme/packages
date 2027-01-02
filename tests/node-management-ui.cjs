@@ -188,8 +188,11 @@ async function until(p) { const end = performance.now()+3000; while (!p() && per
    const widget=h.w.document.getElementById('widget.'+transport.cbid(sid));
    assert.equal(widget.value,'quic');
    assert.match(widget.selectedOptions[0].textContent,/unavailable/i);
-   for(const key of ['tls_utls','tls_acme','grpc_permit_without_stream'])
+   for(const key of ['tls_utls','tls_acme_domain','grpc_permit_without_stream'])
     assert(!fields.some(o=>o.option===key),'feature-off excludes '+key);
+   const modal = h.mods.dom.findClassInstance(transport.section.getActiveModalMap());
+   const acme = walk(modal).find(o=>o.option==='tls_acme');
+   assert(!acme || !acme.isActive(sid), 'an unavailable feature cannot be newly enabled');
    console.log('PASS '+name+' feature-off native form gates QUIC/WireGuard/uTLS/ACME/gRPC options');
   } finally {h.w.close();}
  }

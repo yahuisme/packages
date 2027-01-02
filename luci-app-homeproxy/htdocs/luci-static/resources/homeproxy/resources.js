@@ -46,7 +46,7 @@ async function waitResourceTask(result, report) {
 				report(_('Updating…'), 'pending');
 				continue;
 			}
-			return status?.state === 'done' ? status : { status: 1 };
+			return status?.state === 'done' || status?.state === 'unknown' ? status : { state: 'unknown' };
 		} catch (e) {
 			// Status transport loss is uncertainty, not updater failure or success.
 			// Retain busy and retry only this job when a visible view is attached.
@@ -107,7 +107,10 @@ function getResources(o, types, previous) {
 	};
 	const showResult = (type, res, action) => {
 		let text, status = 'error';
-		if (res.rollback_failed)
+		if (res.state === 'unknown') {
+			text = _('Status unavailable');
+			status = 'neutral';
+		} else if (res.rollback_failed)
 			text = _('Recovery failed. Check the log and retained backup before retrying.');
 		else if (res.cleanup_failed === true)
 			text = _('Resource changes were kept, but cleanup failed. Check the log before retrying.');

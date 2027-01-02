@@ -745,16 +745,11 @@ configure_subscription_cron() {
 }
 
 sync_subscription_cron() {
-	local client_ready="$1"
-	local auto_update auto_update_time enabled=0
+	local auto_update auto_update_time
 
 	config_get_bool auto_update "subscription" "auto_update" "0"
 	config_get auto_update_time "subscription" "auto_update_time" "0 */6 * * *"
-	if [ "$client_ready" -eq 1 ] && [ "$auto_update" -eq 1 ]; then
-		enabled=1
-	fi
-
-	configure_subscription_cron "$enabled" "$auto_update_time"
+	configure_subscription_cron "$auto_update" "$auto_update_time"
 }
 
 server_tls_readable() {
@@ -892,7 +887,8 @@ EOF
 	config_get_bool dashboard_enabled "config" "dashboard_enabled" "0"
 	if [ "$dashboard_enabled" = "1" ]; then
 		rm -f "$DASHBOARD_DIR/.etag"
-		if [ -f "$DASHBOARD_DIR/index.html" ] && [ -s "$DASHBOARD_DIR/index.html" ]; then
+		if [ -f "$DASHBOARD_DIR/index.html" ] && [ -s "$DASHBOARD_DIR/index.html" ] &&
+		   cat "$DASHBOARD_DIR/index.html" >/dev/null 2>&1; then
 			dashboard_ready=1
 		elif [ "$outbound_node" != "nil" ]; then
 			log "Client dashboard files are unavailable; download the dashboard in Status > Resource Management before opening it."
@@ -1235,7 +1231,7 @@ homeproxy_transaction() {
 		if [ "$action" = stop ]; then
 			configure_subscription_cron 0 '' || log "Error: failed to clear the subscription update schedule."
 		else
-			sync_subscription_cron "$HP_CLIENT_READY" || log "Error: failed to update the subscription update schedule."
+			sync_subscription_cron || log "Error: failed to update the subscription update schedule."
 		fi
 		if [ "$HP_CLIENT_STOPPED" -eq 1 ]; then
 			rm -f "$RUN_DIR/sing-box-c.log" || log "Error: failed to remove the stopped client log."

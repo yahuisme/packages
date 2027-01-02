@@ -270,13 +270,17 @@ set_acceleration() (
     trap '[ "$armed" = 0 ] || acc_rollback >/dev/null; rm -rf "$tmp"' EXIT
     trap 'exit 1' HUP INT TERM
     mkdir "$tmp/old" "$tmp/new" "$tmp/want" "$tmp/config" "$tmp/override" "$tmp/delta" || { acc_error prepare; exit; }
-    filtering=$(acc_vlan_filtering)
+    filtering=0
+    if [ "$vlan:$ap" != -1:-1 ]; then
+        filtering=$(acc_vlan_filtering)
+        case "$filtering" in 0|1) ;; *) acc_error read; exit;; esac
+        acc_filtering_snapshot=$filtering
+    fi
     if [ "$vlan:$pppoe:$ap" != -1:-1:-1 ]; then
         acc_config_snapshot=$(acc_config_load) || { acc_error read; exit; }
     fi
     # Do not silently undo VLAN while enabling AP, or disable an unchanged AP.
-    if [ "$filtering" != 0 ]; then
-        [ "$filtering" = 1 ] || { acc_error read; exit; }
+    if [ "$filtering" = 1 ]; then
         if [ "$ap" = 1 ] && [ "$vlan" != 1 ] && { [ "$vlan" = 0 ] || [ "$(acc_read filter-vlan-tagged)" != 1 ] || [ "$(acc_config filter-vlan-tagged)" != 1 ]; }; then acc_error ap_requires_vlan; exit; fi
         if [ "$vlan" = 0 ] && [ "$ap" = -1 ] && { [ "$(acc_ap acc_read)" != 0 ] || [ "$(acc_ap acc_config)" != 0 ]; }; then acc_error ap_requires_vlan; exit; fi
     fi

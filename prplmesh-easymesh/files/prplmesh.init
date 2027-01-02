@@ -21,7 +21,7 @@ register_process() {
 	procd_close_instance
 }
 
-start_service() {
+prepare_instances() {
 	local mode aps sta bin="$PRPLMESH_DIR/bin"
 	mesh_enabled || return 0
 	mode="$(uci -q get prplmesh.config.management_mode)"
@@ -54,6 +54,57 @@ start_service() {
 			sleep 2
 		done
 		exit 1' prplmesh-agent "$aps" "$sta"
+}
+
+# Keep native procd registration, but return the result before its wrapper
+# replaces the ubus status with the result of JSON cleanup.
+procd_result() (
+	local status=1
+	ubus() {
+		command ubus "$@"
+		status=$?
+		return "$status"
+	}
+	"$@"
+	return "$status"
+)
+
+start_service() {
+	START_STATUS=1
+	if prepare_instances; then
+		local method=set
+		[ -z "$1" ] || method=add
+		procd_result procd_close_service "$method"
+		START_STATUS=$?
+	fi
+	# rc.common must neither resubmit nor send an empty definition on failure.
+	procd_close_service() { :; }
+	return "$START_STATUS"
+}
+
+service_started() {
+	return "$START_STATUS"
+}
+
+stop_service() {
+	# rc.common owns the lock and calls this wrapper before service_stopped.
+	procd_kill() {
+		local status listing request
+		procd_result _procd_call _procd_kill "$@"
+		status=$?
+		if [ "$status" -ne 0 ]; then
+			request=$(printf '{"name":"%s"}' "$1")
+			if listing=$(ubus call service list "$request") &&
+			   [ "$(printf '%s' "$listing" | tr -d '[:space:]')" = '{}' ]; then
+				status=0
+			fi
+		fi
+		STOP_STATUS=$status
+	}
+}
+
+service_stopped() {
+	return "${STOP_STATUS:-1}"
 }
 
 service_triggers() {

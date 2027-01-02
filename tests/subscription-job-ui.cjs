@@ -23,7 +23,7 @@ async function initialSave(fail) {
   const footer = footers[0];
   assert(footer.querySelector('.hp-bulk-latency-test'), 'the list action shares the native footer');
   const post = h.mods.request.post;
-  let releaseStatus, releaseWrite, releaseLoad, releaseApply, sent, applied = false, starts = 0;
+  let releaseStatus, releaseWrite, releaseLoad, sent, changesRead = false, starts = 0;
   h.mods.fs.exec = async (_path, args) => {
    if (args.length === 1 && args[0] === '--status') {
     await new Promise(resolve => { releaseStatus = resolve; });
@@ -38,14 +38,14 @@ async function initialSave(fail) {
     sent = p.values.user_agent;
     await new Promise((resolve, reject) => { releaseWrite = fail ? () => reject(Error('injected UCI write failure')) : resolve; });
    }
-   if (obj === 'uci' && method === 'apply') {
-    applied = true;
-    await new Promise(resolve => { releaseApply = resolve; });
-    return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[5]}))};
+   if (obj === 'uci' && method === 'changes' && sent) {
+    changesRead = true;
+    const changes = {homeproxy:[['set','subscription','user_agent',sent]]};
+    return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,{changes}]}))};
    }
    const response = await post(url, req);
    if (obj === 'uci' && method === 'get' && sent) {
-    if (!applied) await new Promise(resolve => { releaseLoad = resolve; });
+    if (!releaseLoad) await new Promise(resolve => { releaseLoad = resolve; });
     const body = await response.json();
     body.result[1].values.subscription.user_agent = sent;
     return {...response, json: () => body};
@@ -74,7 +74,7 @@ async function initialSave(fail) {
    assert.equal(userAgent(h), draft, 'failed write did not redraw the form');
    assert.equal(draft.value, sent);
    assert(!locked(draft) && !locked(footer), 'failed write releases the controls');
-   assert.equal(applied, false);
+   assert.equal(changesRead, false);
    assert.equal(starts, 0);
    assert.match(h.root().querySelector('.hp-subscription-result').textContent, /Unable to save/);
    return;
@@ -82,17 +82,16 @@ async function initialSave(fail) {
   await waitFor(() => releaseLoad, 'native UCI reload is held before redraw');
   const loadLocked = locked(draft) && locked(footer);
   releaseLoad();
-  await waitFor(() => releaseApply, 'apply waits for native save and redraw');
+  await pending;
+  assert(changesRead, 'check pending settings after native save');
   assert.notEqual(userAgent(h), draft, 'the native save really redrew the form');
   assert(writeLocked && loadLocked,
    `native save left a draft editable before redraw: ${draft.value} → ${userAgent(h).value}`);
   assert.equal(userAgent(h).value, sent, 'initial draft survives the native redraw');
-  assert(!locked(userAgent(h)) && !locked(footer), 'editing resumes before apply completes');
-  releaseApply();
-  await pending;
-  assert.equal(starts, 1);
+  assert(!locked(userAgent(h)) && !locked(footer), 'editing resumes after the settings check');
+  assert.equal(starts, 0);
   assert.equal(userAgent(h).value, sent);
-  assert.match(h.root().querySelector('.hp-subscription-result').textContent, /updated successfully/);
+  assert.match(h.root().querySelector('.hp-subscription-result').textContent, /Apply the pending changes/);
  } finally { h.w.close(); }
 }
 

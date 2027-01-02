@@ -6,15 +6,15 @@
 
 | 软件包 | 版本 | 功能 |
 | --- | --- | --- |
-| `luci-app-airoha-npu` | `20270102-r1` | Airoha NPU 状态与 CPU 调频 |
-| `luci-app-airoha-flowsense` | `20270102-r1` | Airoha 硬件加速设置与流量监控 |
-| `luci-app-airoha-fancontrol` | `20261231-r1` | Airoha 温控与风扇调速 |
-| `luci-app-sbe1v1k-fancontrol` | `20261231-r3` | SBE1V1K 风扇控制与温度监测 |
+| `luci-app-airoha-npu` | `20270102-r2` | Airoha NPU 状态与 CPU 调频 |
+| `luci-app-airoha-flowsense` | `20270102-r2` | Airoha 硬件加速设置与流量监控 |
+| `luci-app-airoha-fancontrol` | `20270102-r1` | Airoha 温控与风扇调速 |
+| `luci-app-sbe1v1k-fancontrol` | `20270102-r1` | SBE1V1K 风扇控制与温度监测 |
 | `luci-app-wifi7` | `20270102-r1` | WiFi 7 射频、MLO 与客户端管理 |
-| `luci-app-easymesh` | `20270102-r4` | [EasyMesh 双频组网、连接检查与恢复](luci-app-easymesh/README.md) |
-| [prplmesh-easymesh](prplmesh-easymesh/README.md) | `6.3.0-r3` | prplMesh 控制器、代理和 IEEE 1905.1 传输服务 |
-| `luci-app-homeproxy` | `20270102-r2` | 基于 sing-box 的代理管理 |
-| `sing-box-tiny` | `1.14.13-r1` | 跟随 SagerNet 官方稳定版 |
+| `luci-app-easymesh` | `20270102-r5` | [EasyMesh 双频组网、连接检查与恢复](luci-app-easymesh/README.md) |
+| `prplmesh-easymesh` | `6.3.0-r4` | [prplMesh 控制器、代理和 IEEE 1905.1 传输服务](prplmesh-easymesh/README.md) |
+| `luci-app-homeproxy` | `20270102-r3` | 基于 sing-box 的代理管理 |
+| `sing-box-tiny` | `1.14.13-r2` | 跟随 SagerNet 官方稳定版 |
 
 ## 兼容性
 

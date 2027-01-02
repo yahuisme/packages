@@ -53,12 +53,10 @@ write_hwmon() {
 }
 
 full_speed() {
-    local hwmon="$1" failed=0
-    # NCT7802 accepts enable=1 (manual) or 2 (automatic), never 0.
-    # Preload full PWM before leaving auto. Attempt both writes on I/O error.
-    write_hwmon 255 "$hwmon/pwm1" || failed=1
-    write_hwmon 1 "$hwmon/pwm1_enable" || failed=1
-    return "$failed"
+    local hwmon="$1"
+    # Keep automatic control if full PWM could not be preloaded.
+    write_hwmon 255 "$hwmon/pwm1" || return 1
+    write_hwmon 1 "$hwmon/pwm1_enable"
 }
 
 apply_curve() {
@@ -113,6 +111,24 @@ start_service() {
 
 reload_service() {
     apply_settings
+}
+
+stop_service() {
+    FAN_STOP_STATUS=1
+    local hwmon curve
+    hwmon=$(find_hwmon) || return 1
+    curve=$(read_curve balanced) || return 1
+    if full_speed "$hwmon" && apply_curve "$hwmon" $curve; then
+        FAN_STOP_STATUS=0
+        return 0
+    fi
+    full_speed "$hwmon" || logger -t fan 'Failed to establish full-speed fallback'
+    logger -t fan 'Failed to restore automatic fan control'
+    return 1
+}
+
+service_stopped() {
+    return "${FAN_STOP_STATUS:-1}"
 }
 
 service_triggers() {

@@ -243,7 +243,10 @@ class Fan(unittest.TestCase):
         apply('stop', 0)
         self.mode('full')
         apply('apply', 3)
+        put(self.z / 'policy', 'user_space')
+        self.call('apply', rc=1)
         apply('stop', 0)
+        put(self.z / 'policy', 'step_wise')
         self.assertTrue(self.status()['pending'])
         # Fail before writing; existing request remains intact.
         put(profile, 3)

@@ -195,7 +195,7 @@ print(sprintf('%J', { results, indexBytes, reads, closes, largest }));''')
     def test_native_late_read_error_makes_one_byte_non_equivalent(self):
         with tempfile.TemporaryDirectory(prefix='hp-index-eio-') as d:
             root = Path(d)
-            self.fixture(root, 'missing')
+            self.fixture(root, 'nil')
             for payload in [b'', b'x' * 8192]:
                 with self.subTest(bytes_before_eio=len(payload)):
                     full = self.execute(root, fault=payload)

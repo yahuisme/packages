@@ -93,7 +93,7 @@ print(sprintf('%J', { calls, valid: length(filter(nodes, (node) => node?.port ==
         preamble = preamble.replace('with_quic:true', 'with_quic:' + str(with_quic).lower())
         ech = ''
         if production_ech:
-            ech = h[h.index('export function parseECHConfig'):h.index('export function addECHDNS')].replace('export function', 'function')
+            ech = h[h.index('function parseECHServer'):h.index('export function addECHDNS')].replace('export function', 'function')
             preamble = preamble.replace('function parseECHConfig(v) { return {}; }', '')
         source=preamble+h[h.index('export function decodeBase64Str'):h.index('/* String parser end */')].replace('export function','function')+'\n'+ech+s[s.index('function has_value'):s.index('function main()')]
         with tempfile.TemporaryDirectory() as d:

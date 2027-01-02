@@ -290,9 +290,9 @@ config_get() {
  *) eval "$1=\"$4\"";; esac
 }
 config_get_bool() {
- case "$2.$3:$MODE" in server.enabled:server|server.enabled:both|config.dashboard_enabled:*) eval "$1=1";; *) eval "$1=0";; esac
+ case "$2.$3:$MODE" in server.enabled:server|server.enabled:both|config.dashboard_enabled:*|subscription.auto_update:*) eval "$1=1";; *) eval "$1=0";; esac
 }
-sync_subscription_cron() { printf 'cron:%s\n' "$1" >> "$ROOT/events"; }
+configure_subscription_cron() { printf 'cron:%s\n' "$1" >> "$ROOT/events"; }
 procd_lock() { :; }
 procd_kill() { printf 'kill\n' >> "$ROOT/events"; }
 procd_open_service() { INSTANCES=''; }
@@ -396,7 +396,7 @@ mv() { if [ "$FAULT" = install ] && [ "$1" = -f ] && [ "$2" = "$RUN_DIR/sing-box
                         b'/var/etc/dnsmasq.conf.guest', b'-k', b'-x', b'/var/run/dnsmasq/dnsmasq.guest.pid', b'')))
                 elif fault != 'retired-deleted':
                     code += "config_foreach() { [ \"$2\" = dnsmasq ] && \"$1\" lan; }\n"
-                    code += "config_get_bool() { case \"$2.$3\" in lan.disabled) eval \"$1=1\";; *) eval \"$1=0\";; esac; }\n"
+                    code += "config_get_bool() { case \"$2.$3\" in lan.disabled|subscription.auto_update) eval \"$1=1\";; *) eval \"$1=0\";; esac; }\n"
                 if fault in ('retired-live', 'retired-launcher', 'retired-orphan'):
                     (root / 'dns.pid').write_text('99\n')
                 if fault == 'retired-launcher':
@@ -475,8 +475,8 @@ exit $?
             self.assertEqual(events.count('prepare'), 2 if cycle else 1, events)
             cron = [event for event in events if event.startswith('cron:')]
             if not fault or expect_disabled_cleanup:
-                self.assertEqual(cron, ['cron:0', 'cron:1'] if cycle else
-                                 ['cron:1' if mode in ('client', 'both') else 'cron:0'], events)
+                self.assertEqual(cron, ['cron:1', 'cron:1'] if cycle else
+                                 ['cron:0' if operation == 'stop' else 'cron:1'], events)
                 for index, event in enumerate(events):
                     if event.startswith('cron:'):
                         self.assertTrue(events[index - 1].startswith('ubus:'), events)

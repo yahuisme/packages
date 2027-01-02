@@ -1550,6 +1550,12 @@ msgstr "请使用“通告为出口节点”，不要填写默认路由"
 msgid "Use ACME TLS certificate issuer."
 msgstr "使用 ACME TLS 证书颁发机构。"
 
+msgid "ACME is unavailable in the installed sing-box build."
+msgstr "当前安装的 sing-box 不支持 ACME。"
+
+msgid "Apply the pending changes in LuCI before updating subscriptions."
+msgstr "请先在 LuCI 中应用待生效的更改，再更新订阅。"
+
 msgid "Used only when creating the node. Leave empty to sign in using the login button below."
 msgstr "仅在创建节点时使用。留空后可通过下方登录按钮完成登录。"
 

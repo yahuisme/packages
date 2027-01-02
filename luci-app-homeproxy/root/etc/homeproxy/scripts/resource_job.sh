@@ -15,7 +15,7 @@ start)
 	chmod 0700 "$JOB_DIR" || exit 1 ;;
 status)
 	if [ ! -e "$JOB_DIR" ] && [ ! -L "$JOB_DIR" ]; then
-		printf 'state=done\nstatus=1\n'; exit 0
+		printf 'state=unknown\n'; exit 0
 	fi
 	ucode -l fs -e 'let s=fs.lstat(ARGV[0]), p=fs.stat(ARGV[1]); exit(s?.type != "directory" || s.uid != p?.uid || (s.mode & 07777) != 0700);' "$JOB_DIR" "${JOB_DIR%/*}" || exit 1 ;;
 *) exit 1 ;;
@@ -27,8 +27,12 @@ flock -x 8 || exit 1
 
 case "$1" in
 status)
+	if [ -n "$2" ] && [ -f "$JOB_DIR/previous-id" ] &&
+	   IFS= read -r id < "$JOB_DIR/previous-id" && [ "$id" = "$2" ] && [ -f "$JOB_DIR/previous-result" ]; then
+		printf 'state=done\n'; cat "$JOB_DIR/previous-result"; exit 0
+	fi
 	[ -n "$2" ] && [ -f "$JOB_DIR/id" ] && IFS= read -r id < "$JOB_DIR/id" && [ "$id" = "$2" ] || {
-		printf 'state=done\nstatus=1\n'; exit 0
+		printf 'state=unknown\n'; exit 0
 	}
 	# A result is immutable once published, even if a later cron task holds the lock.
 	if [ -f "$JOB_DIR/result" ]; then
@@ -50,8 +54,12 @@ start)
 	if ! flock -n 9 >/dev/null 2>&1; then
 		printf 'state=busy\nstatus=2\n'; exit 0
 	fi
-	# Keep bounded task state in tmpfs, outside transaction result pruning.
-
+	# Keep one previous completed task. Publish its ID only after copying its result.
+	if [ -f "$JOB_DIR/id" ] && [ -f "$JOB_DIR/result" ]; then
+		rm -f "$JOB_DIR/previous-id" || exit 1
+		cp "$JOB_DIR/result" "$JOB_DIR/previous-result" &&
+			cp "$JOB_DIR/id" "$JOB_DIR/previous-id" || exit 1
+	fi
 	rm -f "$JOB_DIR/result" "$JOB_DIR/result.new" "$JOB_DIR/transaction" || exit 1
 	for path in "$JOB_DIR"/transaction.*; do
 		[ -e "$path" ] || [ -L "$path" ] || continue

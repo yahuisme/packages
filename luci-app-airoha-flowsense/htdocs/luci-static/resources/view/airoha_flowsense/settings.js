@@ -141,7 +141,7 @@ return view.extend({
 		};
 		function paintMonitor() {
 			var saved = baseline && baseline.enabled !== -1 ? baseline : monitorState;
-			target.value = monitorState ? monitorDraft.target ?? saved.target : '';
+			target.value = monitorState ? (monitorDraft.target ?? saved.target ?? '') : '';
 			enabled.checked = !!(monitorState && (monitorDraft.enabled ?? !!saved.enabled));
 			enabled.indeterminate = !monitorState;
 		}
@@ -189,10 +189,6 @@ return view.extend({
 				ui.addNotification(null, E('p', {}, [_('Unable to verify saved settings.'), ' ', refreshAction()]), 'error');
 				return Promise.resolve();
 			}
-			if (monitorState && !validTarget(target.value)) {
-				ui.addNotification(null, E('p', {}, _('Enter a valid IPv4 address or hostname.')), 'error');
-				return Promise.resolve();
-			}
 			var values = accelerationKeys.map(function(key) {
 				var state = accelerationState[key], checked = accelerationInputs[key].checked;
 				return editable(key) && (baseline && baseline[key] !== -1 || checked !== state.configured ||
@@ -207,8 +203,12 @@ return view.extend({
 			var desired = {};
 			accelerationKeys.forEach(function(key, i) { desired[key] = values[i]; });
 			// Explicitly re-enabling an already configured probe can recover a stopped service.
-			var monitorChanged = monitorState && (baseline && baseline.enabled !== -1 || target.value.trim() !== monitorState.target ||
+			var monitorChanged = monitorState && (baseline && baseline.enabled !== -1 || target.value.trim() !== (monitorState.target ?? '') ||
 				enabled.checked !== monitorState.enabled || enabled.checked && monitorDraft.enabled);
+			if (monitorChanged && !validTarget(target.value)) {
+				ui.addNotification(null, E('p', {}, _('Enter a valid IPv4 address or hostname.')), 'error');
+				return Promise.resolve();
+			}
 			desired.target = monitorChanged ? target.value.trim() : '';
 			desired.enabled = monitorChanged ? +enabled.checked : -1;
 			// A checkpoint can still need cleanup even when remaining() hid its applied groups.
@@ -292,7 +292,9 @@ return view.extend({
 			}).finally(function() { accelerationSaving = false; if (root.isConnected) lockAcceleration(); });
 		};
 		function paint(data) {
-			monitorState = data && data.monitor && validTarget(data.monitor.target) && typeof data.monitor.enabled === 'boolean' ? data.monitor : null;
+			var monitor = data && data.monitor;
+			monitorState = monitor && typeof monitor.enabled === 'boolean' &&
+				(validTarget(monitor.target) || (!monitor.enabled && monitor.target === null)) ? monitor : null;
 			paintMonitor();
 		}
 		return m.render().then(function(node) {

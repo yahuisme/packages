@@ -85,6 +85,14 @@ chown() { [ "$1:$2" = 'root:root:/usr/share/sing-box' ] && [ "$FAULT" != chown ]
 ''')
             ubus = root / 'ubus'
             ubus.write_text('''#!/bin/sh
+if [ "$1:$2:$3" = 'call:service:delete' ]; then
+    [ "$FAULT" != delete ] || exit 7
+    exit 0
+fi
+if [ "$1:$2:$3" = 'call:service:list' ]; then
+    printf '{"sing-box":{}}\\n'
+    exit 0
+fi
 [ "$1:$2:$3" = "call:service:${METHOD}" ] || exit 2
 printf '%s\n' "$4"
 [ "$FAULT" != ubus ] || exit 7
@@ -117,6 +125,19 @@ printf '%s\n' "$4"
                         self.assertEqual(set(request['instances']), {'sing-box.main'} if enabled == '1' else set())
                         self.assertEqual(len(request['triggers']), 1)
                         self.assertEqual(result.returncode, 7 if fault == 'ubus' else 0, result.stderr)
+
+            for action in ('stop', 'restart'):
+                for fault in ('', 'delete'):
+                    with self.subTest(action=action, fault=fault):
+                        result = subprocess.run(['busybox', 'ash', str(rc), str(init), action],
+                                                env=dict(os.environ, FAULT=fault, ENABLED='1', IPKG_INSTROOT=directory,
+                                                         METHOD='set', PATH=directory + ':' + os.environ['PATH']),
+                                                capture_output=True, text=True, timeout=10)
+                        self.assertEqual(result.returncode, 7 if fault else 0, result.stderr)
+                        if action == 'stop' or fault:
+                            self.assertEqual(result.stdout, '', 'a failed stop must prevent registration')
+                        else:
+                            self.assertIn('sing-box.main', json.loads(result.stdout)['instances'])
 
     def render_procd(self, body, *, enabled='1'):
         procd = Path(os.environ['OPENWRT_SOURCE']) / 'package/system/procd/files/procd.sh'

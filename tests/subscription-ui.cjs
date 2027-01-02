@@ -32,14 +32,14 @@ async function settleUntil(predicate, message) {
 	assert.fail(`${message}; elapsed=${(performance.now() - started).toFixed(3)}ms`);
 }
 
-async function fixture(translations = {}, realTimers = false) {
+async function fixture(translations = {}) {
 	const h = await pageBoot('node', translations);
 	const calls = [];
 	const notices = [];
 	const beforeReset = [];
 	const mutations = [];
-	const gates = { save: null, apply: null, confirm: null, exec: null };
-	const failures = { save: null, apply: null, confirm: null, exec: null };
+	const gates = { save: null, changes: null, exec: null };
+	const failures = { save: null, changes: null, exec: null };
 	const originalPost = h.mods.request.post;
 	const originalTimeout = h.w.setTimeout;
 	const nativeRemove = h.mods.uci.remove.bind(h.mods.uci);
@@ -47,20 +47,18 @@ async function fixture(translations = {}, realTimers = false) {
 	h.mods.uci.remove = (...args) => { mutations.push([ 'remove', ...args ]); return nativeRemove(...args); };
 	h.mods.uci.set = (...args) => { mutations.push([ 'set', ...args ]); return nativeSet(...args); };
 
+	const stagedChanges = {};
 	h.mods.request.post = async (url, req) => {
 		const [, object, method] = req.params;
-		if (object === 'uci' && (method === 'apply' || method === 'confirm')) {
+		if (object === 'uci' && ['apply', 'confirm', 'commit'].includes(method)) {
 			calls.push(method);
-			if (gates[method])
-				await gates[method].promise;
-			if (failures[method] === 'reject')
-				throw Error(`injected ${method} transport failure`);
-			if (failures[method] === 'status' || failures[method] === 'no-data')
-				return { ok: true, status: 200, json: () => h.w.JSON.parse(JSON.stringify({
-					jsonrpc: '2.0', id: req.id, result: [ failures[method] === 'no-data' ? 5 : 6 ]
-				})) };
+			throw Error('subscription update must never commit settings');
+		}
+		if (object === 'uci' && method === 'changes') {
+			if (gates.changes) calls.push('changes');
+			if (gates.changes) await gates.changes.promise;
 			return { ok: true, status: 200, json: () => h.w.JSON.parse(JSON.stringify({
-				jsonrpc: '2.0', id: req.id, result: [ 0, failures[method] === 'payload' ? 6 : 0 ]
+				jsonrpc: '2.0', id: req.id, result: [0, failures.changes ? {} : { changes: stagedChanges }]
 			})) };
 		}
 		return originalPost(url, req);
@@ -86,8 +84,7 @@ async function fixture(translations = {}, realTimers = false) {
 	};
 	h.mods.ui.changes.setIndicator = n => { if (calls.at(-1) !== 'save' && calls.at(-1) !== 'reset') calls.push(`indicator:${n}`); };
 	h.w.console.error = () => {};
-	if (!realTimers)
-		h.w.setTimeout = (fn, ms, ...args) => ms === 1000 ? originalTimeout(fn, 0, ...args) : originalTimeout(fn, ms, ...args);
+	h.w.setTimeout = (fn, ms, ...args) => ms === 1000 ? originalTimeout(fn, 0, ...args) : originalTimeout(fn, ms, ...args);
 
 	const map = h.map;
 	const nativeSave = map.save;
@@ -120,13 +117,27 @@ async function fixture(translations = {}, realTimers = false) {
 		assert.equal(this, updateOption, 'native Button binds option, not DOM');
 		return pending = nativeClick.apply(this, args);
 	};
-	return { ...h, calls, notices, beforeReset, mutations, gates, failures, map, button, updateOption, removeButton, removeOption,
+	return { ...h, calls, notices, beforeReset, mutations, gates, failures, stagedChanges, map, button, updateOption, removeButton, removeOption,
 		close: () => h.w.close(),
 		update: () => { button(UPDATE)?.click(); return pending; } };
 }
 
 (async () => {
 	let h;
+	h = await fixture();
+	try {
+		h.stagedChanges.network = [['set', 'lan', 'ipaddr', '192.0.2.1']];
+		h.stagedChanges.homeproxy = [['set', 'subscription', 'subscription_url', 'https://example.invalid/new']];
+		await h.update();
+		assert(h.calls.includes('saved'), 'subscription edits remain staged');
+		assert(!h.calls.some(call => ['apply', 'confirm', 'exec'].includes(call)));
+		assert.match(h.root().textContent, /Apply the pending changes in LuCI/);
+		delete h.stagedChanges.homeproxy;
+		await h.update();
+		assert(h.calls.includes('exec'), 'already committed subscriptions may refresh with unrelated staged changes');
+		assert(!h.calls.some(call => ['apply', 'confirm', 'commit'].includes(call)));
+		assert(h.stagedChanges.network.length);
+	} finally { h.close(); }
 	h = await fixture();
 	try {
 		const tabNames = () => [...h.root().querySelectorAll('.cbi-tabmenu > li')].map(el => el.getAttribute('data-tab'));
@@ -184,33 +195,11 @@ async function fixture(translations = {}, realTimers = false) {
 		assert.deepEqual(names(), beforeFresh, 'fresh page render has identical names and order');
 		console.log('PASS native fixed tabs and dynamic sources: rename/add/reorder/remove/repeat/reset/fresh-render retain canonical order');
 	} finally { h.close(); }
-	// Exercise the production 1s delay without acceleration. A held confirm
-	// must still block exec after the real timer, not just in a fast fixture.
-	h = await fixture({}, true);
-	try {
-		h.gates.apply = deferred();
-		h.gates.confirm = deferred();
-		const pending = h.update();
-		await settleUntil(() => h.calls.includes('apply'), 'real timer: apply not reached');
-		const started = performance.now();
-		h.gates.apply.resolve();
-		await new Promise(resolve => setTimeout(resolve, 100));
-		assert(!h.calls.includes('confirm'), 'confirm must wait for the production settling delay');
-		await settleUntil(() => h.calls.includes('confirm'), 'real timer: confirm not reached');
-		const elapsed = performance.now() - started;
-		assert(elapsed >= 990, `production settling delay unexpectedly shortened: ${elapsed}ms`);
-		assert(!h.calls.includes('exec'), 'held confirmation must block updater');
-		h.gates.confirm.resolve();
-		await pending;
-		assert(h.calls.includes('exec'));
-		console.log(`PASS unmodified production timer: confirm after ${elapsed.toFixed(1)}ms; held confirm blocks exec`);
-	} finally { h.close(); }
 	h = await fixture();
 	try {
-		h.failures.apply = 'no-data';
 		await h.update();
-		assert(h.calls.includes('exec'), 'uci/apply code 5 must still update unchanged subscriptions');
-		assert(!h.calls.includes('confirm'), 'no-data apply must not confirm a nonexistent rollback');
+		assert(h.calls.includes('exec'), 'unchanged subscriptions update directly');
+		assert(!h.calls.includes('confirm'), 'update never confirms an apply');
 		assert.equal(h.notices.filter(x => x.level === 'error').length, 0);
 		assert.equal(h.notices.length, 0, 'subscription update must not create system notifications');
 		assert.equal(h.root().querySelector('.hp-subscription-result')?.textContent, 'Subscriptions updated successfully.');
@@ -309,7 +298,7 @@ async function fixture(translations = {}, realTimers = false) {
 			assert(!h.button(UPDATE).disabled);
 		} finally { h.close(); }
 	}
-	for (const stage of [ 'save', 'apply', 'confirm', 'exec' ]) {
+	for (const stage of [ 'save', 'changes', 'exec' ]) {
 		h = await fixture();
 		try {
 			h.gates[stage] = deferred();
@@ -322,10 +311,10 @@ async function fixture(translations = {}, realTimers = false) {
 			busy.click();
 			await h.updateOption.onclick.call(h.updateOption, null, 'subscription');
 			assert.equal(h.calls.filter(x => x === 'save').length, 1);
-			assert(!h.calls.includes('exec') || stage === 'exec', 'import must wait for confirmation');
+			assert(!h.calls.includes('exec') || stage === 'exec', 'import must wait for staging and the pending settings check');
 			h.gates[stage].resolve();
 			await pending;
-			assert.deepEqual(h.calls, [ 'save', 'saved', 'apply', 'confirm', 'indicator:0', 'exec', 'indicator:0', 'reset' ]);
+			assert.deepEqual(h.calls.filter(call => !call.startsWith('indicator:') && call !== 'changes'), [ 'save', 'saved', 'exec', 'reset' ]);
 			assert.equal(h.notices.length, 0);
 			assert.equal(h.root().querySelector('.hp-subscription-result').textContent, 'Subscriptions updated successfully.');
 			assert(!h.w.document.querySelector('#modal_overlay').textContent.includes('The page will reload automatically.'));
@@ -334,7 +323,7 @@ async function fixture(translations = {}, realTimers = false) {
 		} finally { h.close(); }
 	}
 
-	for (const [stage, modes] of Object.entries({ save: ['reject'], apply: ['status', 'payload', 'reject'], confirm: ['status', 'no-data', 'payload', 'reject'], exec: ['status', 'reject'] })) {
+	for (const [stage, modes] of Object.entries({ save: ['reject'], changes: ['reject'], exec: ['status', 'reject'] })) {
 		for (const mode of modes) {
 			h = await fixture();
 			try {
@@ -344,8 +333,8 @@ async function fixture(translations = {}, realTimers = false) {
 				assert(h.root().querySelector('.hp-subscription-result').textContent.startsWith('Unable to '));
 				assert(h.root().querySelector('.hp-subscription-result').getAttribute('style').includes('--error-color'));
 				assert(!h.calls.includes('exec') || stage === 'exec', 'failure must abort import');
-				assert(!h.calls.includes('indicator:0') || stage === 'exec', 'failed apply/confirm must preserve indicator');
-				assert(!h.calls.includes('confirm') || ['confirm', 'exec'].includes(stage));
+				assert(!h.calls.includes('indicator:0'), 'failure must preserve the change indicator');
+				assert(!h.calls.some(call => ['apply', 'confirm', 'commit'].includes(call)));
 				assert(!h.button(UPDATE).disabled, 'failure restores native button');
 				h.failures[stage] = null;
 				await h.update();
@@ -493,21 +482,16 @@ async function fixture(translations = {}, realTimers = false) {
   {
    if (!committed) committed = JSON.parse(JSON.stringify(Object.fromEntries(h.mods.uci.sections('homeproxy').map(s=>[s['.name'],s]))));
    const previous = h.mods.request.post;
-   const statuses=[]; let confirms=0;
    h.mods.request.post = async(url,req)=>{
     const [,obj,method,p] = req.params;
     if(obj!=='uci') return previous(url,req);
-    let value={}, code=0;
-    if(method==='get') value={values:committed};
+    let value={};
+    if(method==='get') value={values:Object.fromEntries(Object.entries(committed).map(([sid, section]) => [sid, {...section, ...deltas[sid]}]))};
     else if(method==='set') { for(const [key,val] of Object.entries(p.values)) if(JSON.stringify(committed[p.section][key])!==JSON.stringify(val)) {deltas[p.section]??={}; deltas[p.section][key]=val;} }
-    else if(method==='apply') {
-     code=Object.keys(deltas).length ? 0 : 5; statuses.push(code);
-     if(code===0) {for(const [sid,v] of Object.entries(deltas))Object.assign(committed[sid],v);deltas={};}
-    }
-    else if(method==='confirm') {confirms++; assert.equal(statuses.at(-1),0);}
-    else if(method==='changes') value={changes:{}};
+    else if(method==='changes') value={changes:Object.keys(deltas).length ?
+     {homeproxy:Object.entries(deltas).flatMap(([sid, values]) => Object.entries(values).map(([key, val]) => ['set', sid, key, val]))} : {}};
     else return previous(url,req);
-    return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:code?[code]:[0,method==='apply'||method==='confirm'?0:value]}))};
+    return {ok:true,status:200,json:()=>h.w.JSON.parse(JSON.stringify({jsonrpc:'2.0',id:req.id,result:[0,value]}))};
    };
 
    if(stage==='edited-url') {
@@ -519,17 +503,24 @@ async function fixture(translations = {}, realTimers = false) {
     assert.deepEqual(Array.from(option.formvalue('subscription')),['https://example.invalid/changed']);
    }
    h.mods.fs.exec=async (path,args)=>{assert.equal(path,'/etc/homeproxy/scripts/update_subscriptions.sh');if(args?.[0]==='--status')return statusTask(args);updates.push(JSON.parse(JSON.stringify(committed.subscription)));return startedTask;};
+   const beforeUpdates = updates.length;
    await h.update();
    assert.equal(h.notices.filter(n=>n.level==='error').length,0);
-   assert.equal(updates.length,['initial-default-save','unchanged-repeat','edited-url','unchanged-after-edit'].indexOf(stage)+1);
-   const expected=stage.startsWith('unchanged')?5:0;
-   assert.deepEqual(statuses,[expected]); assert.equal(confirms,expected===0?1:0);
-   assert.deepEqual(updates.at(-1).subscription_url,[stage==='edited-url'||stage==='unchanged-after-edit'?'https://example.invalid/changed':'https://example.invalid/sub#示例订阅']);
-   console.log(`PASS ${stage}: apply=${expected}, confirm=${confirms}, updater sees saved URL`);
+   if (Object.keys(deltas).length) {
+    assert.equal(updates.length, beforeUpdates);
+    assert.match(h.root().textContent, /Apply the pending changes in LuCI/);
+    // Emulate the user applying explicitly through the standard LuCI footer.
+    for (const [sid, values] of Object.entries(deltas)) Object.assign(committed[sid], values);
+    deltas = {};
+   } else {
+    assert.equal(updates.length, beforeUpdates + 1);
+    assert.deepEqual(updates.at(-1).subscription_url,[stage==='unchanged-after-edit'?'https://example.invalid/changed':'https://example.invalid/sub#示例订阅']);
+   }
+   assert(!h.calls.some(call => ['apply', 'confirm', 'commit'].includes(call)));
   }
  }
  } finally {h.close();}
-	console.log('PASS native LuCI Button/Map/UI/RPC: held save→apply→confirm→exec; status/payload/reject failures and retry; inline results across reset; refreshed UCI nodes/tabs; refresh failure; no navigation; cancellation and single-flight');
+	console.log('PASS native subscription update uses committed URLs, preserves pending changes and supports retry');
 })().catch(err => {
 	console.error(err);
 	process.exitCode = 1;
