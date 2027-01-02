@@ -89,6 +89,7 @@ const watchdog = setTimeout(() => { console.error('subscription group UI stalled
   } finally { h.w.close(); }
   const n = await pageBoot('node');
   try {
+    assert.equal(n.root().querySelector('h2 + .cbi-map-descr')?.textContent, 'Manage nodes and subscriptions.');
     const scalar = 'https://example.invalid/sub#Scalar 中文🚀';
     n.mods.uci.set('homeproxy', 'subscription', 'subscription_url', scalar);
     n.root().remove();

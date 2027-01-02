@@ -6,6 +6,8 @@ async function until(check) { const end=performance.now()+3000; while(!check()) 
 (async()=>{
  const h=await boot();
  try {
+  assert.equal(h.root().querySelector('h2')?.textContent, 'Service Status');
+  assert.equal(h.root().querySelector('h2 + .cbi-map-descr')?.textContent, 'Test connections, update resources and view logs.');
   await h.settle({results:[]});
   h.button('Test all').click();await tick();
   assert.equal(h.pending.length,1);

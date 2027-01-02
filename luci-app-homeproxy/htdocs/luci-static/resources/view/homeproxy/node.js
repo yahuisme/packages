@@ -1520,7 +1520,8 @@ return view.extend({
 			return groups;
 		}
 
-		m = new form.Map('homeproxy', _('Edit Nodes'));
+		m = new form.Map('homeproxy', _('Edit Nodes'),
+			_('Manage nodes and subscriptions.'));
 		const renderMap = m.renderContents;
 		m.renderContents = function() {
 			return renderMap.call(this).then(el => {

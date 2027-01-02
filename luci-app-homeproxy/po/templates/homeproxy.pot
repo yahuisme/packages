@@ -632,7 +632,7 @@ msgstr ""
 msgid "Early data is sent in path instead of header by default."
 msgstr ""
 
-#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:1611
+#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:1523
 msgid "Edit Nodes"
 msgstr ""
 
@@ -1277,6 +1277,10 @@ msgstr ""
 msgid "Main node"
 msgstr ""
 
+#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:1524
+msgid "Manage nodes and subscriptions."
+msgstr ""
+
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:1634
 msgid "Manual nodes"
 msgstr ""
@@ -1815,6 +1819,7 @@ msgid ""
 msgstr ""
 
 #: luci-app-homeproxy/root/usr/share/luci/menu.d/luci-app-homeproxy.json:38
+#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/status.js:407
 msgid "Service Status"
 msgstr ""
 
@@ -2034,6 +2039,10 @@ msgstr ""
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:584
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/node.js:759
 msgid "Test"
+msgstr ""
+
+#: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/status.js:408
+msgid "Test connections, update resources and view logs."
 msgstr ""
 
 #: luci-app-homeproxy/htdocs/luci-static/resources/view/homeproxy/status.js:166

@@ -100,10 +100,6 @@ return view.extend({
 		#em-root .cbi-section-descr,#em-root .cbi-value-description{margin:0;line-height:1.6;color:var(--muted);text-wrap:pretty}
 		#em-root .em-pair{display:grid;gap:16px 24px;grid-template-columns:minmax(0,1fr)}
 		#em-root .em-pair:not(:has(> :not([hidden]))){display:none}
-		#em-root>h2{margin-bottom:6px}
-		#em-root>p.cbi-section-descr{margin:0 0 20px}
-		[data-darkmode] #em-root>h2,[data-darkmode] #em-root>p.cbi-section-descr{padding-inline:20px}
-		@media(max-width:640px){[data-darkmode] #em-root>h2,[data-darkmode] #em-root>p.cbi-section-descr{padding-inline:16px}}
 		[data-darkmode] #em-root .em-links input:not(:checked):before{border-color:var(--muted)}
 		#em-root .em-pane{display:grid;gap:16px;grid-template-columns:minmax(0,1fr);padding-block:24px;border-bottom:1px solid var(--edge)}
 		#em-root .em-pane:first-child{padding-top:8px}
@@ -267,7 +263,7 @@ return view.extend({
 		@container(max-width:350px){#em-root #em-overview{grid-template-columns:1fr}#em-root #em-policy label{flex-direction:column}}
 		@media(max-width:640px){.em-dialog-actions button{min-height:44px}}`)));
 		root.appendChild(E('h2', {}, _('EasyMesh')));
-		root.appendChild(hint(_('Connect routers over Ethernet or Wi-Fi to create a Mesh network and extend Wi-Fi coverage.')));
+		root.appendChild(E('div', { 'class': 'cbi-map-descr' }, _('Connect routers over Ethernet or Wi-Fi to create a Mesh network and extend Wi-Fi coverage.')));
 		root.appendChild(notice);
 		root.appendChild(content);
 		function writable() { return root.isConnected && L.hasViewPermission() && !stale; }

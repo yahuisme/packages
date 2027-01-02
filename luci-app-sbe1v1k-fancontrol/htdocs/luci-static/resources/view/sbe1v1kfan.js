@@ -243,7 +243,9 @@ return view.extend({
 			return true;
 		};
 		return map.render().then(node => E('div', {}, [
-			E('h2', {}, _('SBE1V1K Fan Control')), ...dashboard(fan, sensors, configure), node
+			E('h2', {}, _('SBE1V1K Fan Control')),
+			E('div', { 'class': 'cbi-map-descr' }, _('Monitor fan speed and temperature and switch fan control modes.')),
+			...dashboard(fan, sensors, configure), node
 		]));
 	}
 });

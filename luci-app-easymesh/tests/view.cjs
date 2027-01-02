@@ -313,7 +313,7 @@ async function boot(readonly, fail = false, nativePoll = false) {
   const same = await boot(false), find = s => same.doc.querySelector(s);
   same.status.radios.forEach((r, i) => { r.reusable = true; r.aps = [{id:'home'+i, ssid:'<ZHU>'}]; });
   await same.poll();
-  assert.match(find('#em-root h2 + p')?.textContent || '', /Mesh network.*Wi-Fi coverage/);
+  assert.match(find('#em-root h2 + .cbi-map-descr')?.textContent || '', /Mesh network.*Wi-Fi coverage/);
   assert.equal(find('#em-summary').textContent.split('<ZHU>').length, 2);
   assert.match(find('#em-summary').textContent, /5 GHz.*2\.4 GHz/);
   assert.ok(!find('#em-summary zhu'));
@@ -342,7 +342,7 @@ async function boot(readonly, fail = false, nativePoll = false) {
   assert.equal(get('#em-mode').value, 'reuse');
   assert.ok(get('#em-policy').closest('[hidden]'));
   assert.match(get('.em-support').textContent, /additional router/i);
-  assert.match(get('#em-root h2 + p').textContent, /Ethernet or Wi-Fi/);
+  assert.match(get('#em-root h2 + .cbi-map-descr').textContent, /Ethernet or Wi-Fi/);
   assert.doesNotMatch(get('#em-summary').textContent, /password/i);
   assert.ok(get('#em-summary').textContent.includes('Main') && get('#em-summary').textContent.includes('Devices'));
   assert.ok(!get('#em-advanced').open);

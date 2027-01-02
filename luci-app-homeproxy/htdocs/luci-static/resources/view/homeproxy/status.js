@@ -404,7 +404,8 @@ return view.extend({
 	render() {
 		let m, s, o;
 
-		m = new form.Map('homeproxy');
+		m = new form.Map('homeproxy', _('Service Status'),
+			_('Test connections, update resources and view logs.'));
 
 		s = m.section(form.NamedSection, 'config', 'homeproxy');
 		s.anonymous = true;

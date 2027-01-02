@@ -119,6 +119,7 @@ async function exercise(writable, available, offline = false) {
 		const profiles = '静音降低中低温档的 PWM，增强最低 128，全速 255。均保留高温保护。';
 		assert.equal(help(), available ? profiles : '缺少配套驱动，仅支持系统自动。');
 		assert.equal(view.querySelector('h2').textContent, 'SBE1V1K 风扇控制');
+		assert.equal(view.querySelector('h2 + .cbi-map-descr')?.textContent, '监测风扇转速和温度，切换风扇控制模式');
 		frame(); await new Promise(setImmediate); assert.equal(tempReads,1); assert.equal(reads,1,'reuse a fresh status across the synchronous first poll');
 		const values = () => Array.from(view.querySelectorAll('strong'), e => e.textContent);
 		assert.deepEqual(values(), ['1/4','1230 RPM','36 / 255','系统自动']);

@@ -76,6 +76,9 @@ msgstr ""
 msgid "Read failed"
 msgstr ""
 
+msgid "Monitor fan speed and temperature and switch fan control modes."
+msgstr ""
+
 msgid "SBE1V1K Fan Control"
 msgstr ""
 

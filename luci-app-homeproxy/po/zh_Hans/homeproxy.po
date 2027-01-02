@@ -814,6 +814,9 @@ msgstr "MTU"
 msgid "Main node"
 msgstr "主节点"
 
+msgid "Manage nodes and subscriptions."
+msgstr "管理节点和订阅。"
+
 msgid "Manual nodes"
 msgstr "手动节点"
 
@@ -1303,6 +1306,9 @@ msgstr "腾讯 公共DNS (DoH)"
 
 msgid "Test"
 msgstr "测试"
+
+msgid "Test connections, update resources and view logs."
+msgstr "检测连接，更新资源，查看日志。"
 
 msgid "Test all"
 msgstr "全部测试"
