@@ -245,7 +245,7 @@ index dd53397..8d4878b 100644
       * @brief Start WPS PBC procedure on a given VAP 
       *
 diff --git a/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.cpp b/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.cpp
-index 02bc754..4ac9039 100644
+index 02bc754..21546db 100644
 --- a/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.cpp
 +++ b/common/beerocks/bwl/nl80211/ap_wlan_hal_nl80211.cpp
 @@ -13,8 +13,10 @@
@@ -674,11 +674,11 @@ index 02bc754..4ac9039 100644
 +            m_queried_first   = true;
 +            m_prev_client_mac = sta_mac;
 +
-+            if (!m_handled_clients.insert(sta_mac).second) {
-+                continue; // seen earlier in this sweep
-+            }
 +            if (!associated) {
 +                continue; // authenticated but not associated
++            }
++            if (!m_handled_clients.insert(sta_mac).second) {
++                continue; // seen earlier in this sweep
 +            }
 +
 +            auto known = m_connected_clients.find(sta_mac);
@@ -907,7 +907,7 @@ index 9de06d3..9d72be9 100644
   * Base class for the wav abstraction layer.
   * Read more about virtual inheritance: https://en.wikipedia.org/wiki/Virtual_inheritance
 diff --git a/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.cpp b/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.cpp
-index f945c6e..53c1b4f 100644
+index f945c6e..8dde4e9 100644
 --- a/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.cpp
 +++ b/common/beerocks/bwl/nl80211/mon_wlan_hal_nl80211.cpp
 @@ -26,6 +26,7 @@ extern "C" {
@@ -1009,11 +1009,11 @@ index f945c6e..53c1b4f 100644
 -    // currently returning true even though not implemented in order not to break
 -    // the flow if this HAL is used by any flow, since the API return value is checked by
 -    // a common flow in the monitor.
-+            if (!m_handled_clients.insert(m_prev_client_mac).second) {
-+                continue; // seen earlier in this sweep
-+            }
 +            if (text.find("connected_time=") == std::string::npos) {
 +                continue; // authenticated but not associated
++            }
++            if (!m_handled_clients.insert(m_prev_client_mac).second) {
++                continue; // seen earlier in this sweep
 +            }
 +
 +            auto msg_buff =
@@ -1165,10 +1165,10 @@ index 0000000..3be8676
 +#endif /* BWL_WPA_CTRL_COMPAT_H_ */
 diff --git a/common/beerocks/bwl/nl80211/wpa_ctrl_compat/wpa_ctrl_compat.c b/common/beerocks/bwl/nl80211/wpa_ctrl_compat/wpa_ctrl_compat.c
 new file mode 100644
-index 0000000..711302c
+index 0000000..ae0963c
 --- /dev/null
 +++ b/common/beerocks/bwl/nl80211/wpa_ctrl_compat/wpa_ctrl_compat.c
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,281 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent
 + *
 + * SPDX-FileCopyrightText: 2026 the prplMesh contributors (see AUTHORS.md)
@@ -1182,6 +1182,7 @@ index 0000000..711302c
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <grp.h>
++#include <poll.h>
 +#include <pwd.h>
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -1192,6 +1193,7 @@ index 0000000..711302c
 +#include <sys/time.h>
 +#include <sys/types.h>
 +#include <sys/un.h>
++#include <time.h>
 +#include <unistd.h>
 +
 +/* Directory for the local (client) end of the connection. The daemon only
@@ -1339,37 +1341,44 @@ index 0000000..711302c
 +int wpa_ctrl_request(struct wpa_ctrl *ctrl, const char *cmd, size_t cmd_len, char *reply,
 +                     size_t *reply_len, void (*msg_cb)(char *msg, size_t len))
 +{
-+    struct timeval tv;
-+    fd_set rfds;
++    struct timespec deadline, now;
 +    ssize_t res;
 +
 +    if (!ctrl || !cmd || !reply || !reply_len || !*reply_len) {
 +        return -1;
 +    }
 +
-+    if (send(ctrl->s, cmd, cmd_len, 0) < 0) {
++    if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0 ||
++        send(ctrl->s, cmd, cmd_len, MSG_DONTWAIT) < 0) {
 +        return -1;
 +    }
++    deadline.tv_sec += WPA_CTRL_REPLY_TIMEOUT_SEC;
 +
++    /* Events and interrupted waits share the original request deadline. */
++    struct pollfd pfd = {ctrl->s, POLLIN, 0};
 +    for (;;) {
-+        tv.tv_sec  = WPA_CTRL_REPLY_TIMEOUT_SEC;
-+        tv.tv_usec = 0;
-+        FD_ZERO(&rfds);
-+        FD_SET(ctrl->s, &rfds);
-+        int sres = select(ctrl->s + 1, &rfds, NULL, NULL, &tv);
-+        if (sres < 0) {
++        if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) {
++            return -1;
++        }
++        long ms = (deadline.tv_sec - now.tv_sec) * 1000 +
++                  (deadline.tv_nsec - now.tv_nsec) / 1000000;
++        if (ms <= 0) {
++            return -2;
++        }
++        int ready = poll(&pfd, 1, ms);
++        if (ready < 0) {
 +            if (errno == EINTR) {
 +                continue;
 +            }
 +            return -1;
 +        }
-+        if (!FD_ISSET(ctrl->s, &rfds)) {
++        if (!ready) {
 +            return -2;
 +        }
 +
-+        res = recv(ctrl->s, reply, *reply_len, 0);
++        res = recv(ctrl->s, reply, *reply_len, MSG_DONTWAIT);
 +        if (res < 0) {
-+            if (errno == EINTR) {
++            if (errno == EINTR || errno == EAGAIN) {
 +                continue;
 +            }
 +            return -1;

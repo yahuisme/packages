@@ -33,7 +33,7 @@ async function boot(readonly, fail = false, nativePoll = false) {
     m.poll.add = fn => { callback = fn; };
     m.poll.remove = fn => { if (callback === fn) callback = null; };
   }
-  const native = { changes:{}, applied:[], writes:[], refuse:false };
+  const native = { changes:{}, applied:[], writes:[], refuse:false, offline:fail };
   m.uci = { callSet: async (pkg, section, values) => {
     if (native.refuse) throw Error('denied');
     native.writes.push([pkg,section,values]);
@@ -49,19 +49,24 @@ async function boot(readonly, fail = false, nativePoll = false) {
       const values = Object.fromEntries((native.changes[args[0]] || []).map(c => [c[2],c[3]]));
       if (args[0]==='network' && (native.list || native.cidr)) {
         const address = values.ipaddr || '192.168.1.1/24';
-        return {values:{device:'br-lan',proto:'static',ipaddr:native.list?[address]:address}};
+        return {values:{'.type':'interface',device:'br-lan',proto:'static',ipaddr:native.list?[address]:address}};
       }
       if (native.partial) delete values.ra;
-      return {values:{...args[0]==='network'?{device:'br-lan',proto:'static',ipaddr:'192.168.1.1',netmask:'255.255.255.0'}:{interface:'lan'},...values}};
+      if (native.wrongType) values['.type']='device';
+      return {values:{...args[0]==='network'?{'.type':'interface',device:'br-lan',proto:'static',ipaddr:'192.168.1.1',netmask:'255.255.255.0'}:{'.type':'dhcp',interface:'lan'},...values}};
     }
     if (spec.object==='uci' && spec.method==='changes') return {changes:native.changes};
     calls.push(spec.method);
     if (spec.method === 'topology') return {ok:true, nodes:native.nodes};
     requests.push(Object.fromEntries((spec.params || []).map((k,i) => [k,args[i]])));
-    if (fail || native.offline) throw Error('offline');
+    if (native.offline) throw Error('offline');
+    if (spec.method === 'status') {
+      const snapshot = w.JSON.parse(JSON.stringify(status));
+      if (native.holdStatus) await native.holdStatus;
+      return snapshot;
+    }
     if (spec.method === 'preview' && native.wait) await native.wait;
     if (spec.method === 'apply' && native.rejectApply) return {ok:false,error:'changed'};
-    if (spec.method === 'status') return w.JSON.parse(JSON.stringify(status));
     if (spec.method === 'preview') {
       const selected = args.slice(3,5).filter(Boolean).map(id => status.radios.find(r => r.id === id));
       return {ok:true, revision:'reviewed', plan: {role:args[0], selected, ssid:'Home', policy:args[1],port:args[2], networks:selected.map((r,i)=>i?'Home-24':'Home')}};
@@ -100,6 +105,11 @@ async function boot(readonly, fail = false, nativePoll = false) {
   try {
     assert.deepEqual(retry.calls, ['status', 'status'], 'retry a failed load at mount');
     assert.ok(retry.doc.querySelector('#em-retry'));
+    retry.native.offline = false;
+    for (let i = 0; i < 5; i++) retry.w.mods.poll.step();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(retry.doc.querySelector('#em-preview'));
+    assert.equal(retry.doc.querySelector('#em-retry'), null);
   } finally { retry.j.window.close(); }
   for (const readonly of [true, false]) {
     const h = await boot(readonly), q = s => h.doc.querySelector(s);
@@ -274,7 +284,10 @@ async function boot(readonly, fail = false, nativePoll = false) {
   assert.equal(get('#em-second').value, 'radio1');
   assert.ok(get('#em-key').closest('[hidden]'));
   assert.ok(get('#em-preview').disabled);
-  get('#em-take').click(); get('#em-preview').click();
+  const firstBand = get('#em-summary .em-band');
+  get('#em-take').click();
+  assert.equal(get('#em-summary .em-band'), firstBand, 'consent does not rebuild the network summary');
+  get('#em-preview').click();
   await new Promise(resolve => setImmediate(resolve));
   const req = local.requests.at(-1);
   assert.ok(req.reuse && req.take && !req.key && !req.ssid && !req.key2);
@@ -391,7 +404,7 @@ async function boot(readonly, fail = false, nativePoll = false) {
     assert.ok(q('apply'));
     h.j.window.close();
   }
-  for (const scenario of ['ok','invalid','cancel','busy','race','denied','stale','active','partial','noaccess','list','cidr','readonly']) {
+  for (const scenario of ['ok','invalid','cancel','busy','race','denied','stale','active','partial','wrongType','noaccess','list','cidr','readonly']) {
     const h = await boot(scenario==='readonly'), q = s => h.doc.querySelector(s);
     const flush = () => new Promise(resolve => setImmediate(resolve));
     Object.assign(h.status,{dhcp:true,prepare:'192.168.1.1'});
@@ -421,6 +434,7 @@ async function boot(readonly, fail = false, nativePoll = false) {
     if (scenario==='race') h.native.race=true;
     if (scenario==='partial') h.native.partial=true;
     if (scenario==='noaccess') h.native.noaccess=true;
+    if (scenario==='wrongType') h.native.wrongType=true;
     if (scenario==='denied') h.native.refuse=true;
     if (scenario==='stale') h.status.prepare='192.168.1.8';
     if (scenario==='active') h.status.active=true;
@@ -496,6 +510,23 @@ async function boot(readonly, fail = false, nativePoll = false) {
     }
     h.j.window.close();
   }
+  // Completing an older status read must not delay the trial dashboard.
+  const delayed = await boot(false);
+  try {
+    const get = id => delayed.doc.querySelector('#em-'+id);
+    const flush = () => new Promise(resolve=>setImmediate(resolve));
+    get('ssid').value='Home'; get('key').value='first-pass';
+    get('key').dispatchEvent(new delayed.w.Event('input',{bubbles:true}));
+    let finish;
+    delayed.native.holdStatus = new Promise(resolve=>{finish=resolve;});
+    const older = delayed.poll();
+    get('preview').click(); await flush();
+    get('apply').click(); await flush();
+    assert.deepEqual(delayed.calls, ['status','status','preview','apply']);
+    finish(); await older; await flush();
+    assert.ok(get('trial'), 'fetch fresh status after an overlapping apply');
+    assert.equal(delayed.calls.filter(m=>m==='status').length,3);
+  } finally { delayed.j.window.close(); }
   const wizard = await boot(false), el = id => wizard.doc.querySelector('#em-'+id);
   assert.ok(el('preview').disabled);
   assert.ok(el('next').hidden);
@@ -541,6 +572,18 @@ async function boot(readonly, fail = false, nativePoll = false) {
   radioField('band-2g').click();
   assert.equal(radioField('second').closest('[hidden]'),null);
   assert.equal(multi.doc.querySelectorAll('#em-bands input').length,2);
+  // Reusing the same UCI id on another band must not move a draft there.
+  radioField('mode').value='split';
+  radioField('mode').dispatchEvent(new multi.w.Event('change',{bubbles:true}));
+  radioField('ssid').value='Five'; radioField('key').value='first-pass';
+  radioField('ssid2').value='Two'; radioField('key2').value='second-pass';
+  radioField('take').click();
+  multi.status.radios[0].band='2g';
+  await multi.poll();
+  assert.equal(radioField('radio').value, 'radio1');
+  assert.equal(radioField('ssid').value, 'Two');
+  assert.equal(radioField('key').value, 'second-pass');
+  assert.ok(!radioField('take').checked);
   multi.j.window.close();
   const offline = await boot(false), control = id => offline.doc.querySelector('#em-'+id);
   try {

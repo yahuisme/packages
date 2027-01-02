@@ -122,6 +122,7 @@ return view.extend({
 		#em-root .em-links label:focus-within{outline:2px solid var(--focus-ring,var(--accent));outline-offset:2px;z-index:2}
 		#em-root .em-option label{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-height:44px;cursor:pointer;margin:0;line-height:1.4;font-weight:500}
 		#em-root .em-option input[type=checkbox]{margin:0;flex:none;width:16px;height:16px;accent-color:var(--accent)}
+		[data-darkmode] #em-root .em-option input:not(:checked)::before{border-color:var(--muted)}
 		#em-root .em-option p{padding-inline-start:24px}
 		#em-root .em-footer,#em-root .em-actions,.em-dialog-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;justify-content:flex-end}
 		#em-root .em-footer{border-top:1px solid var(--edge);margin-top:16px;padding-top:8px;justify-content:space-between}
@@ -148,7 +149,7 @@ return view.extend({
 		#em-root #em-role strong,#em-root #em-role small{display:block;line-height:1.5}
 		#em-root #em-role small,#em-root #em-key-help,#em-root .em-current{color:var(--muted);font-size:inherit;font-weight:400;line-height:1.5}
 		[data-darkmode=true] #em-root{--muted:#b6c1ce}
-		#em-root #em-role label:has(:checked) strong{color:var(--accent)}
+		#em-root #em-role label:has(:checked) strong{color:color-mix(in srgb,var(--accent) 75%,currentColor)}
 		#em-root .em-error{display:block;color:var(--danger,#b52b29);line-height:1.5;margin-top:4px}
 		#em-root input[aria-invalid=true]{border-color:var(--danger,#b52b29)}
 		#em-root .em-pane .alert-message{margin:0}
@@ -240,7 +241,11 @@ return view.extend({
 			var stamp = serial;
 			return status().then(function(v) {
 				if (root.isConnected && stamp === serial && !busy && !modal) draw(v);
-			}).finally(function() { refreshing = false; });
+			}).finally(function() {
+				refreshing = false;
+				// An action may have finished while its follow-up read was still blocked.
+				if (stamp !== serial) return refresh();
+			});
 		}
 		function perform(method, args, success) {
 			if (busy || !writable()) return;
@@ -278,7 +283,8 @@ return view.extend({
 					if (!now.dhcp || now.prepare !== original) return message(errors.conflict);
 					var current = await Promise.all([ readSection('network', 'lan'), readSection('dhcp', 'lan') ]);
 					var lan = current[0].values, pool = current[1].values;
-					if (!lan || lan.device !== 'br-lan' || lan.proto !== 'static' || !pool || pool.interface !== 'lan')
+					if (lan?.['.type'] !== 'interface' || lan.device !== 'br-lan' || lan.proto !== 'static' ||
+					    pool?.['.type'] !== 'dhcp' || pool.interface !== 'lan')
 						return message(errors.conflict);
 					var list = Array.isArray(lan.ipaddr), suffix = lan.netmask ? '' : '/24';
 					if (lan.netmask && lan.netmask !== '255.255.255.0' || list && lan.ipaddr.length !== 1 ||
@@ -437,7 +443,10 @@ return view.extend({
 				// Keep split credentials with their radio, even if the primary disappears.
 				var mainId = draft.querySelector('#em-radio').value;
 				var extraId = draft.querySelector('#em-second').value;
-				var remaining = [ mainId, extraId ].filter(id => choices.some(r => r.id === id));
+				var remaining = [ mainId, extraId ].filter(function(id) {
+					var old = model.radios.find(r => r.id === id);
+					return old && choices.some(r => r.id === id && r.band === old.band);
+				});
 				radio.value = remaining[0] || primary.id;
 				second.value = remaining[1] || '';
 				function restore(entry, suffix) {
@@ -559,7 +568,7 @@ return view.extend({
 							E('small', { 'class': 'em-current' }, text(currentName(r))) ]));
 					if (reuse) summary.appendChild(hint(agent ? _('Check that the name and password for each band match the main router’s settings.') : _('No need to re-enter passwords.')));
 				}
-				if (!event || event.target !== take) take.checked = false;
+				take.checked = false;
 				enable = radios.some(function(r) { return r.disabled; });
 				replace.firstChild.lastChild.textContent = enable ? _('Enable the selected radios and let EasyMesh manage their Wi-Fi settings (required)') : _('Allow EasyMesh to manage these networks (required)');
 				advice.hidden = replace.hidden || reuse;
@@ -568,10 +577,10 @@ return view.extend({
 					_('Both bands will use the name and password of “%s”.').format(main.aps[0].ssid) : _('The new names and passwords will replace the current ones on the selected bands.');
 				issue = info.blocked ? 'conflict' : !info.bridge ? 'bridge' : agent && info.dhcp ? 'dhcp' :
 					follow && main.restricted ? 'restricted' : backup && !info.stp ? 'stp' : wired && !port.value ? 'port' : '';
-				if (event && !stale) notice.replaceChildren();
-				validate();
+				validate(event);
 			}
 			function validate(event) {
+				if (event && !stale && notice.firstChild) notice.replaceChildren();
 				var reason = errors[issue], incomplete = false, nameInvalid = false, keyInvalid = false;
 				for (var entry of [ first, extra ]) {
 					if (entry.box.hidden) continue;
@@ -622,7 +631,8 @@ return view.extend({
 						});
 				});
 			});
-			[ controller, agentRole, ...links, radio, second, port, mode, take, roaming ].forEach(function(el) { el.addEventListener('change', update); });
+			take.addEventListener('change', validate);
+			[ controller, agentRole, ...links, radio, second, port, mode, roaming ].forEach(function(el) { el.addEventListener('change', update); });
 			var portSummary = rows([ [ _('Uplink port'), info.ports[0] ] ]);
 			var protection = E('div', { 'class': 'em-stack' }, [
 				hint(_('Enable loop protection for wireless backup. Keep your computer connected by cable.')),
@@ -827,8 +837,8 @@ return view.extend({
 			var devices = info.active && model?.active && info.plan?.role === 'controller' &&
 				model.plan?.role === 'controller' && info.transaction === model.transaction &&
 				content.querySelector('#em-network-devices');
-			model = info;
 			var parts = info.plan ? dashboard(info, allowed, devices) : allowed ? setup(info) : [];
+			model = info;
 			if (!allowed) parts.unshift(hint(_('Read-only access. Contact an administrator to change settings.')));
 			if (devices) {
 				// Leave the existing list attached so keyboard focus stays in it.

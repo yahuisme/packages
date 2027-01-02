@@ -13,7 +13,7 @@
 
 ## 运行边界
 
-[服务脚本](files/prplmesh.init) 通过 procd 按角色启动进程，等待所需的 hostapd 和 wpa_supplicant 控制套接字。`wlan0` 是主射频上的 AP，`wlan1` 为可选 AP，`wlan0-sta` 仅用于无线回程。无线 STA 不预先加入 LAN，交由 Agent 处理。配置生成、确认与恢复由 [本地 RPC](../luci-app-easymesh/root/usr/libexec/rpcd/luci.easymesh) 负责。
+[服务脚本](files/prplmesh.init) 通过 procd 按角色启动进程。Agent 启动前等待所选 AP 的 hostapd 控制套接字。配置了无线回程时，还需等待 `wlan0-sta` 接口创建。仅无线模式须等 wpa_supplicant 控制套接字就绪；有线优先模式可先使用有线连接。`wlan0` 是主射频上的 AP，`wlan1` 为可选 AP。无线 STA 不预先加入 LAN，交由 Agent 处理。配置生成、确认与恢复由 [本地 RPC](../luci-app-easymesh/root/usr/libexec/rpcd/luci.easymesh) 负责。
 
 双频同名同密码时共用一个 `bss_profile`。不同名时按频段生成两份配置，关闭跨频段引导。全局回程凭据和 `wlan0-sta` 对应主频段，各接入点使用所属频段的名称和密码。沿用本机 Wi-Fi 时由 RPC 读取密码，页面只接收频段、名称和可用状态等信息。准备子路由使用 LuCI 原生网络应用流程，独立于 EasyMesh 的无线恢复记录。
 

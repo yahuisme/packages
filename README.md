@@ -11,8 +11,8 @@
 | `luci-app-airoha-fancontrol` | `20270102-r1` | Airoha 温控与风扇调速 |
 | `luci-app-sbe1v1k-fancontrol` | `20270102-r1` | SBE1V1K 风扇控制与温度监测 |
 | `luci-app-wifi7` | `20270102-r1` | WiFi 7 射频、MLO 与客户端管理 |
-| `luci-app-easymesh` | `20270102-r6` | [EasyMesh 双频组网、连接检查与恢复](luci-app-easymesh/README.md) |
-| `prplmesh-easymesh` | `6.3.0-r5` | [prplMesh 控制器、代理和 IEEE 1905.1 传输服务](prplmesh-easymesh/README.md) |
+| `luci-app-easymesh` | `20270102-r7` | [EasyMesh 双频组网、连接检查与恢复](luci-app-easymesh/README.md) |
+| `prplmesh-easymesh` | `6.3.0-r6` | [prplMesh 控制器、代理和 IEEE 1905.1 传输服务](prplmesh-easymesh/README.md) |
 | `luci-app-homeproxy` | `20270102-r4` | 基于 sing-box 的代理管理 |
 | `sing-box-tiny` | `1.14.13-r2` | 跟随 SagerNet 官方稳定版 |
 

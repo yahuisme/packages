@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Execute the shipped RPC with real libuci and private configuration files."""
+from contextlib import chdir
 import fcntl
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -322,6 +324,21 @@ config wifi-iface visitor
                 self.assertEqual(self.rpc('preview', **self.args).get('error'), 'conflict')
             diff.unlink()
 
+    def test_status_scans_sessions_once(self):
+        session = self.root / 'var/run/rpcd/uci-user'
+        session.mkdir(parents=True)
+        (session / 'network').touch()
+        code = self.program.read_text().replace('function clean() {', """function clean() {
+    let scans = 0;
+    function glob(path) {
+        if (++scans > 1) die('repeated session scan');
+        return fs.glob(path);
+    }""")
+        self.program.write_text(code.replace('fs.glob(run +', 'glob(run +'))
+        self.assertFalse(self.rpc('status')['blocked'])
+        (session / 'dhcp').mkdir()
+        self.assertEqual(self.rpc('status')['issue'], 'conflict')
+
     def test_rpcd_committed_delta(self):
         session = self.root / 'var/run/rpcd/uci-admin'
         session.mkdir(parents=True)
@@ -371,7 +388,9 @@ if (ARGV[2] == 'commit' && !c.commit('dhcp')) exit(2);"""
         dhcp.write_text(pool)
         self.assertEqual(self.rpc('status').get('prepare'), '192.168.1.1')
         self.assertEqual(self.rpc('preview', **self.args)['error'], 'dhcp')
-        for bad in [net.replace('static','dhcp'),net.replace('255.255.255.0','255.255.0.0'),
+        bridge = 'config device\n option name br-lan\n option type bridge\n'
+        for bad in [net + bridge * 2, net.replace('interface lan', 'device lan'),
+                    net.replace('static','dhcp'),net.replace('255.255.255.0','255.255.0.0'),
                     net.replace('192.168.1.1','203.0.113.1'), net+' option gateway 192.168.1.9\n',
                     net+'config bridge-vlan\n option device br-lan\n']:
             lan.write_text(bad)
@@ -601,6 +620,16 @@ if (ARGV[2] == 'commit' && !c.commit('dhcp')) exit(2);"""
         (self.root / 'etc/config/dhcp').write_text('config dhcp lan\n option interface lan\n option ignore 1\n option ra relay\n')
         self.assertEqual(self.rpc('preview', **self.args).get('error'), 'dhcp')
 
+    def test_reserved_port_lists(self):
+        net = self.root / 'etc/config/network'
+        base = net.read_text() + 'config interface other\n'
+        for field in ['device', 'ifname']:
+            net.write_text(base + f' list {field} eth2\n list {field} lan1.10\n')
+            self.assertNotIn('lan1', self.rpc('status')['ports'], field)
+            self.assertEqual(self.rpc('preview', **self.args).get('error'), 'port')
+        net.write_text(base + ' list ifname eth2\n')
+        self.assertTrue(self.rpc('preview', **self.args)['ok'])
+
     def test_changed_prerequisites(self):
         self.assertTrue(self.rpc('apply', **self.args)['ok'])
         (self.root / 'sys/class/net/br-lan/bridge/stp_state').write_text('0\n')
@@ -696,6 +725,62 @@ esac
         self.assertNotIn('uci -q', wait)
         self.assertNotIn('seq 1 30', wait)
         self.assertIn('prplmesh-agent "$aps" "$sta"', wait)
+
+    def test_agent_waits_only_for_required_sockets(self):
+        script = (ENGINE / 'files/prplmesh.init').read_text()
+        harness = r'''
+config_load() { :; }
+config_get() { eval "$1=\${${3}_value}"; }
+enabled_value=1 management_mode_value=Multi-AP-Agent mandatory_interfaces_value=wlan0
+station_value=wlan0-sta backhaul_wire_discovery_mode_value=$1
+register_process() {
+    [ "$1" = agent ] || return 0
+    shift
+    "$@"
+}
+export PRPLMESH_DIR=$2
+prepare_instances
+'''
+        (self.root / 'bin').mkdir()
+        for name, result in [('beerocks_agent', 0), ('ieee1905_transport', 1)]:
+            exe = self.root / 'bin' / name
+            exe.write_text(f'#!/bin/sh\nexit {result}\n')
+            exe.chmod(0o755)
+        script = script.replace('/var/run/', './').replace('/sys/class/net/', './')
+        script = script.replace('sleep 2', 'exit 42')
+
+        def check(mode, result):
+            run = subprocess.run(['busybox', 'ash', '-c', script + harness, 'test', mode, self.root],
+                                 cwd=self.root, timeout=3)
+            self.assertEqual(run.returncode, result, mode)
+
+        check('StaticList', 42)
+        def add_socket(path):
+            # Relative paths keep socket names short even with a long TMPDIR.
+            with chdir(self.root), socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+                Path(path).parent.mkdir()
+                sock.bind(path)
+
+        add_socket('hostapd/wlan0')
+        check('StaticList', 42)  # An AP alone must not drop the future backup STA.
+        (self.root / 'wlan0-sta').mkdir()
+        check('StaticList', 0)
+        check('WirelessOnly', 42)
+        add_socket('wpa_supplicant/wlan0-sta')
+        check('WirelessOnly', 0)
+
+    def test_client_sweep_and_control_timeout(self):
+        stock = (ENGINE / 'patches/100-stock-openwrt.patch').read_text()
+        for mac, check in [('sta_mac', 'if (!associated)'),
+                           ('m_prev_client_mac', 'if (text.find("connected_time=")')]:
+            with self.subTest(mac=mac):
+                self.assertLess(stock.index(check), stock.index(f'm_handled_clients.insert({mac})'))
+        request = stock.split('+int wpa_ctrl_request(', 2)[2].split('+static int wpa_ctrl_attach_helper', 1)[0]
+        setup, loop = request.split('for (;;)', 1)
+        self.assertIn('clock_gettime(CLOCK_MONOTONIC, &deadline)', setup)
+        self.assertIn('deadline.tv_sec - now.tv_sec', loop)
+        self.assertIn('send(ctrl->s, cmd, cmd_len, MSG_DONTWAIT)', request)
+        self.assertIn('recv(ctrl->s, reply, *reply_len, MSG_DONTWAIT)', request)
 
     def test_recipe(self):
         self.assertIn('PKG_BUILD_DIR:=$(BUILD_DIR)/prplMesh-$(PKG_VERSION)', (ENGINE / 'Makefile').read_text())

@@ -57,15 +57,16 @@ function unchanged(a, b) {
 	for (let file in files) check(a[file] === b[file], 'changed');
 }
 function clean() {
+	let sessions = fs.glob(run + 'rpcd/uci-*') || [];
 	for (let name in [ ...files, 'dhcp', 'network' ]) {
 		check(!fs.stat(delta + name)?.size && !fs.lstat(run + 'uci/' + name), 'conflict');
 		// libuci truncates committed session deltas. Even empty snapshots still guard a pending apply.
-		for (let path in fs.glob(run + 'rpcd/uci-*/' + name) || []) {
-			let st = fs.lstat(path);
-			check(st?.type == 'file' && st.size === 0, 'conflict');
+		for (let dir in sessions) {
+			let st = fs.lstat(dir + '/' + name);
+			check(!st || (st.type == 'file' && st.size === 0), 'conflict');
 		}
 		for (let folder in [ 'snapshot-files', 'snapshot-delta' ])
-			check(!length(fs.glob(run + 'rpcd/' + folder + '/' + name)), 'conflict');
+			check(!fs.lstat(run + 'rpcd/' + folder + '/' + name), 'conflict');
 	}
 }
 function validWifi(ssid, key) {
@@ -78,7 +79,7 @@ function preparation(c) {
 	let lan = c.get_all('network', 'lan'), pool = c.get_all('dhcp', 'lan');
 	let ip = lan?.ipaddr;
 	if (type(ip) == 'array' && length(ip) == 1) ip = ip[0];
-	if (type(ip) != 'string' || lan.proto != 'static' || lan.device != 'br-lan' ||
+	if (type(ip) != 'string' || lan['.type'] != 'interface' || lan.proto != 'static' || lan.device != 'br-lan' ||
 	    lan.gateway || lan.disabled == '1') return null;
 	if (match(ip, /\/24$/) && !lan.netmask) ip = substr(ip, 0, -3);
 	else if (lan.netmask != '255.255.255.0') return null;
@@ -89,23 +90,21 @@ function preparation(c) {
 	for (let n in octets) if (int(n) > 255 || sprintf('%d', int(n)) !== n) return null;
 	if (int(octets[3]) < 1 || int(octets[3]) > 254) return null;
 	let simple = true;
-	c.foreach('network', 'device', d => {
-		if (d.name == 'br-lan' && (d.type != 'bridge' || (d.vlan_filtering && d.vlan_filtering != '0'))) simple = false;
-	});
-	c.foreach('network', 'bridge-vlan', v => { if (v.device == 'br-lan') simple = false; });
 	c.foreach('dhcp', 'dhcp', d => { if (d.interface == 'lan' && d['.name'] != 'lan') simple = false; });
 	return simple ? ip : null;
 }
-function protectionSection(c) {
+// Address preparation also supports an implicit bridge. STP needs an explicit device.
+function guidance(c, info) {
 	let bridge = null, safe = true;
 	c.foreach('network', 'device', d => {
 		if (d.name != 'br-lan') return;
-		if (bridge || d.type != 'bridge' || (d.stp && d.stp != '0') ||
-		    (d.vlan_filtering && d.vlan_filtering != '0')) safe = false;
-		bridge = d['.name'];
+		if (bridge || d.type != 'bridge' || (d.vlan_filtering && d.vlan_filtering != '0')) safe = false;
+		bridge = d;
 	});
 	c.foreach('network', 'bridge-vlan', v => { if (v.device == 'br-lan') safe = false; });
-	return safe ? bridge : null;
+	if (!safe) return;
+	if (info.dhcp) info.prepare = preparation(c);
+	else if (bridge && (!bridge.stp || bridge.stp == '0')) info.stpSection = bridge['.name'];
 }
 function scan(c, plan) {
 	let radios = [], ports = [], dhcp = false;
@@ -146,7 +145,10 @@ function scan(c, plan) {
 		let reserved = {};
 		c.foreach('network', 'interface', n => {
 			if (n['.name'] == 'lan') return;
-			for (let dev in split(n.device || n.ifname || '', /[[:space:]]+/)) reserved[split(dev, '.')[0]] = true;
+			let devices = n.device || n.ifname;
+			if (!devices) return;
+			if (type(devices) == 'array') devices = join(' ', devices);
+			for (let dev in split(devices, /[[:space:]]+/)) reserved[split(dev, '.')[0]] = true;
 		});
 		for (let p in fs.lsdir(sys + 'br-lan/brif') || []) {
 			if (!reserved[p] && match(p, /^(lan|eth)[0-9]{1,3}$/) && !fs.access(sys + p + '/phy80211')) push(ports, p);
@@ -361,9 +363,8 @@ function health() {
 		}
 	} catch (e) { issue = e.message; }
 	if (!current && !issue && info.bridge) {
-		if (info.dhcp) info.prepare = preparation(c);
-		else {
-			if (info.canEnable && length(info.ports)) info.stpSection = protectionSection(c);
+		if (info.dhcp || (info.canEnable && length(info.ports))) guidance(c, info);
+		if (!info.dhcp) {
 			let d = c.get_all('dhcp', 'lan');
 			info.prepared = d?.interface == 'lan' && d.ignore == '1' && d.dhcpv4 == 'disabled' &&
 				d.dhcpv6 == 'disabled' && d.ra == 'disabled' && d.ndp == 'disabled';

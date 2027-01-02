@@ -18,7 +18,7 @@ register_process() {
 }
 
 prepare_instances() {
-	local enabled mode aps sta bin="$PRPLMESH_DIR/bin"
+	local enabled mode aps sta discovery bin="$PRPLMESH_DIR/bin"
 	config_load prplmesh || return 1
 	config_get enabled config enabled
 	case "$enabled" in
@@ -36,6 +36,7 @@ prepare_instances() {
 	config_get aps config mandatory_interfaces
 	[ -n "$aps" ] || return 1
 	config_get sta config station
+	config_get discovery config backhaul_wire_discovery_mode
 	register_process transport "$bin/ieee1905_transport"
 	if [ "$mode" = Multi-AP-Controller-and-Agent ]; then
 		register_process controller "$bin/beerocks_controller"
@@ -50,12 +51,17 @@ prepare_instances() {
 			for ap in $1; do
 				[ -S "/var/run/hostapd/$ap" ] || ready=0
 			done
-			[ -z "$2" ] || [ -S "/var/run/wpa_supplicant/$2" ] || ready=0
+			# The Agent drops absent STA interfaces at startup. Only the
+			# supplicant socket can wait until wireless fallback.
+			if [ -n "$2" ]; then
+				[ -d "/sys/class/net/$2" ] || ready=0
+				[ "$3" = StaticList ] || [ -S "/var/run/wpa_supplicant/$2" ] || ready=0
+			fi
 			[ "$ready" = 1 ] && exec "$PRPLMESH_DIR/bin/beerocks_agent"
 			remaining=$((remaining - 1))
 			sleep 2
 		done
-		exit 1' prplmesh-agent "$aps" "$sta"
+		exit 1' prplmesh-agent "$aps" "$sta" "$discovery"
 }
 
 # Keep native procd registration, but return the result before its wrapper
