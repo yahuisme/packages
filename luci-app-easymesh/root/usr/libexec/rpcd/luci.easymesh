@@ -149,13 +149,16 @@ function scan(c, plan) {
 		let reserved = {};
 		c.foreach('network', 'interface', n => {
 			if (n['.name'] == 'lan') return;
-			let devices = n.device || n.ifname;
-			if (!devices) return;
-			if (type(devices) == 'array') devices = join(' ', devices);
-			for (let dev in split(devices, /[[:space:]]+/)) reserved[split(dev, '.')[0]] = true;
+			for (let devices in [ n.device, n.ifname ]) {
+				if (!devices) continue;
+				if (type(devices) == 'array') devices = join(' ', devices);
+				for (let dev in split(devices, /[[:space:]]+/)) reserved[split(dev, '.')[0]] = true;
+			}
 		});
-		for (let p in fs.lsdir(sys + 'br-lan/brif') || []) {
-			if (!reserved[p] && match(p, /^(lan|eth)[0-9]{1,3}$/) && !fs.access(sys + p + '/phy80211')) push(ports, p);
+		let members = sys + 'br-lan/brif/';
+		for (let p in (plan ? [ plan.port ] : fs.lsdir(members) || [])) {
+			if (!match(p, /^(lan|eth)[0-9]{1,3}$/) || reserved[p] || (plan && !fs.access(members + p))) continue;
+			if (!fs.access(sys + p + '/phy80211')) push(ports, p);
 		}
 	}
 	c.foreach('dhcp', 'dhcp', d => {
@@ -347,10 +350,11 @@ function readiness(plan) {
 	let bridged = !!((wired || wireless) && fs.access(sys + 'br-lan/brif/' + iface));
 	let passing = bridged && forwarding(iface);
 	let stats = wireless ? (capture('iw dev wlan0-sta link') || '') : '';
-	let freq = match(stats, /freq:\s*([0-9]{4})\b/);
-	let signal = match(stats, /signal:\s*(-?[0-9]+) dBm/);
+	// Only parse iw fields at line starts. The SSID may contain identical text.
+	let freq = match(stats, /^[[:blank:]]*freq:[[:blank:]]*([0-9]{4})\b/s);
+	let signal = match(stats, /^[[:blank:]]*signal:[[:blank:]]*(-?[0-9]+) dBm/s);
 	let associated = !!match(stats, /^Connected to /);
-	let four = !!(associated && match(capture('iw dev wlan0-sta info') || '', /4addr: on/));
+	let four = !!(associated && match(capture('iw dev wlan0-sta info') || '', /^[[:blank:]]*4addr: on[[:blank:]]*$/s));
 	let ap = true;
 	for (let i, radio in plan.selected) {
 		let name = 'wlan' + i;

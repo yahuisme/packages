@@ -191,7 +191,7 @@ config wifi-iface visitor
     def test_active_controller_skips_unused_inventory(self):
         self.assertTrue(self.rpc('apply', **dict(self.args, role='controller'))['ok'])
         self.program.write_text(self.program.read_text().replace(
-            "fs.lsdir(sys + 'br-lan/brif')", "die('unexpected port scan')"))
+            "fs.lsdir(members)", "die('unexpected port scan')"))
         status = self.rpc('status')
         self.assertTrue(status['ok'], status)
         self.assertEqual(status['ports'], [])
@@ -282,6 +282,20 @@ config wifi-iface visitor
         good = self.program.read_text()
         self.program.write_text(good.replace('5745', '6135'))
         self.assertEqual(self.rpc('confirm').get('error'), 'offline')
+        # SSIDs can contain the same words as iw's link and interface fields.
+        for fake in ['freq: 5745', '4addr: on', 'signal: -30 dBm']:
+            with self.subTest(ssid=fake):
+                sample = good.replace('Connected to xx', r'Connected to xx\n\tSSID: ' + fake)
+                if fake.startswith('freq'):
+                    sample = sample.replace(r'\nfreq: 5745', r'\n\tfreq: 6135')
+                if fake.startswith('4addr'):
+                    sample = sample.replace(r'\n4addr: on', r'\n\t4addr: off')
+                self.program.write_text(sample)
+                reading = self.rpc('status')['state']
+                self.assertEqual(reading['signal'], -55)
+                self.assertEqual(reading['ready'], fake.startswith('signal'))
+                if not reading['ready']:
+                    self.assertEqual(self.rpc('confirm').get('error'), 'offline')
         self.program.write_text(good)
         session = self.root / 'var/run/rpcd/uci-admin'
         session.mkdir(parents=True)
@@ -761,6 +775,22 @@ if (ARGV[2] == 'commit' && !c.commit('dhcp')) exit(2);"""
                                  ' option mode ap\n option network lan\n' + extra + '\n')
             self.assertEqual(self.rpc('preview', **dict(self.args, take=True)).get('error'), 'radio', extra)
 
+    def test_running_agent_checks_only_its_uplink(self):
+        self.assertTrue(self.rpc('apply', **self.args)['ok'])
+        self.program.write_text(self.program.read_text().replace(
+            "fs.lsdir(members)", "die('unexpected port scan')"))
+        self.assertFalse(self.rpc('status')['blocked'])
+        net = self.root / 'etc/config/network'
+        original = net.read_text()
+        net.write_text(original + 'config interface other\n option device eth2\n list ifname lan1.10\n')
+        self.assertEqual(self.rpc('status')['issue'], 'port')
+        self.assertEqual(self.rpc('confirm')['error'], 'port')
+        net.write_text(original)
+        (self.root / 'sys/class/net/br-lan/brif/lan1').rmdir()
+        self.assertEqual(self.rpc('status')['issue'], 'port')
+        self.assertEqual(self.rpc('confirm')['error'], 'port')
+        self.assertTrue(self.rpc('rollback')['ok'])
+
     def test_status_cost_and_wired_readiness(self):
         self.assertTrue(self.rpc('apply', **self.args)['ok'])
         self.assertEqual(self.rpc('status')['radios'], [])
@@ -806,6 +836,9 @@ if (ARGV[2] == 'commit' && !c.commit('dhcp')) exit(2);"""
         for field in ['device', 'ifname']:
             net.write_text(base + f' list {field} eth2\n list {field} lan1.10\n')
             self.assertNotIn('lan1', self.rpc('status')['ports'], field)
+            self.assertEqual(self.rpc('preview', **self.args).get('error'), 'port')
+        for fields in ['option device eth2\n option ifname lan1.10', 'list device lan1.10\n list ifname eth2']:
+            net.write_text(base + ' ' + fields + '\n')
             self.assertEqual(self.rpc('preview', **self.args).get('error'), 'port')
         net.write_text(base + ' list ifname eth2\n')
         self.assertTrue(self.rpc('preview', **self.args)['ok'])

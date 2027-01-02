@@ -76,8 +76,13 @@ async function boot(readonly, fail = false, nativePoll = false) {
       plan: {role:'agent', policy:'auto', ssid:'Home', selected:fixture.radios}, state:{ready:false}};
     return {ok:true};
   } };
-  m.ui = { showModal: (title, nodes) => doc.body.append(w.E('div', w.JSON.parse('{"id":"modal"}'), nodes)),
-    hideModal: () => doc.querySelector('#modal')?.remove(), addNotification: () => {} };
+  m.ui = { showModal: (title, nodes) => {
+    doc.querySelector('#modal')?.remove();
+    const dialog = w.E('div', w.JSON.parse('{"id":"modal"}'), nodes);
+    doc.body.append(dialog);
+    return dialog;
+  },
+    hideModal: () => { doc.querySelector('#modal').hidden = true; }, addNotification: () => {} };
   m.ui.changes = { renderChangeIndicator: v => { native.indicator = v; },
     apply: checked => native.applied.push(checked), init: async () => {} };
   await L.require('view.easymesh');
@@ -87,6 +92,26 @@ async function boot(readonly, fail = false, nativePoll = false) {
   return { j, w, doc, native, calls, requests, get status() { return status; }, poll: () => callback?.(), hasPoll: () => !!callback };
 }
 (async () => {
+  {
+    const h = await boot(false), el = id => h.doc.querySelector('#em-' + id);
+    h.status.radios.push({id:'radio6',band:'6g',aps:[]});
+    await h.poll();
+    assert.ok(el('band-6g').checked);
+    el('advanced').open = true;
+    assert.ok(el('radio').querySelector('[value=radio1]').disabled, 'primary must belong to a selected band');
+    el('band-2g').click();
+    assert.ok(!el('radio').querySelector('[value=radio1]').disabled);
+    el('mode').value = 'split';
+    el('mode').dispatchEvent(new h.w.Event('change', {bubbles:true}));
+    const oldKey = el('key3');
+    oldKey.value = 'two-password';
+    oldKey.dispatchEvent(new h.w.Event('input', {bubbles:true}));
+    h.status.ports.push('lan2');
+    await h.poll();
+    assert.equal(el('key3').value, 'two-password');
+    assert.equal(oldKey.value, '', 'discard passwords in detached forms');
+    h.j.window.close();
+  }
   const mounted = await boot(false, false, true);
   try {
     const poll = mounted.w.mods.poll;
@@ -358,6 +383,7 @@ async function boot(readonly, fail = false, nativePoll = false) {
   const req = local.requests.at(-1);
   assert.ok(req.reuse && req.take && !req.key && !req.ssid && !req.key2);
   get('#em-cancel').click();
+  assert.equal(get('#em-apply'), null, 'hidden LuCI dialog must release the preview callback');
   function change(id,value) { const el = get('#em-'+id); el.value=value; el.dispatchEvent(new local.w.Event('change')); }
   get('#em-agent').click();
   assert.ok(get('#em-wired').checked);
@@ -420,8 +446,8 @@ async function boot(readonly, fail = false, nativePoll = false) {
   assert.ok(!get('#em-take').checked && get('#em-band-2g').disabled);
   change('mode','reuse');
   assert.equal(get('#em-key2').value,'');
+  get('#em-band-5g').click();
   change('radio','radio0');
-  get('#em-band-2g').click();
   change('mode','split');
   change('ssid','Five'); change('key','first-pass');
   change('ssid2','Two'); change('key2','second-pass');
@@ -636,7 +662,15 @@ async function boot(readonly, fail = false, nativePoll = false) {
   multi.status.radios.push({id:'radio2',band:'5g',aps:[]}); await multi.poll();
   assert.equal(radioField('radio').closest('[hidden]'),null);
   radioField('band-2g').click();
+  assert.ok(radioField('second').closest('[hidden]'), 'no selector for one eligible 2.4 GHz radio');
+  radioField('radio').value='radio1';
+  radioField('radio').dispatchEvent(new multi.w.Event('change',{bubbles:true}));
   assert.equal(radioField('second').closest('[hidden]'),null);
+  radioField('band-5g').click();
+  assert.ok(radioField('radio').closest('[hidden]'), 'only one selected device');
+  radioField('band-5g').click();
+  radioField('radio').value='radio0';
+  radioField('radio').dispatchEvent(new multi.w.Event('change',{bubbles:true}));
   assert.equal(multi.doc.querySelectorAll('#em-bands input').length,2);
   // Reusing the same UCI id on another band must not move a draft there.
   radioField('mode').value='split';

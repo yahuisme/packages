@@ -94,7 +94,7 @@ return view.extend({
 		var content = E('div'), notice = E('div', { 'aria-live': 'polite' });
 		var channels, model, busy = false, refreshing = false, modal = false, serial = 0, fingerprint = '', stale = false;
 		root.appendChild(E('style', {}, text(`
-		#em-root{container-type:inline-size;min-width:0;overflow-wrap:anywhere;--edge:var(--hairline,#8884);--muted:var(--text-muted,inherit);--accent:var(--brand,#096a9a)}
+		#em-root{container-type:inline-size;min-width:0;overflow-wrap:anywhere;--edge:var(--hairline,#8884);--muted:var(--text-muted,var(--text-color-high,#596574));--accent:var(--brand,#096a9a)}
 		#em-root [hidden]{display:none!important}
 		#modal_overlay .modal.em-dialog{width:min(608px,calc(100vw - 32px));min-width:0;max-width:calc(100vw - 32px);box-sizing:border-box;overflow-wrap:anywhere}
 		#em-root .cbi-section-descr,#em-root .cbi-value-description{margin:0;line-height:1.6;color:var(--muted);text-wrap:pretty}
@@ -269,10 +269,15 @@ return view.extend({
 		function writable() { return root.isConnected && L.hasViewPermission() && !stale; }
 		function message(value) { notice.replaceChildren(E('p', { 'class': 'alert-message warning' }, text(value))); }
 		function problem(v) { message(errors[v && v.error] || _('Operation failed. Refresh the page and check the system log.')); }
-		function close() { modal = false; ui.hideModal(); }
 		function dialog(title, body, id, label, action) {
+			function close() {
+				modal = false;
+				ui.hideModal();
+				// LuCI hides the shared dialog without removing its handlers.
+				dlg.replaceChildren();
+			}
 			modal = true;
-			ui.showModal(title, body.concat([ E('div', { 'class': 'em-dialog-actions button-row' }, [
+			var dlg = ui.showModal(title, body.concat([ E('div', { 'class': 'em-dialog-actions button-row' }, [
 				button('cancel', _('Cancel'), 'cbi-button-neutral', close),
 				button(id, label, 'cbi-button-positive', function() { if (!busy && modal) { close(); action(); } })
 			]) ]), 'em-dialog');
@@ -513,7 +518,7 @@ return view.extend({
 				});
 			}
 			// Preserve valid drafts across inventory changes. Require fresh consent.
-			var draft = content.querySelector('#em-setup[data-edited]');
+			var draft = content.querySelector('#em-setup[data-edited]'), edits = draft ? 1 : 0;
 			if (draft) {
 				for (var field of [ controller, agentRole, ...links, port, mode, roaming ]) {
 					var old = draft.querySelector('#' + field.id);
@@ -523,6 +528,7 @@ return view.extend({
 				var before = slots.map(field => model.radios.find(r => r.id === draft.querySelector('#' + field.id).value));
 				var remaining = before.filter(old => old && choices.some(r => r.id === old.id && r.band === old.band));
 				arrange(remaining.length ? remaining : [ primary ], before, draft);
+				draft = null;
 			}
 			var enable, issue, next = hint(''), prepare = preparation(info), guide = hint(''), advice = hint(''), summary = E('div', { id: 'em-summary' });
 			var support = hint(_('Choose the connection mode on the additional router.'));
@@ -556,8 +562,10 @@ return view.extend({
 			var modeRow = row(_('Name and password'), mode);
 			var primaryRow = row(_('Primary band'), radio, _('Use the same primary band as the main router for wireless backhaul.'));
 			var extraRow = row(_('Additional band'), second), thirdRow = row(_('Third band'), third);
-			var multiple = choices.length > checks.size;
-			if (!multiple) choices.forEach(function(r, i) { radio.options[i].textContent = band(r); });
+			function hasAlternatives(radio) {
+				return radio && choices.some(r => r !== radio && r.band === radio.band);
+			}
+			if (choices.length === checks.size) choices.forEach(function(r, i) { radio.options[i].textContent = band(r); });
 			var assist = E('div', { 'class': 'cbi-value' }, [
 				E('span', { 'class': 'cbi-value-title', id: 'em-roam-title' }, _('Roaming assistance')),
 				E('label', { 'class': 'em-toggle', 'for': roaming.id }, [
@@ -574,7 +582,6 @@ return view.extend({
 				var backup = agent && modeLink === 'auto', follow = agent && modeLink !== 'wired';
 				var preparing = agent && !!info.prepare;
 				prepare.hidden = !preparing;
-				var main = selected(radio);
 				if (slots.includes(event?.target)) {
 					var index = slots.indexOf(event.target), target = selected(event.target);
 					var nextRadios = previous.slice(), from = previous.findIndex(r => r.band === target.band);
@@ -582,7 +589,7 @@ return view.extend({
 					nextRadios[index] = target;
 					arrange(nextRadios, previous);
 				}
-				var radios = slots.map(selected).filter(Boolean), aux = radios[1];
+				var radios = slots.map(selected).filter(Boolean), main = radios[0], aux = radios[1];
 				previous = radios;
 				var needsProtection = backup && !main.restricted && !info.stp && !!info.stpSection && !info.dhcp && !info.blocked && info.bridge;
 				protection.hidden = !needsProtection;
@@ -593,8 +600,11 @@ return view.extend({
 				backhaul.hidden = !agent || preparing;
 				ethernet.hidden = !wired || info.ports.length < 2 || preparing || needsProtection;
 				portSummary.hidden = !wired || preparing || needsProtection || info.ports.length !== 1;
-				[ second, third ].forEach(function(slot, i) {
-					Array.from(slot.options).forEach(function(option, j) { option.disabled = choices[j].band !== radios[i+1]?.band; });
+				slots.forEach(function(slot, i) {
+					Array.from(slot.options).forEach(function(option, j) {
+						var candidate = choices[j].band;
+						option.disabled = i ? candidate !== radios[i]?.band : !radios.some(r => r.band === candidate);
+					});
 				});
 				for (var [ name, field ] of checks) {
 					field.checked = radios.some(r => r.band === name);
@@ -608,9 +618,9 @@ return view.extend({
 				var manual = aux ? _('Use the same name and password') : _('Enter a new name and password');
 				if (mode.options[2].textContent !== manual) mode.options[2].textContent = manual;
 				modeRow.hidden = !aux && !main.reusable;
-				primaryRow.hidden = !aux && !multiple;
-				extraRow.hidden = !multiple || !aux || (checks.size > 2 && choices.filter(r => r.band === aux.band).length < 2);
-				thirdRow.hidden = !radios[2] || choices.filter(r => r.band === radios[2].band).length < 2;
+				primaryRow.hidden = !aux && !hasAlternatives(main);
+				extraRow.hidden = !hasAlternatives(aux);
+				thirdRow.hidden = !hasAlternatives(radios[2]);
 				security.hidden = !radios.some(r => r.band === '6g');
 				if (mode.selectedOptions[0].disabled) mode.value = mode.value === 'split' || mode.options[0].disabled ? 'manual' : 'reuse';
 				var split = mode.value === 'split', reuse = mode.value === 'reuse', unify = mode.value === 'unify';
@@ -677,7 +687,7 @@ return view.extend({
 					if (badName || duplicate) nameInvalid = true;
 					if (!name || !key) incomplete = true;
 				}
-				if (incomplete && !reason && !nameInvalid && !keyInvalid && (event || edits || agentRole.checked || draft))
+				if (incomplete && !reason && !nameInvalid && !keyInvalid && (event || edits || agentRole.checked))
 					reason = _('Enter the Wi-Fi name and password.');
 				keyHelp.hidden = keyInvalid;
 				preview.disabled = stale || incomplete || nameInvalid || keyInvalid || !!reason || !replace.hidden && !take.checked;
@@ -689,7 +699,6 @@ return view.extend({
 					return [ r.id, r.band, r.disabled, r.stock, r.reusable, r.restricted, r.aps.map(ap => [ ap.id, ap.ssid ]) ];
 				}));
 			}
-			var edits = 0;
 			var preview = button('preview', _('Review changes'), 'cbi-button-positive', function() {
 				var stamp = edits, reviewed = inventory(slots.map(selected).filter(Boolean));
 				var unify = mode.value === 'unify', reuse = mode.value === 'reuse' || unify, split = mode.value === 'split';
@@ -740,7 +749,7 @@ return view.extend({
 			update();
 			setupBox.id = 'em-setup';
 			function edited() { edits++; setupBox.dataset.edited = '1'; }
-			if (draft) edited();
+			if (edits) setupBox.dataset.edited = '1';
 			setupBox.addEventListener('input', edited);
 			setupBox.addEventListener('change', edited, true);
 			return [ setupBox ];
@@ -927,6 +936,7 @@ return view.extend({
 				model.plan?.role === 'controller' && info.transaction === model.transaction &&
 				content.querySelector('#em-network-devices');
 			var parts = info.plan ? dashboard(info, allowed, devices) : allowed ? setup(info) : [];
+			if (model && !model.plan) content.querySelectorAll('input[autocomplete="new-password"]').forEach(el => { el.value = ''; });
 			model = info;
 			if (!allowed) parts.unshift(hint(_('Read-only access. Contact an administrator to change settings.')));
 			if (devices) {
