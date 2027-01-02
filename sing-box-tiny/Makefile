@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=sing-box
 PKG_UPSTREAM_VERSION:=1.14.13
 PKG_VERSION:=$(PKG_UPSTREAM_VERSION)
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_UPSTREAM_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/SagerNet/sing-box/tar.gz/v$(PKG_UPSTREAM_VERSION)?
@@ -83,8 +83,8 @@ define Package/sing-box-tiny/config
     bool "Build with QUIC support"
     default y
     help
-      Required by HTTP3 DNS transports, Naive inbound,
-      Hysteria inbound / outbound, and v2ray QUIC transport.
+      Required for DNS over QUIC or HTTP/3, Naive HTTP/3 inbound,
+      Hysteria, Hysteria2, TUIC and V2Ray QUIC transport.
 
     config SING_BOX_TINY_BUILD_TAILSCALE
     bool "Build with Tailscale support"
@@ -100,6 +100,9 @@ define Package/sing-box-tiny/config
     config SING_BOX_TINY_BUILD_WIREGUARD
     bool "Build with WireGuard support"
     default y if aarch64||arm||i386||x86_64
+    help
+      Userspace WireGuard endpoints require gVisor. Without gVisor,
+      set system to true to use a system interface.
   endif
 endef
 

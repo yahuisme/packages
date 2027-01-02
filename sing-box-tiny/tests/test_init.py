@@ -39,6 +39,7 @@ class ServiceInit(unittest.TestCase):
                 procd_set_param() { printf 'param %s\\n' "$*" >> "$TRACE"; }
                 procd_close_instance() { printf 'close\\n' >> "$TRACE"; }
                 . "$INIT"
+                check_config() { :; }
                 prepare_instance
             '''
             result = subprocess.run(['sh', '-c', script], capture_output=True, text=True,
@@ -64,6 +65,28 @@ class ServiceInit(unittest.TestCase):
         self.assertIn('param user root\n', trace)
         self.assertTrue(trace.endswith('close\n'))
 
+    def test_check_uses_the_selected_account_and_propagates_core_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'profile one.json'
+            for tool in ('core', 'start-stop-daemon'):
+                stub = Path(directory) / tool
+                stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 9\n")
+                stub.chmod(0o755)
+            script = '. "$INIT"; PROG=core; check_config "$1" "$2" "$3"'
+            for content in (None, '', '{}'):
+                if content is not None:
+                    config.write_text(content)
+                for account in ('root:root', 'sing-box:sing-box'):
+                    result = subprocess.run(['busybox', 'ash', '-c', script, 'check', account, str(config), directory],
+                                            env=dict(os.environ, INIT=str(INIT), initscript='/etc/init.d/sing-box',
+                                                     PATH=directory + ':' + os.environ['PATH']),
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 9 if content else 1, result.stderr)
+                    expected = ['check', '-c', str(config), '-D', directory]
+                    if account != 'root:root':
+                        expected = ['-S', '-q', '-p', '/dev/null', '-c', account, '-x', 'core', '--'] + expected
+                    self.assertEqual(result.stdout.splitlines(), expected if content else [])
+
     def test_rc_common_reports_preparation_and_submission_failures(self):
         source = Path(os.environ['OPENWRT_SOURCE'])
         rc = source / 'package/base-files/files/etc/rc.common'
@@ -78,7 +101,12 @@ list_contains() { eval "local list=\${$1}"; case " $list " in *" $2 "*) return 0
 uci_get() { printf '%s\n' "$4"; }
 config_load() { printf '%s\n' "$1" >> "$IPKG_INSTROOT/loads"; [ "$FAULT" != config ]; }
 config_get_bool() { local value="$4"; [ "$3" != enabled ] || value="$ENABLED"; export "$1=$value"; }
-config_get() { export "$1=$4"; }
+config_get() {
+    case "$3" in
+        conffile) export "$1=profile one.json" ;;
+        *) export "$1=$4" ;;
+    esac
+}
 mkdir() { [ "$1:$2" = '-p:/usr/share/sing-box' ] && [ "$FAULT" != mkdir ]; }
 id() { [ "$FAULT" != user ] && printf 'root\n'; }
 chown() { [ "$1:$2" = 'root:root:/usr/share/sing-box' ] && [ "$FAULT" != chown ]; }
@@ -86,7 +114,9 @@ chown() { [ "$1:$2" = 'root:root:/usr/share/sing-box' ] && [ "$FAULT" != chown ]
             ubus = root / 'ubus'
             ubus.write_text('''#!/bin/sh
 if [ "$1:$2:$3" = 'call:service:delete' ]; then
+    printf '%s\\n' "$4" >> "$IPKG_INSTROOT/deletes"
     [ "$FAULT" != delete ] || exit 7
+    [ "$FAULT" != absent ] || exit 4
     exit 0
 fi
 if [ "$1:$2:$3" = 'call:service:list' ]; then
@@ -102,42 +132,80 @@ printf '%s\n' "$4"
             (root / 'lib/functions/procd.sh').symlink_to(procd)
             (root / 'usr/share/libubox/jshn.sh').symlink_to(jshn)
             init = root / 'sing-box'
-            init.write_bytes(INIT.read_bytes())
+            init.write_bytes(INIT.read_bytes() + br'''
+check_config() {
+    printf '%s\n' "$*" >> "$IPKG_INSTROOT/checks"
+    [ "$FAULT" != check ]
+}
+''')
+            checks, deletes, loads = root / 'checks', root / 'deletes', root / 'loads'
+
+            def invoke(action, fault='', enabled='1'):
+                for trace in (loads, checks, deletes):
+                    trace.unlink(missing_ok=True)
+                return subprocess.run(['busybox', 'ash', str(rc), str(init), *action.split()],
+                                      env=dict(os.environ, FAULT=fault, ENABLED=enabled, IPKG_INSTROOT=directory,
+                                               METHOD='add' if ' ' in action else 'set',
+                                               PATH=directory + ':' + os.environ['PATH']),
+                                      capture_output=True, text=True, timeout=10)
+
             cases = [('start', fault, '1') for fault in ('config', 'mkdir', 'user', 'chown')]
             cases += [(action, fault, enabled) for action in ('start', 'reload')
                       for fault in ('', 'ubus') for enabled in ('1', '0')]
             cases += [('start main', fault, '1') for fault in ('', 'ubus')]
+            cases += [(action, 'check', '1') for action in ('start', 'reload', 'restart', 'restart main')]
             for action, fault, enabled in cases:
                 with self.subTest(action=action, fault=fault, enabled=enabled):
-                    loads = root / 'loads'
-                    loads.unlink(missing_ok=True)
-                    result = subprocess.run(['busybox', 'ash', str(rc), str(init), *action.split()],
-                                            env=dict(os.environ, FAULT=fault, ENABLED=enabled, IPKG_INSTROOT=directory,
-                                                     METHOD='add' if ' ' in action else 'set',
-                                                     PATH=directory + ':' + os.environ['PATH']),
-                                            capture_output=True, text=True, timeout=10)
+                    result = invoke(action, fault, enabled)
                     self.assertEqual(loads.read_text().splitlines(), ['sing-box'], 'instance and triggers must share one UCI snapshot')
+                    self.assertFalse(deletes.exists(), 'failed preparation must leave the old instance intact')
+                    if enabled == '0' or fault in ('config', 'mkdir', 'user', 'chown'):
+                        self.assertFalse(checks.exists())
+                    else:
+                        self.assertTrue(checks.exists(), 'configuration was not checked')
+                        self.assertEqual(checks.read_text().splitlines(),
+                                         ['root:root /usr/share/sing-box/profile one.json /usr/share/sing-box'])
                     if fault and fault != 'ubus':
                         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertEqual(result.stdout, '')
                     else:
                         request = json.loads(result.stdout)
                         self.assertEqual(set(request['instances']), {'sing-box.main'} if enabled == '1' else set())
+                        if enabled == '1':
+                            instance = request['instances']['sing-box.main']
+                            self.assertEqual(instance['file'], ['/usr/share/sing-box/profile one.json'])
+                            self.assertEqual(instance['command'][3], instance['file'][0])
                         self.assertEqual(len(request['triggers']), 1)
                         self.assertEqual(result.returncode, 7 if fault == 'ubus' else 0, result.stderr)
 
-            for action in ('stop', 'restart'):
+            for action in ('start', 'stop', 'restart', 'reload'):
+                with self.subTest(action=action, instance='other'):
+                    result = invoke(action + ' other')
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(deletes.exists())
+                    self.assertEqual(result.stdout, '')
+
+            for action in ('stop', 'stop main', 'stop sing-box.main', 'restart', 'restart main'):
                 for fault in ('', 'delete'):
                     with self.subTest(action=action, fault=fault):
-                        result = subprocess.run(['busybox', 'ash', str(rc), str(init), action],
-                                                env=dict(os.environ, FAULT=fault, ENABLED='1', IPKG_INSTROOT=directory,
-                                                         METHOD='set', PATH=directory + ':' + os.environ['PATH']),
-                                                capture_output=True, text=True, timeout=10)
+                        result = invoke(action, fault)
                         self.assertEqual(result.returncode, 7 if fault else 0, result.stderr)
-                        if action == 'stop' or fault:
+                        expected = {'name': 'sing-box'}
+                        if ' ' in action:
+                            expected['instance'] = 'sing-box.main'
+                        self.assertEqual(json.loads(deletes.read_text()), expected)
+                        if action.startswith('restart'):
+                            self.assertTrue(checks.exists())
+                            self.assertEqual(len(checks.read_text().splitlines()), 1)
+                        if action.startswith('stop') or fault:
                             self.assertEqual(result.stdout, '', 'a failed stop must prevent registration')
                         else:
                             self.assertIn('sing-box.main', json.loads(result.stdout)['instances'])
+
+            # A disabled service can still have triggers but no instance to delete.
+            result = invoke('restart main', 'absent')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('sing-box.main', json.loads(result.stdout)['instances'])
 
     def render_procd(self, body, *, enabled='1'):
         procd = Path(os.environ['OPENWRT_SOURCE']) / 'package/system/procd/files/procd.sh'
@@ -163,6 +231,7 @@ printf '%s\n' "$4"
             chown() { :; }
             . "$PROCD"
             . "$INIT"
+            check_config() { :; }
             json_set_namespace procd
             json_init
         ''' + body + '\njson_dump\n'

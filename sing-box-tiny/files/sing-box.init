@@ -7,6 +7,30 @@ script=$(readlink "$initscript")
 NAME="$(basename "${script:-$initscript}")"
 PROG="/usr/bin/sing-box"
 
+# rc.common sources this file with the action arguments before dispatch.
+case "$action" in
+	start|stop|restart|reload|running|status|trace)
+		case "$1" in
+			''|"$NAME.main") ;;
+			main) set -- "$NAME.main" ;;
+			*) echo "Unknown $NAME instance: $1" >&2; exit 1 ;;
+		esac
+	;;
+esac
+
+check_config() {
+	if [ ! -f "$2" ] || [ ! -s "$2" ]; then
+		echo "Missing or empty $NAME configuration: $2" >&2
+		return 1
+	fi
+	if [ "$1" = root:root ]; then
+		"$PROG" check -c "$2" -D "$3"
+		return $?
+	fi
+	# An empty pidfile lets this one-shot check run alongside a live core.
+	start-stop-daemon -S -q -p /dev/null -c "$1" -x "$PROG" -- check -c "$2" -D "$3"
+}
+
 prepare_instance() {
 	config_load "$NAME" || return 1
 
@@ -22,10 +46,15 @@ prepare_instance() {
 	config_get_bool log_stdout "main" "log_stdout" "0"
 	config_get_bool log_stderr "main" "log_stderr" "1"
 
+	# procd starts in /, while sing-box resolves -c after changing to -D.
+	case "$workdir" in /*) ;; *) workdir="/$workdir" ;; esac
+	case "$conffile" in /*) ;; *) conffile="${workdir%/}/$conffile" ;; esac
+
 	group="$(id -ng "$user")" || return 1
 	[ -n "$group" ] || return 1
 	mkdir -p "$workdir" || return 1
 	chown "$user:$group" "$workdir" || return 1
+	check_config "$user:$group" "$conffile" "$workdir" || return 1
 
 	procd_open_instance "$NAME.main"
 	procd_set_param command "$PROG" run -c "$conffile" -D "$workdir"
@@ -55,15 +84,20 @@ procd_result() (
 	return "$status"
 )
 
-start_service() {
-	START_STATUS=1
-	if prepare_instance; then
-		# rc_procd uses add only when the caller supplies an instance argument.
-		local method=set
-		[ -z "$1" ] || method=add
-		procd_result procd_close_service "$method"
-		START_STATUS=$?
+submit_instance() {
+	local method=set
+	prepare_instance || return 1
+	if [ "$action" = restart ]; then
+		# Keep the prepared procd JSON and UCI snapshot intact across stop.
+		(trap '' TERM; stop "$@") || return $?
 	fi
+	[ -z "$1" ] || method=add
+	procd_result procd_close_service "$method"
+}
+
+start_service() {
+	submit_instance "$@"
+	START_STATUS=$?
 	# rc.common must neither resubmit nor publish an empty definition on failure.
 	procd_close_service() { :; }
 	return "$START_STATUS"
@@ -80,9 +114,12 @@ stop_service() {
 		status=$?
 		if [ "$status" -ne 0 ]; then
 			request=$(printf '{"name":"%s"}' "$1")
-			if listing=$(ubus call service list "$request") &&
-			   [ "$(printf '%s' "$listing" | tr -d '[:space:]')" = '{}' ]; then
-				status=0
+			if listing=$(ubus call service list "$request"); then
+				case "$(printf '%s' "$listing" | tr -d '[:space:]')" in
+					'{}') status=0 ;;
+					# UBUS_STATUS_NOT_FOUND with a registered but empty service.
+					"{\"$1\":{}}") [ "$status" = 4 ] && [ -n "$2" ] && status=0 ;;
+				esac
 			fi
 		fi
 		STOP_STATUS=$status
@@ -94,12 +131,7 @@ service_stopped() {
 }
 
 restart() {
-	local status
-	trap '' TERM
-	stop "$@"
-	status=$?
-	trap - TERM
-	[ "$status" -eq 0 ] || return "$status"
+	# Defer stop until submit_instance has validated the replacement.
 	start "$@"
 }
 

@@ -14,7 +14,7 @@
 | `luci-app-easymesh` | `20270102-r7` | [EasyMesh 双频组网、连接检查与恢复](luci-app-easymesh/README.md) |
 | `prplmesh-easymesh` | `6.3.0-r6` | [prplMesh 控制器、代理和 IEEE 1905.1 传输服务](prplmesh-easymesh/README.md) |
 | `luci-app-homeproxy` | `20270102-r5` | 基于 sing-box 的代理管理 |
-| `sing-box-tiny` | `1.14.13-r2` | 跟随 SagerNet 官方稳定版 |
+| `sing-box-tiny` | `1.14.13-r3` | 跟随 SagerNet 官方稳定版 |
 
 ## 兼容性
 
@@ -45,7 +45,7 @@ make menuconfig
 
 在 `menuconfig` 中按 `/` 搜索 `luci-app-homeproxy`。若找不到该包，先检查 feed 更新、配方来源和目标依赖。
 
-单独使用 `sing-box-tiny` 时，先编辑 `/etc/sing-box/config.json` 再启用服务。默认配置不监听端口。
+单独使用 `sing-box-tiny` 时，先编辑 `/etc/sing-box/config.json` 再启用服务。默认配置不监听端口。若 `conffile` 使用相对路径，服务会从 `workdir` 读取配置。重启前会先检查新配置，检查失败时保留原实例。
 
 ## 维护
 
