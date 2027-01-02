@@ -180,7 +180,7 @@ function log_error(...args){warn(sprintf('%J',args)+'\\n');}
             source += h[h.index('export function decodeBase64Str'):h.index('/* String parser end */')].replace('export function', 'function')
             if production_ech:
                 source += h[h.index('function parseECHServer'):h.index('export function addECHDNS')].replace('export function', 'function')
-            source += s[s.index('const invalid_filter_patterns'):s.index('/* String helper end */')]
+            source += s[s.index('let filter_patterns;'):s.index('/* String helper end */')]
             from subscription_transaction_fixture import transaction_source
             source += transaction_source(s, root / 'config/homeproxy')
             source += s[s.index('function has_value'):]

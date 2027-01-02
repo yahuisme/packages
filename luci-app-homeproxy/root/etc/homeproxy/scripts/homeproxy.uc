@@ -70,7 +70,7 @@ export function wGET(url, ua, proxyUrl) {
 
 	const maxSize = 4 * 1024 * 1024;
 	const proxyArg = proxyUrl ? `--proxy ${shellQuote(proxyUrl)} ` : '';
-	const command = `/usr/bin/curl -fsSL --compressed ` +
+	const command = `/usr/bin/curl -fsSL --globoff --compressed ` +
 		`--connect-timeout 10 --max-time 60 ` +
 		`--max-filesize ${maxSize} ${proxyArg}-A ${shellQuote(ua)} ${shellQuote(url)} ` +
 		`2>/dev/null`;

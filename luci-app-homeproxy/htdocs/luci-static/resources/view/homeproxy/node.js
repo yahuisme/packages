@@ -1589,6 +1589,7 @@ return view.extend({
 						create.style.display = source ? 'none' : '';
 						grid.querySelector('.cbi-section-create').replaceWith(create);
 						dom.content(host, grid); // Release old LuCI bindings, keep the Add draft.
+						bindBulkButton?.();
 					} else {
 						dom.content(grid, null);
 						dom.data(grid, null);
@@ -1781,7 +1782,9 @@ return view.extend({
 				try {
 					// The updater fetches the original bytes, not URL's normalized href.
 					const raw = value.split('#', 1)[0];
-					if (/[\x00-\x20\x7f]/.test(raw) || !new URL(raw).hostname)
+					const url = new URL(raw);
+					if (!/^[a-z][a-z0-9+.-]*:\/\/[^/]/i.test(raw) || /[\x00-\x20\x7f\\]/.test(raw) ||
+					    !url.hostname || url.port === '0')
 						return _('Expecting: %s').format(_('valid URL'));
 				}
 				catch(e) {
@@ -1825,9 +1828,9 @@ return view.extend({
 		o.default = 'xudp';
 		o.rmempty = false;
 		o.cfgvalue = function(section_id) {
-		const value = uci.get('homeproxy', section_id, 'packet_encoding');
-		return value == null ? 'xudp' : (value || 'none');
-	};
+			const value = uci.get('homeproxy', section_id, 'packet_encoding');
+			return value == null ? 'xudp' : (value || 'none');
+		};
 
 		let subscriptionActionPending = false;
 		let subscriptionResult = '', subscriptionResultKind = '';
@@ -2085,9 +2088,10 @@ return view.extend({
 				if (ev.target.closest('.hp-node-list th[data-sortable-row]')) markDraft();
 			}, true);
 			let bulk_testing = false;
-			let bulk_button = E('button', {
+			const bulk_button = E('button', {
 				'class': 'cbi-button cbi-button-action hp-bulk-latency-test',
-				'click': ui.createHandlerFn(this, async () => {
+				'type': 'button',
+				'click': async () => {
 					if (bulk_testing)
 						return false;
 
@@ -2098,6 +2102,7 @@ return view.extend({
 
 					bulk_testing = true;
 					bulk_button.textContent = _('Testing current list...');
+					bulk_button.classList.add('spinning');
 					bulk_button.disabled = true;
 
 					try {
@@ -2107,10 +2112,10 @@ return view.extend({
 					} finally {
 						bulk_testing = false;
 						bulk_button.textContent = _('Test current list');
-						bulk_button.disabled = !!m.readonly || features.with_clash_api === false;
+						bulk_button.classList.remove('spinning');
+						syncButton();
 					}
-					return true;
-				})
+				}
 			}, [ _('Test current list') ]);
 
 			if (features.with_clash_api === false)
@@ -2118,7 +2123,8 @@ return view.extend({
 			let pane;
 			const syncButton = () => {
 				bulk_button.style.display = pane?.dataset.tabActive === 'true' ? '' : 'none';
-				bulk_button.disabled = bulk_testing || !!m.readonly || features.with_clash_api === false;
+				bulk_button.disabled = bulk_testing || !!m.readonly || features.with_clash_api === false ||
+					!pane?.querySelector('.hp-node-list [data-sid]');
 			};
 			const observer = new MutationObserver(syncButton);
 			lifecycle.watch(el, () => {

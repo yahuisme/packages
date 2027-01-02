@@ -125,6 +125,11 @@ async function fixture(options = {}) {
    await assert.rejects(a.map.save(null, true), /invalid/i, 'reject raw whitespace before curl sees the unnormalized URL');
    assert.equal(url().value, invalid);
   }
+  for (const invalid of ['https:provider.invalid/sub', 'https:///provider.invalid/sub', 'https://provider.invalid:0/sub', 'https://provider.invalid\\sub']) {
+   a.edit(url(), invalid);
+   await assert.rejects(a.map.save(null, true), /invalid/i, invalid);
+   assert.equal(url().value, invalid, 'keep rejected input editable');
+  }
   a.edit(url(), 'invalid pending URL');
   a.option().triggerValidation('subscription');
   await assert.rejects(a.map.save(null, true), /invalid/i, 'invalid unadded draft must block save');

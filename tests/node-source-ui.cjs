@@ -144,6 +144,8 @@ async function until(predicate) {
   };
   async function sortSource(value,expectedVisible) {
    await choose(value);
+   assert.equal(actions.querySelector('.hp-bulk-latency-test').disabled, !expectedVisible.length,
+    'test action follows the selected list, including empty subscriptions');
    const table = h.root().querySelector('.hp-node-list table');
    const header = table.querySelector('tr.cbi-section-table-titles');
    const rows = () => [...table.querySelectorAll('tbody tr[data-sid]')];
@@ -172,8 +174,22 @@ async function until(predicate) {
   await sortSource('',['n1','n2']);
   await sortSource(hash,['subnode','subnode2']);
   await sortSource(emptyHash,[]);
+  await choose('');
+  const bulk = actions.querySelector('.hp-bulk-latency-test');
+  assert(!bulk.disabled, 'switching back restores the action');
+  let finish;
+  h.mods.request.post=async(url,req)=>{
+   if(req.params[2]==='node_latency_test') await new Promise(resolve=>finish=resolve);
+   return original(url,req);
+  };
+  bulk.click(); await until(()=>finish);
+  await choose(emptyHash); finish(); await until(()=>!bulk.classList.contains('spinning'));
+  assert(bulk.disabled, 'completion must not re-enable an empty list');
+  h.mods.request.post=original;
+  await choose('');
   for (const node of uci.sections('homeproxy','node')) uci.remove('homeproxy',node['.name']);
   await currentMap.reset();
+  assert(actions.querySelector('.hp-bulk-latency-test').disabled, 'empty after reset');
   const emptyTable=h.root().querySelector('.hp-node-list table');
   assert.equal(emptyTable.querySelectorAll('[data-sid]').length,0);
   assert.equal(emptyTable.querySelectorAll('tr.cbi-section-table-row').length,0,'native empty placeholder is not a sortable row');

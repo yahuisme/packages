@@ -38,6 +38,11 @@ const {pageBoot,tick}=require('./helpers/test_page_lifecycle.cjs');
   assert.match(status().textContent, /URLTest: <live> outbound/);
   assert(!status().textContent.includes('Unavailable node') && !status().querySelector('live'),
    'confirmed runtime membership displays the literal live tag');
+  const longName = 'A'.repeat(100);
+  await poll({mode:'urltest',selected:true,active:{id:null,label:longName}});
+  const selected = status().querySelector('em strong');
+  assert(selected.textContent.endsWith(longName));
+  assert.equal(selected.closest('[style*="overflow-wrap"]')?.style.overflowWrap, 'anywhere', 'long names wrap inside status');
   await poll({mode:null,error:'runtime_unavailable'});
   assert(!status().textContent.includes('URLTest:'), 'unknown reply must not retain stale selection');
   assert.match(status().textContent, /Current node status unavailable/);

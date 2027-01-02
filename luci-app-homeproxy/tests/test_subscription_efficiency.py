@@ -113,7 +113,9 @@ try {
         results = self.run_ucode('json-once', source)
         for row in results:
             with self.subTest(input=row['input']):
-                self.assertEqual(row['before']['nodes'], row['after']['nodes'])
+                # JSON null is an empty response, never a Base64 share link.
+                expected = [] if row['input'] == 'null' else row['before']['nodes']
+                self.assertEqual(row['after']['nodes'], expected)
                 self.assertEqual(row['after']['parses'], 1)
         self.assertEqual(results[0]['before']['parses'], 2)
 

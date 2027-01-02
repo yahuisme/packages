@@ -20,6 +20,15 @@ def run_download(pipe, checks=''):
 
 
 class SubscriptionDownloads(unittest.TestCase):
+    def test_download_uses_one_literal_subscription_url(self):
+        pipe = """
+function popen(command) {
+    assert(index(command, '--globoff ') >= 0);
+    return null;
+}
+"""
+        self.assertIsNone(run_download(pipe))
+
     def test_retry_keeps_only_the_successful_response(self):
         body = 'trojan://fixture@proxy.example:443#New'
         prefix = 'trojan://fixture@stale.example:443#Partial\n'

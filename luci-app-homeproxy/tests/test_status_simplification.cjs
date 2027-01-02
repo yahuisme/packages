@@ -109,9 +109,14 @@ async function until(check) { const end=performance.now()+3000; while(!check()) 
   assert.equal(viewer().value,'中😀');
   const status=h.root().querySelector('.hp-runtime-log [role="status"]');
   const announcement=status.firstChild;
+  const value=Object.getOwnPropertyDescriptor(h.w.HTMLTextAreaElement.prototype,'value');
+  let reads=0;
+  Object.defineProperty(viewer(),'value',{...value,get(){reads++;return value.get.call(this);}});
   h.log.reply=()=>result(Buffer.alloc(0),glyphs.length,'whole');
   for(const poll of h.polls)await poll();
   assert.equal(status.firstChild,announcement,'unchanged log does not replace the aria-live DOM');
+  assert.equal(reads,0,'an idle poll must not read the entire textarea');
+  delete viewer().value;
   h.log.reply=()=>result(Buffer.alloc(0),0,'empty',true);
   for(const poll of h.polls)await poll();
   assert.equal(viewer().value,'Log is empty.');

@@ -105,35 +105,27 @@ function log_missing_quic(protocol, node) {
 }
 
 /* String helper start */
-const invalid_filter_patterns = {};
-const filter_patterns = {};
+let filter_patterns;
 const patterns = type(filter_keywords) === 'string' && filter_keywords ? [filter_keywords] : filter_keywords;
 
 function filter_check(name) {
 	if (isEmpty(name) || filter_mode === 'disabled' || isEmpty(patterns))
 		return false;
 
-	let ret = false;
-	for (let i in patterns) {
-		if (invalid_filter_patterns[i])
-			continue;
-		let pattern = filter_patterns[i];
-		if (!pattern) {
+	if (filter_patterns === null) {
+		filter_patterns = [];
+		for (let keyword in uniq(patterns)) {
 			try {
-				pattern = filter_patterns[i] = regexp(i);
+				push(filter_patterns, regexp(keyword));
 			} catch (e) {
-				invalid_filter_patterns[i] = true;
-				log(sprintf('Ignoring invalid subscription filter pattern: %s.', i));
-				continue;
+				log(sprintf('Ignoring invalid subscription filter pattern: %s.', keyword));
 			}
 		}
-		if (!ret && match(name, pattern))
-			ret = true;
 	}
-	if (filter_mode === 'whitelist')
-		ret = !ret;
-
-	return ret;
+	for (let pattern in filter_patterns)
+		if (match(name, pattern))
+			return filter_mode !== 'whitelist';
+	return filter_mode === 'whitelist';
 }
 /* String helper end */
 
@@ -1611,11 +1603,15 @@ function main() {
 			let nodes;
 			try {
 				const parsed = json(res);
-				nodes = parsed.servers || parsed;
-
-				/* Shadowsocks SIP008 format */
-				if (nodes[0].server && nodes[0].method)
-					for (let node in nodes) node.nodetype = 'sip008';
+				nodes = parsed?.servers || parsed;
+				// A malformed SIP008 entry must not hide its valid siblings.
+				if (type(nodes) !== 'array') nodes = [];
+				for (let i, node in nodes) {
+					if (type(node) === 'object' && node.server && node.method)
+						node.nodetype = 'sip008';
+					else if (type(node) === 'string' && !length(trim(node)))
+						nodes[i] = null; // An empty JSON entry is not a separator line.
+				}
 			} catch(e) {
 				nodes = parse_mihomo_yaml(res);
 				if (isEmpty(nodes)) {

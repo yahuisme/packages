@@ -434,7 +434,7 @@ return baseclass.extend({
 				isRunning == null ? _('Status unavailable') : isRunning ? _('RUNNING') : _('NOT RUNNING'));
 
 		if (currentNode)
-			renderHTML += '<div><em><span style="color:var(--cbi-primary-color, var(--primary, #1e90ff))"><strong>%h</strong></span></em></div>'.format(currentNode);
+			renderHTML += '<span style="display:block;overflow-wrap:anywhere;color:var(--cbi-primary-color, var(--primary, #1e90ff))"><em><strong>%h</strong></em></span>'.format(currentNode);
 
 		return renderHTML;
 	},

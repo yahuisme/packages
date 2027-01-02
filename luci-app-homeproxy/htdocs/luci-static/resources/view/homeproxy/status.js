@@ -334,7 +334,8 @@ function getRuntimeLog(o) {
 	const apply = (result) => {
 		const before = session.text;
 		const dropped = appendLog(session, result);
-		show(session.text || _('Log is empty.'), dropped);
+		if (result.reset || session.text !== before || !logAvailability)
+			show(session.text || _('Log is empty.'), dropped);
 		announce(session.text ? _('Log updated.') : _('Log is empty.'), session.text !== before);
 	};
 	const refresh = () => {

@@ -11,7 +11,7 @@ APP = Path(__file__).resolve().parents[1]
 class SubscriptionFilters(unittest.TestCase):
     def test_compile_each_pattern_once_per_update(self):
         source = (APP / 'root/etc/homeproxy/scripts/update_subscriptions.uc').read_text()
-        filters = source[source.index('const invalid_filter_patterns ='):source.index('/* String helper end */')]
+        filters = source[source.index('let filter_patterns;'):source.index('/* String helper end */')]
         # Count calls while retaining native regexp compilation and matching.
         filters = filters.replace('regexp(', 'countedRegexp(').replace('match(', 'countedMatch(')
         for mode, expected in [('blacklist', [True, False, True, False] * 4),
@@ -43,23 +43,25 @@ print(sprintf('%J',{builds,logs,results,matches}));
 
     def test_repeated_patterns_and_empty_inputs(self):
         source = (APP / 'root/etc/homeproxy/scripts/update_subscriptions.uc').read_text()
-        filters = source[source.index('const invalid_filter_patterns ='):source.index('/* String helper end */')]
-        filters = filters.replace('regexp(', 'countedRegexp(')
+        filters = source[source.index('let filter_patterns;'):source.index('/* String helper end */')]
+        filters = filters.replace('regexp(', 'countedRegexp(').replace('match(', 'countedMatch(')
         cases = [(['HK', 'HK', '[invalid', '[invalid'], ['HK fast', 'JP fast'], [True, False], 2, 1),
                  ([], ['HK fast'], [False], 0, 0),
                  (['HK'], ['', None], [False, False], 0, 0)]
         for keywords, names, expected, builds, logs in cases:
             with self.subTest(keywords=keywords, names=names):
                 program = 'const filter_mode="blacklist"; const filter_keywords=' + json.dumps(keywords) + ''';
-let builds=0, logs=[];
+let builds=0, logs=[], matches=0;
+function countedMatch(...args) { matches++; return match(...args); }
 function countedRegexp(pattern) { builds++; return regexp(pattern); }
 function log(message) { push(logs,message); }
 function isEmpty(value) { return !value || length(value)===0; }
-''' + filters + '\nprint(sprintf("%J",{results:map(' + json.dumps(names) + ', filter_check),builds,logs}));'
+''' + filters + '\nprint(sprintf("%J",{results:map(' + json.dumps(names) + ', filter_check),builds,logs,matches}));'
                 result = subprocess.run(['ucode', '-e', program], capture_output=True,
                                         text=True, check=True, timeout=10)
                 data = json.loads(result.stdout)
                 self.assertEqual(data['results'], expected)
+                self.assertEqual(data['matches'], 2 if builds else 0, 'duplicate filters run only once per node')
                 self.assertEqual(data['builds'], builds)
                 self.assertEqual(len(data['logs']), logs)
 

@@ -108,7 +108,7 @@ case "$1" in running) exit 1;; transaction_state) exit {service_state};; reload)
                 source += 'function service_command() { return 12; }\n'
                 source += f'function reload_service(){{warn("RELOAD\\n");return {status};}}\n'
             source += helper[helper.index('export function decodeBase64Str'):helper.index('/* String parser end */')].replace('export function', 'function')
-            source += updater[updater.index('const invalid_filter_patterns'):updater.index('/* String helper end */')]
+            source += updater[updater.index('let filter_patterns;'):updater.index('/* String helper end */')]
             if 'function commit_subscription_changes' in updater:
                 from subscription_transaction_fixture import transaction_source
                 transaction = transaction_source(updater, config)
@@ -400,8 +400,9 @@ exit(code);'''
         source = (BASE / 'update_subscriptions.uc').read_text()
         # Restore only the former side-effect maps as the semantic oracle.
         # The rest of main and all transaction code remains identical.
-        before = source.replace("for (let node in nodes) node.nodetype = 'sip008';",
-                                "map(nodes, (_, i) => nodes[i].nodetype = 'sip008');")
+        start = source.index('for (let i, node in nodes) {', source.index('function main() {'))
+        end = source.index('} catch(e)', start)
+        before = source[:start] + "map(nodes, (_, i) => nodes[i].nodetype = 'sip008');" + source[end:]
         start = before.find('\n\tfor (let node in node_result) {', before.index('\tlet added ='))
         if start >= 0:
             end = before.index('\n\treconcileUrltestNodes', start)
@@ -514,11 +515,30 @@ exit(code);'''
             results.extend([state, repeat])
         evidence('native-mixed', results)
 
+    def test_sip008_invalid_sibling_keeps_known_updates_in_both_orders(self):
+        other = dict(NODE, remarks='other', server='other.example')
+        seed = self.run_main({URL: json.dumps([NODE, other])})
+        self.assertEqual(seed['returncode'], 0, seed['stderr'])
+        changed = dict(NODE, password='updated')
+        for invalid in ({}, None, '  ', dict(NODE, method=None)):
+            for rows in ([invalid, changed], [changed, invalid]):
+                with self.subTest(rows=rows):
+                    body = json.dumps({'servers': rows})
+                    state = self.run_main({URL: body}, seed['after'])
+                    self.assertEqual(state['returncode'], 3, state['stderr'])
+                    nodes = {n['.name']: n['password'] for n in state['sections']}
+                    self.assertEqual(nodes, {section_id(URL, 'shared'): 'updated',
+                                             section_id(URL, 'other'): 'secret'})
+                    repeat = self.run_main({URL: body}, state['after'])
+                    self.assertEqual(repeat['returncode'], 1, repeat['stderr'])
+                    self.assertEqual(repeat['after'], state['after'])
+                    self.assertNotIn('RELOAD', repeat['stderr'])
+
     def test_native_mixed_failures_preserve_failed_group_and_commit_valid_group(self):
         complete = json.dumps([NODE])
         seed = self.run_main({URL: complete, FAILED: complete})
         self.assertEqual(seed['returncode'], 0, seed['stderr'])
-        for failed_payload in (None, 'not a subscription', '"not a node list"', '42', '{}',
+        for failed_payload in (None, 'not a subscription', '"not a node list"', '42', '{}', 'null',
                                base64.b64encode(b' \r\n\t\n').decode(), json.dumps(['', '  ']),
                                json.dumps([dict(NODE, server_port=0)])):
             for reverse in (False, True):
